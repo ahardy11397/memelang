@@ -1,6 +1,6 @@
 # Memelang (`meme`)
 
-**Memelang** (`meme`) is an experimental natural-language programming language and compiler pipeline, currently at **v0.4.0-beta**. You write programs in plain English (`.meme`), and the compiler parses that English into a **strictly-typed Intermediate Representation (IR)**, statically verifies types & semantic unambiguity, locks the result into **`build.lock`** for 100% deterministic rebuilds, and emits **Python 3**, **Rust**, **C++20**, **Go**, **C (C11)**, or **TypeScript (Node.js)**.
+**Memelang** (`meme`) is an experimental natural-language programming language and compiler pipeline, currently at **v0.5.0-beta**. You write programs in plain English (`.meme`), and the compiler parses that English into a **strictly-typed Intermediate Representation (IR)**, statically verifies types & semantic unambiguity, locks the result into **`build.lock`** for 100% deterministic rebuilds, and emits **Python 3**, **Rust**, **C++20**, **Go**, **C (C11)**, or **TypeScript (Node.js)**.
 
 ---
 
@@ -40,6 +40,16 @@ Memelang is the first "meme language": **modern English as a modular expressive 
 ---
 
 ## Quick Start
+
+**Download and go (beta testers):** grab [memelang-v0.5.0-beta-linux-x86_64.tar.gz](https://github.com/ahardy11397/memelang/releases/download/v0.5.0-beta/memelang-v0.5.0-beta-linux-x86_64.tar.gz), then:
+
+```bash
+tar xzf memelang-v0.5.0-beta-linux-x86_64.tar.gz
+./memelang run hello.meme        # compile & run (args + stdin forwarded)
+./memelang build hello.meme -o hello   # native executable
+```
+
+The compiler binary in that tarball is **compiled Memelang** — the Memelang-authored transpiler transpiled itself to C and was compiled to a static binary. No Python, no interpreter, no dependencies beyond a C compiler (`cc`) on PATH.
 
 New to the language? Start with **[docs/WRITING_GUIDE.md](docs/WRITING_GUIDE.md)** — a practical guide to writing Memelang programs in both voices. There is also a **[Tutorial](docs/TUTORIAL.md)** (build your first real app with modules and file I/O) and a **[Cookbook](docs/COOKBOOK.md)** (copy-paste recipes).
 
@@ -243,6 +253,11 @@ The **lexer → parser → emitter chain is now fully Memelang**, and v0.3.0-bet
 
 ## Releases
 
+### v0.5.0-beta (2026-11-28) — download and go
+
+- **Memelang ships as a binary.** The release asset [memelang-v0.5.0-beta-linux-x86_64.tar.gz](https://github.com/ahardy11397/memelang/releases/download/v0.5.0-beta/memelang-v0.5.0-beta-linux-x86_64.tar.gz) contains a static 1.26 MB compiler binary that **is compiled Memelang** (the self-hosted transpiler) plus a `memelang` driver: `run` (args/stdin/exit codes forwarded), `build` (native executable), `transpile`, `check`. Requires only `cc` on PATH. Beta-tested from a clean untar: all four commands, 30/30 stress loop ([dist/](https://github.com/ahardy11397/meme-transpiler-c/tree/master/dist)).
+- Health: 940 tests green; release gate 230 × 6, 0 failures; 21 ecosystem projects.
+
 ### v0.4.0-beta (2026-11-28) — the bootstrap ladder is finished
 
 - **The reflexive proof: Memelang compiles Memelang to native code, end to end, with nothing else in the loop.** [projects/meme-transpiler-c](projects/meme-transpiler-c) transpiled its own 9 modules to C, `gcc -O2` built a 428 KB standalone binary from them, and that self-hosted binary emits **byte-identical C** to the python-built transpiler (`sha256` match, coordinator-independently reproduced from a clean rebuild) — and passes the same oracle: real C backend == python-built transpiler == self-hosted C transpiler, byte-identical stdout on **8/8 canonical programs**.
@@ -362,7 +377,7 @@ The runner attributes non-passing scripts into ranked **Axis 1 (`examples/`)** v
 
 ---
 
-## Language Surface (v0.4.0-beta)
+## Language Surface (v0.5.0-beta)
 
 - **Assertions (`assert`):** First-class runtime invariant assertions with status-1 termination and deterministic diagnostics.
 - **Test Blocks (`test`) & Test Runner (`meme test`):** Isolated test blocks and a built-in cross-target test runner.
