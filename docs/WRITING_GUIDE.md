@@ -1,47 +1,49 @@
 # Writing Memelang — A Practical Guide
 
-Memelang (`meme`) is a programming language written in plain English. You write a `.meme`
-file, the compiler turns your English into a strictly-typed Intermediate Representation
-(IR), verifies it for type errors and ambiguity, locks it into `build.lock` for
-deterministic rebuilds, and emits **Python 3**, **Rust**, **C++20**, **Go**, **C (C11)**, or **TypeScript (Node.js)**.
+Memelang is a programming language written in plain English. You write a `.meme`
+file, the compiler parses your English into a strictly-typed Intermediate
+Representation (IR), statically verifies it for type errors and unresolvable
+ambiguity, and emits a native executable (via C11) — or, with the Python
+toolchain, source for **Python 3**, **Rust**, **C++20**, **Go**, **C (C11)**,
+or **TypeScript (Node.js)**.
 
-Designing software still takes someone who knows how to design software. Memelang just
-removes the ceremony between your design and running code.
+Designing software still takes someone who knows how to design software.
+Memelang just removes the ceremony between your design and running code.
+
+## Running programs natively
+
+The shipped compiler is a static native binary. No Python, no interpreter, no
+VM — the only requirement beyond the binary itself is any C compiler (`cc`) on
+your PATH:
 
 ```bash
-# Prereqs: Python 3.13+, uv
-uv sync --extra local-gguf
-uv run meme pull                        # one-time ~2GB local compiler model
+curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.5.0-beta/memelang-v0.5.0-beta-linux-x86_64.tar.gz
+tar xzf memelang-v0.5.0-beta-linux-x86_64.tar.gz
 
-uv run meme run my_program.meme --target go
-# Or compile standalone Go (package main, func main):
-uv run meme compile my_program.meme --target go -o app.go
-go build -o app app.go && ./app
+./memelang run my_program.meme            # compile & run (args + stdin forwarded)
+./memelang build my_program.meme -o app   # standalone native executable
+./app
 
-# Run across C and TypeScript:
-uv run meme run my_program.meme --target c
-uv run meme run my_program.meme --target ts
-
-# Compile standalone C11 source and run:
-uv run meme compile my_program.meme --target c -o app.c
-gcc -std=c11 -O2 app.c -o app -lm && ./app
-
-# Compile standalone TypeScript source and run:
-uv run meme compile my_program.meme --target ts -o app.ts
-tsc app.ts --outDir dist --target es2022 --module node16 && node dist/app.js
+./memelang transpile my_program.meme -o app.c   # emit C11 source only
+./memelang check my_program.meme                # static type-check only
 ```
+
+Commands in this guide are written against the native driver unless a section
+is explicitly marked **Python toolchain**. The
+[Appendix](#appendix-the-python-toolchain) covers the Python toolchain
+(`uv run meme ...`) used to develop the compiler and to reach the features the
+native build does not expose yet.
 
 ---
 
 ## 1. The Two Voices
 
-Memelang accepts two dialects. Both compile to the same IR — use whichever fits the
-program (you can even mix them).
+Memelang accepts two dialects:
 
-### Canonical Structured English
+### Canonical Structured English — the native voice
 
-Typed, colon-terminated blocks, works fully offline with the zero-dependency
-`heuristic` provider:
+Typed, colon-terminated blocks. This is what the native compiler accepts,
+fully offline, with no model and no network:
 
 ```meme
 # FizzBuzz in Structured English
@@ -61,10 +63,13 @@ for i from 1 to 20:
                 print i
 ```
 
-### Conversational Memelang (the author's voice)
+```bash
+./memelang run fizzbuzz.meme
+```
 
-Looser English with a class/function layout. Requires an LLM provider (local GGUF,
-Ollama, or Gemini — see the README's provider table):
+### Conversational Memelang — the dictation voice
+
+Looser English with a class/function layout:
 
 ```meme
 this runs in the shell
@@ -83,45 +88,61 @@ class bank-account
   # Top-level statements run directly (do not define main()):
   define initial_balance from user "Opening balance?"
   define dep_amount from user "Deposit amount?"
-  define with_amount from user "Withdrawal amount?"
-  define step1 as deposit from initial_balance, dep_amount
   define final_balance as withdraw from step1, with_amount
   print final_balance
 ```
 
+> **This voice requires the Python toolchain** (see the Appendix) with an LLM
+> provider — local GGUF, Ollama, an OpenAI-compatible server, or Gemini. The
+> native compiler accepts **Canonical Structured English only**; a
+> conversational-voice program is rejected with a parse error. The rest of
+> this guide marks every conversational-only construct **Python toolchain
+> only**.
+
 ---
 
-## 2. Anatomy of a Conversational Program
+## 2. Anatomy of a Canonical Program
 
-> **Voice note:** The conversational wrapper (`this runs in the shell`, `class <kebab-name>`,
-> `define function ... with ...`) is **LLM-voice only** (requires `ollama`, `openai-local`,
-> `llama-cpp`, or `gemini`). The **offline** `heuristic` parser requires Canonical Structured
-> English (`function name(param: Type) -> RetType:`, `read <Type> with prompt "..."`, etc.).
+- **Top-level execution:** Memelang programs are top-level statements. Defining a
+  `function main()` is rejected by the static verifier (`Error: do not define main() —
+  Memelang programs are top-level statements; use 'call <fn>(...)' or top-level code`).
+  Write helpers as `function` definitions and call them from top-level code.
+- **Structure:** a program is a sequence of `record` definitions, `function`
+  definitions, and executable top-level statements. Indentation defines block
+  nesting; block headers end with a colon.
+- **Comments:** `# ...` lines and inline trailing `# ...` comments (outside string
+  literals) are ignored.
+- **One statement per line.** Each line should read as a single command — this is
+  the single best habit for keeping programs unambiguous.
+
+<details>
+<summary>Anatomy of a <em>conversational</em> program (Python toolchain only)</summary>
 
 ```meme
-this runs in the shell          ← optional header (LLM-voice only): program reads stdin
+this runs in the shell          ← optional header: program reads stdin
 
-class my-program                ← optional class wrapper (LLM-voice only), kebab-case name
+class my-program                ← optional class wrapper, kebab-case name
 
-  define function helper with a, b    ← untyped params (LLM-voice only; types inferred)
+  define function helper with a, b    ← untyped params (types inferred)
     return a + b
 
   # Top-level code runs directly after helpers (do not define main())
   ...
 ```
 
-- `this runs in the shell` marks the program as interactive (reads from the user; **LLM-voice only**).
-- `class <kebab-name>` groups helper functions (**LLM-voice only**). It compiles to plain functions in the
+- `this runs in the shell` marks the program as interactive (reads from the user).
+- `class <kebab-name>` groups helper functions. It compiles to plain functions in the
   target language — it is an organizational device, not objects.
-- **Top-level execution:** Memelang programs are top-level statements. Defining a `function main()` is rejected by the static verifier (`Error: do not define main() — Memelang programs are top-level statements; use 'call <fn>(...)' or top-level code`). In conversational LLM voice, any legacy `define function main` block unwrapped into top-level statements.
-- Indentation (2 spaces) defines block nesting. No colons or braces needed.
-- `# ...` lines and inline trailing `# ...` comments (outside string literals) are ignored in both **offline** and **LLM-voice** modes.
+- In this voice, legacy `define function main` blocks are unwrapped into top-level
+  statements, and indentation (2 spaces) defines block nesting without colons.
+
+</details>
 
 ---
 
 ## 3. Variables and Types
 
-Declare with `define ... as` (**offline** & **LLM-voice**), `define <name>: <Type> as` (**offline**), or `define ... from user` (**LLM-voice only**):
+Declare with `define ... as` (untyped, type inferred) or `define <name>: <Type> as` (explicitly typed):
 
 ```meme
 define count as 10
@@ -129,26 +150,29 @@ define name as "Ada"
 define price as 9.99
 define flag as true
 define items as [1, 2, 3]
-define empty_list as empty                        # LLM-voice only
-define list typed_empty as empty List<Int>        # offline (heuristic)
+define list typed_empty as empty List<Int>      # explicit type on an empty list
+define n: Int as 42                              # explicitly typed
 ```
 
-Mutate an existing variable with `set <name> to <expr>` (**offline** & **LLM-voice** — always use `set ... to`, never `set ... as`):
+Mutate an existing variable with `set <name> to <expr>` — always `set ... to`, never `set ... as`:
 
 ```meme
 set count to count + 1
 ```
 
-Or use **compound assignment statements** on `Int` or `Float` variables (**offline** & **LLM-voice**):
+Compound assignment statements on `Int` or `Float` variables:
 
 ```meme
 add 5 to count              # count += 5
-subtract 2 from count       # count -= 2
-multiply count by 3         # count *= 3
-divide count by 2           # count /= 2 (C truncation-toward-zero semantics on Int)
+subtract 2 from count       # count -= 2        (Python toolchain only)
+multiply count by 3         # count *= 3        (Python toolchain only)
+divide count by 2           # count /= 2        (Python toolchain only)
 ```
 
-> **Note:** When the target variable is a `List<T>`, `add <expr> to <list>` appends `<expr>` to the list (`list_append`); when the target variable is `Int` or `Float`, `add <expr> to <var>` performs in-place numeric addition (`compound_assign`). On `Int` variables, `divide <var> by <expr>` reuses C truncation-toward-zero integer division (`-7 / 2 == -3`) across Python, Rust, C++, and Go.
+> **Native note:** only `add <expr> to <var>` compound assignment is supported by
+> the native compiler today; for the others, write `set count to count - 2`
+> (verified working). When the target is a `List<T>`, `add <expr> to <list>`
+> appends instead of adding numerically.
 
 Every value resolves to one of these types:
 
@@ -159,19 +183,26 @@ Every value resolves to one of these types:
 | `Bool` | `true` / `false` |
 | `String` | `"hello"` |
 | `List<Int>` / `List<Float>` / `List<String>` / `List<Bool>` | `[1, 2, 3]` |
-| `Optional<T>` (scalar, record, `List`, `Map`) | `nothing` / `optional 42` |
+| `Set<T>` / `Map<K, V>` | see sections 11k / 11 |
+| `Optional<T>` (scalar, record, collection) | `nothing` / `optional 42` |
 
-**Type inference rules by voice:**
-- **LLM-voice only:** untyped numbers, untyped function parameters, bare `empty` lists,
-  and `from user` inputs default to `Float` / `List<Float>`. Write the word *integer* / *integers* to
-  get `Int` behavior (`10 random integers`, `count by integer steps`).
-- **Offline (`heuristic` parser):** silent type defaults are forbidden. Every expression's type
-  must be statically derivable from literals or declared symbols, function parameters require
-  explicit `: <Type>` annotations, empty collections require explicit type parameters
-  (`empty List<T>`, `empty Map<K, V>`), and user inputs require an explicit target type
+**Type inference rules:**
+- Untyped `define` infers from the literal or expression (`0` → `Int`, `9.99` →
+  `Float`, `"..."` → `String`, `[1, 2, 3]` → `List<Int>`), and from the declared
+  return type of a function call.
+- Empty collections need explicit type parameters (`empty List<T>`,
+  `empty Map<K, V>`, `empty set of <T>`).
+- User input needs an explicit target type
   (`read <Int|Float|Bool|String> with prompt "..."`).
-- Types are checked statically before anything runs — a type mismatch is a compile error, not a runtime
-  surprise.
+- Types are checked statically before anything runs — a type mismatch is a compile
+  error, not a runtime surprise:
+
+```text
+$ ./memelang check bad.meme
+bad.meme: line 1: type mismatch: variable n declared as Int but initialized with String
+$ echo $?
+1
+```
 
 ---
 
@@ -184,51 +215,62 @@ define both as a > 0 and b > 0         # logic: and or
 define negated as not flag             # unary: - not
 ```
 
-Printing (**offline** & **LLM-voice**):
+Printing:
 
 ```meme
 print "Hello, World!"
 print total
 print "Score: ", score                  # multiple values, space-separated
+print error "fatal: bad config"         # this line goes to stderr
 ```
 
 Reading input:
 
 ```meme
-# LLM-voice only (requires `this runs in the shell`):
-define answer from user "Pick a number? "
-
-# Offline (heuristic):
 define answer: Float as read Float with prompt "Pick a number? "
+define name: String as read String with prompt "Your name? "
+define age: Int as read Int with prompt "Your age? "
 ```
 
-The prompt string is shown to the user by default (or suppressed when `MEME_QUIET_PROMPTS=1` is set in the environment); the value comes back typed as requested.
+The prompt string is shown to the user by default when running with the
+**Python toolchain** (or suppressed when `MEME_QUIET_PROMPTS=1` is set in the
+environment). With the **native compiler**, input is read silently — the
+prompt text is accepted but not displayed today. Either way the value comes
+back typed as requested. `define x from user "..."` is the conversational
+equivalent (**Python toolchain only**).
+
+> **Native note:** on two `Int`s, `/` performs integer division (`7 / 2 == 3`)
+> and `%` is Euclidean modulo, consistently across targets; the explicit `//`
+> integer-division operator is **Python toolchain only**.
 
 ---
 
 ## 5. Control Flow
 
-**`if` / `else`** — indentation is the block (**offline** & **LLM-voice**):
+**`if` / `else if` / `else`** — indentation is the block:
 
 ```meme
-if score >= 90
-  print "A"
-else
-  print "keep trying"
+if score >= 90:
+    print "A"
+else if score >= 80:
+    print "B"
+else:
+    print "keep trying"
 ```
 
-**Counted loop** — **both ends are inclusive** (**offline** & **LLM-voice**):
+**Counted loop** — **both ends are inclusive**:
 
 ```meme
-for i from 1 to 20          # i = 1, 2, ..., 20 (not 19!)
-  print i
+for i from 1 to 20:          # i = 1, 2, ..., 20 (not 19!)
+    print i
 ```
 
-**For-each loop** (**offline** & **LLM-voice** — must be two words `for each`; single-word `foreach` is **LLM-voice only**):
+**For-each loop** — must be two words `for each`; single-word `foreach` is
+**Python toolchain only**:
 
 ```meme
-for each n in numbers
-  print n
+for each n in numbers:
+    print n
 
 # Loop with 0-based index (canonical form: `for each index <i> item <x> in <col>:`
 # or shorthand `for each <i>, <x> in <col>:`):
@@ -236,22 +278,22 @@ for each index i item n in numbers:
     print i, n
 ```
 
-`for each` works on both `List<T>` (iterating a snapshot of elements) and `Map<K, V>` (iterating a **sorted snapshot of keys** `K` for deterministic cross-target output parity across Python, Rust, C++, and Go). When `index <i> item <x>` (or `<i>, <x>`) is specified, `<i>` is bound as a 0-based `Int` index alongside `<x>`.
+`for each` iterates directly over any collection expression without requiring an
+intermediate variable binding:
 
-`for each` iterates directly over any collection expression without requiring an intermediate variable binding:
 - Record-field chains: `for each d in t.deps:`
 - Function call results: `for each item in get_items():`
 - Nested indexing expressions: `for each cell in grid[0]:`
 
-**While loop** (**offline** & **LLM-voice**):
+**While loop:**
 
 ```meme
-while digit_buffer > 0
-  define extracted_digit as digit_buffer % 10
-  set digit_buffer to digit_buffer / 10
+while digit_buffer > 0:
+    define extracted_digit as digit_buffer % 10
+    set digit_buffer to digit_buffer / 10
 ```
 
-**Loop control (`break` / `continue`)** (**offline** & **LLM-voice**):
+**Loop control (`break` / `continue`):**
 
 ```meme
 for each n in numbers:
@@ -262,11 +304,14 @@ for each n in numbers:
     print n
 ```
 
-- `break` (`loop_break`) immediately exits the innermost enclosing `for each`, `for ... from ... to ...`, or `while` loop.
-- `continue` (`loop_continue`) skips the rest of the current iteration and proceeds to the next iteration of the innermost enclosing loop.
-- **Scope boundary rule:** `break` and `continue` are statically rejected by the verifier when used outside a loop body. A `function` definition (`func_def`) establishes its own scope boundary (`in_loop=False`), so `break` or `continue` inside a function body is rejected unless enclosed by a loop inside that function itself (even if the function were defined inside an outer loop body).
+- `break` immediately exits the innermost enclosing loop; `continue` skips to the
+  next iteration.
+- **Scope boundary rule:** `break` and `continue` are statically rejected outside
+  a loop body. A `function` definition establishes its own scope boundary, so
+  `break`/`continue` inside a function body must be enclosed by a loop *inside
+  that function*.
 
-**Match / Switch statements** (**offline** & **LLM-voice**):
+**Match / Switch statements** (**Python toolchain only** — not yet in the native subset):
 
 ```meme
 match status_code:
@@ -278,99 +323,57 @@ match status_code:
         print "Other"
 ```
 
-- Target expression must evaluate to a scalar type: `Int`, `String`, or `Bool`.
-- Case labels under `when` must be literals of the same type as the target (variables or compound expressions as labels are statically rejected).
-- Duplicate case labels are statically rejected by the verifier.
-- `otherwise:` is optional. If omitted and no cases match, execution continues after the match statement (documented no-op).
-- No fallthrough occurs between cases; each case body is an isolated block.
+- Target expression must be a scalar (`Int`, `String`, or `Bool`); case labels
+  must be literals of the same type; duplicates are rejected; no fallthrough;
+  `otherwise:` is optional.
 
 ---
 
 ## 6. Lists
 
-Memelang's list verbs are the heart of the language:
-
 ```meme
-define list numbers as 10 random integers between 1 and 100
-define sorted_copy as empty                  # LLM-voice only (offline: empty List<Int>)
-sort numbers into sorted_copy ascending      # LLM-voice only (copy-then-sort)
-sort numbers descending                      # offline & LLM-voice (in-place)
-filter numbers where item >= 50              # offline & LLM-voice (in-place only!)
-add 100 to numbers                           # offline & LLM-voice (append)
-clamp numbers between 1 and 10               # offline & LLM-voice (clamp every element)
+define xs: List<Int> as [3, 1, 2]
+define ys: List<Int> as empty List<Int>    # explicit type on an empty list
+add 100 to xs                              # append
+append 100 to xs                           # append (synonym)
+set xs[0] to 9                             # 0-based element mutation
+print xs[0]                                # 0-based index
+print length of xs
+remove last item from xs                   # pop the final element
 ```
 
-> **Note on `filter`:** In the IR and **offline** parser, `filter <list> where <predicate>` is
-> **in-place only** — it mutates `<list>` directly. Conversational phrasings like
-> `define evens as each n in list where <cond>` are **LLM-voice only** (synthesized by copying
-> and filtering in place).
-
-**Indexing:**
-- **Offline (`heuristic`):** 0-based bracket indexing `numbers[0]`, `sorted[length of sorted - 1]`.
-- **Negative indexing policy:** Negative literal indices (such as `numbers[-1]`, `char at -1 of s`, or `slice s from -1 to 2`) are **statically banned** across lists and strings. The verifier rejects them with a `StaticVerificationError` that suggests the explicit 0-based positive-index equivalent (e.g., `use positive index \`numbers[length of numbers - 1]\` instead` or `use positive index \`char at (length of string s - 1) of s\` instead`).
-- **LLM-voice only:** when you *say* a position in English (`item 1`, `item 2`, `item last`), counting starts at **1**:
+**Sorting and filtering** (**Python toolchain only** — not yet native):
 
 ```meme
-define first as numbers item 1        # LLM-voice only (offline: numbers[0])
-define last as sorted item last       # LLM-voice only (offline: sorted[length of sorted - 1])
+sort numbers ascending                     # in-place
+sort numbers descending
+filter numbers where item >= 50            # in-place only!
+# copy-sort idiom:
+define sorted_copy: List<Int> as numbers   # copy first
+sort sorted_copy ascending                 # then sort the copy
 ```
 
-When you *compute* a position with a loop counter in **LLM-voice**, it is used as-is (0-based numeric):
+Neither sorting nor filtering is available natively today — build a new list
+by iterating and `append`-ing the values you want, or keep sorting work in
+programs built with the Python toolchain.
 
-```meme
-for r from 0 to 1                     # 2x2 matrix: rows 0 and 1
-  define row as transposed item r     # LLM-voice only (offline: transposed[r])
-```
-
-**In-place element mutation** (always uses `set ... to`, never `set ... as`):
-
-```meme
-# Offline (heuristic):
-set row[r] to val
-set numbers[i] to numbers[i] + 1
-
-# LLM-voice only:
-set row item r to val
-set numbers item i to numbers item i + 1
-```
+**Indexing policy:**
+- 0-based bracket indexing only: `numbers[0]`, `sorted[length of sorted - 1]`.
+- **Negative literal indices** (`numbers[-1]`, `slice s from -1 to 2`) are
+  **statically banned by the Python toolchain** — the verifier rejects them and
+  suggests the explicit positive-index equivalent. The native compiler does not
+  guard them today (out-of-range indexing is undefined — verify bounds with
+  `length of` yourself).
+- English positional indexing (`numbers item 1`, `item last`) is
+  **Python toolchain only** (1-based when spoken).
 
 **Length:**
 
 ```meme
-# For lists (offline & LLM-voice):
-for k from 1 to length of numbers
-  ...
-
-# For strings in offline (heuristic) mode, include the word `string`:
+for k from 1 to length of numbers:
+    ...
+# For strings, include the word `string`:
 define n as length of string identifier
-```
-
-**Copy-sorting into a new list:**
-- **Offline (`heuristic`):** copy the list first, then sort the copy in place:
-  ```meme
-  define list sorted as unsorted
-  sort sorted ascending
-  return sorted[length of sorted - 1]
-  ```
-- **LLM-voice only:** `sort A into B ascending` expects `B` to be declared as `empty` first — the compiler copies `A` into `B`, then sorts `B` in place, leaving `A` untouched:
-  ```meme
-  define sorted as empty
-  sort unsorted into sorted ascending
-  return largest from sorted
-  ```
-- **Verifier Contract Feature (`_normalize_sort_into_empty`):** Because the IR contains only an in-place `sort_collection(target)` node, an LLM synthesizing `define B as empty` followed by `sort A into B` may emit `define list B as empty List<T>`, `sort A <dir>`, and subsequent reads of `B` (with no further reads of `A` and no prior mutations of `B`). The static verifier (`verifier.py:_normalize_sort_into_empty`) explicitly normalizes this pattern into `set B to A` + `sort B <dir>` as a deterministic language-contract feature rather than raising an ambiguity diagnostic.
-
-You can either sort in place or copy-sort and then index or use a selector (`largest from sorted`, `smallest from sorted` — **LLM-voice only**):
-
-```meme
-# Option A: sort in place, then index freely
-sort scores descending
-define top as scores item 1           # LLM-voice only (offline: scores[0])
-
-# Option B: copy-sort into an empty list, then select or index (LLM-voice only)
-define sorted as empty
-sort unsorted into sorted ascending
-return largest from sorted
 ```
 
 ---
@@ -378,82 +381,96 @@ return largest from sorted
 ## 7. Strings
 
 ```meme
-# LLM-voice only:
-define c as identifier char k           # k-th character (1-based)
-if c is uppercase
-  ...
-length of identifier                    # string length (LLM-voice only without `string` keyword)
-
-# Offline (heuristic) & LLM-voice:
-define c as slice identifier from idx to idx + 1   # 0-based [idx, idx + 1)
-define ch as char at idx of identifier             # 0-based single-char String (fails exit 1 if out of range)
-define n as length of string identifier            # `length of string <expr>` required offline
-define ok as filepath ends with ".json"            # case-insensitive suffix test
-define has_sub as identifier contains "id"         # case-sensitive substring test
-define has_pre as identifier starts with "user_"   # case-sensitive prefix test
-define cleaned as trim raw_line                    # strip ASCII whitespace from both ends
-define up as upper cleaned                         # uppercase conversion
-define lo as lower cleaned                         # lowercase conversion
-define patched as replace "foo" with "bar" in lo   # replace all occurrences of old with new
-define parts: List<String> as split patched by "," # split on non-empty separator -> List<String>
-define joined as join parts with "|"               # join List<String> with separator -> String
-define pos as index of "bar" in joined             # 0-based first index, or -1 when absent
-define qty: Int as integer value of "42"           # parse String -> Int (trims whitespace, handles negative numbers)
-define label: String as text of qty                # format Int -> String (plain decimal)
+define s as "Hello World"
+define c as char at 0 of s                 # 0-based single-char String (fails exit 1 if out of range)
+define part as slice s from 0 to 5         # 0-based [from, to)
+define n as length of string s             # `length of string <expr>` required in canonical voice
+define ok as s contains "World"            # case-sensitive substring test
+define pos as index of "World" in s        # 0-based first index, or -1 when absent
+define cleaned as trim raw_line            # strip ASCII whitespace from both ends
+define parts: List<String> as split s by " "       # split on non-empty separator
+define joined as join parts with "|"       # join List<String> with separator
+define label as text of 42                 # format Int -> String (plain decimal)
+if filepath ends with ".json":             # case-insensitive suffix test (Python toolchain only)
+    ...
+if s starts with "user_":                  # case-sensitive prefix test (Python toolchain only)
+    ...
+define up as upper cleaned                 # (Python toolchain only)
+define lo as lower cleaned                 # (Python toolchain only)
+define patched as replace "foo" with "bar" in lo   # (Python toolchain only)
+define qty: Int as integer value of "42"   # parse String -> Int (Python toolchain only)
 ```
 
-### String Verb Semantics (Cross-Target Parity: Python, Rust, C++, Go, C, and TypeScript)
+### String Verb Semantics (identical across all six reference targets)
 
-- **Byte / ASCII code-unit indexing:** `length of string`, `slice ... from ... to ...`, `char at <index> of <target>`, and `index of <sub-expr> in <target>` operate on 0-based byte / ASCII code-unit positions across all backends. Note: TypeScript operates on UTF-16 code units whereas C, Rust, Go, C++, and Python operate on byte / ASCII semantics; for ASCII parity across the benchmark fixtures all six targets produce identical outputs.
-- **`<target> contains <substring>` (`str_contains`)** and **`<target> starts with <prefix>` (`str_starts_with`)**: case-sensitive boolean checks (`Bool`). Note that `<target> ends with <suffix>` (`str_ends_with`) remains case-insensitive for backward compatibility with file-extension checks.
-- **`replace <old> with <new> in <target>` (`string_replace`)**: replaces all non-overlapping occurrences of `<old>` with `<new>` in `<target>`. If `<old>` is `""`, returns `<target>` unchanged across all three targets.
-- **`upper <target>` (`string_upper`)** and **`lower <target>` (`string_lower`)**: return an uppercase or lowercase copy of `<target>`.
-- **`trim <target>` (`string_trim`)**: strips leading and trailing ASCII whitespace characters (`' '`, `'\t'`, `'\n'`, `'\r'`, `'\v'`, `'\f'`) and returns the trimmed `String`.
-- **`split <target> by <separator>` (`string_split`)**: splits `<target>` around every occurrence of non-empty `<separator>`, returning `List<String>`. An empty literal separator `""` is rejected statically by the verifier (`StaticVerificationError`); a dynamic empty separator at runtime prints `Error: empty separator in split` to stdout and exits immediately with status code `1` across all three targets.
-- **`join <items> with <separator>` (`string_join`)**: joins a `List<String>` with `<separator>` between adjacent elements, returning `String`.
-- **`index of <substring> in <target>` (`string_index_of`)**: returns the 0-based `Int` index of the first occurrence of `<substring>` in `<target>`, or `-1` when `<substring>` is not found.
-- **`char at <index> of <target>` (`string_char_at`)**: returns a single-character `String` at 0-based `<index>`. Out-of-range indices print `Error: string index <index> out of range` to stdout and exit immediately with status code `1` across all three targets.
-- **`integer value of <string-expr>` (`parse_int`)**: parses a signed 64-bit decimal integer (`Int`) from `<string-expr>` after trimming leading and trailing ASCII whitespace. Negative numbers (`-`) and positive numbers are supported. If `<string-expr>` contains invalid text or is empty after trimming, execution terminates immediately with exit code `1` and outputs `Error parsing integer: <original-string>` to stdout across all six targets (deterministic fail-style runtime error consistent with missing-file reads and unwrap on absent Optionals). Offline heuristic synonyms: `integer of <expr>`.
-- **`text of <int-expr>` (`format_int`)**: formats an `Int` expression into its plain decimal string representation (`String`), matching `_meme_fmt` integral rendering exactly across all six targets. Offline heuristic synonyms: `string of <expr>`, `text from <expr>`, `string from <expr>`.
-- **`number of <string-expr>` (`number_of`)**: returns the `Int` Unicode codepoint of the first character of `<string-expr>`. Empty or multi-character literal strings are rejected statically by the verifier (`StaticVerificationError`). At runtime, an empty string prints `Error: empty string in number of` to stdout and terminates execution with status code `1` across all six targets.
-- **`character of <int-expr>` (`character_of`)**: returns a single-character `String` containing the character for the given Unicode codepoint in `0..0x10FFFF`. Invalid codepoints (negative numbers or values exceeding `0x10FFFF` or surrogate range `0xD800..0xDFFF`) terminate execution with status code `1` and output `Error: invalid codepoint <cp>` across all six targets. ASCII 32..126 round-trip parity is exhaustively tested and guaranteed across all backends (Unicode parity is best-effort across backends). Synonyms: `char of <expr>`.
-- **`sha256 of <string-expr>` (`sha256`)**: computes the SHA-256 digest of `<string-expr>` over its UTF-8 encoded bytes and returns a 64-character lowercase hexadecimal `String`. The operand must be of type `String` (non-`String` operands are rejected statically by the verifier with `StaticVerificationError`). Supported across all six compiler targets with byte-identical digests. Synonyms: `sha256 from <expr>`.
+- **Byte / ASCII code-unit indexing:** `length of string`, `slice ... from ... to ...`,
+  `char at <index> of <target>`, and `index of <sub-expr> in <target>` operate on
+  0-based byte positions. (TypeScript operates on UTF-16 code units; for ASCII
+  parity all six targets produce identical outputs.)
+- **`contains`** is case-sensitive (native); **`starts with`** is case-sensitive
+  and **`ends with`** is case-insensitive for backward compatibility with
+  file-extension checks (both Python toolchain only).
+- **`replace <old> with <new> in <target>`** (Python toolchain only): replaces
+  all non-overlapping occurrences; an empty `<old>` returns `<target>`
+  unchanged.
+- **`upper` / `lower`** (Python toolchain only): return an uppercased /
+  lowercased copy.
+- **`trim`** (native): strips leading and trailing ASCII whitespace (`' '`,
+  `'\t'`, `'\n'`, `'\r'`, `'\v'`, `'\f'`).
+- **`split <target> by <separator>`**: splits around every occurrence of a
+  non-empty separator → `List<String>`. An empty literal separator is rejected
+  statically; a dynamic empty separator at runtime prints
+  `Error: empty separator in split` and exits 1.
+- **`join <items> with <separator>`**: joins a `List<String>` with `<separator>`
+  between adjacent elements → `String`.
+- **`index of <substring> in <target>`**: 0-based `Int` index of the first
+  occurrence, or `-1` when absent.
+- **`char at <index> of <target>`**: out-of-range prints
+  `Error: string index <index> out of range` and exits 1.
+- **`text of <int-expr>`** (native): formats an `Int` to its plain decimal
+  `String`. (Synonyms `string of`, `text from`, `string from` — Python
+  toolchain.)
+- **`integer value of <string-expr>`** (Python toolchain only): parses a signed
+  64-bit decimal integer after trimming ASCII whitespace; invalid text prints
+  `Error parsing integer: <original>` and exits 1 (synonym `integer of`).
+- **`number of <string-expr>` / `character of <int-expr>`** (Python toolchain
+  only): Unicode codepoint of the first character / the character for a
+  codepoint. ASCII 32..126 round-trip parity is guaranteed across all backends.
+- **`sha256 of <string-expr>`** (native): 64-character lowercase hex digest of
+  the UTF-8 bytes; byte-identical across all six targets.
+- **Character predicates:** `is letter` is native; `is digit` / `is upper` /
+  `is lower` are Python toolchain only. All use ASCII-only byte semantics; a
+  non-1-length operand is `false`; non-ASCII letters (`é`, `ñ`) are `false` by
+  design.
 
 ---
 
 ## 8. Functions
 
-**Conversational syntax (LLM-voice only):** define helpers with `define function ... with ...`, then call them with `... from <args>`:
+Canonical voice — every parameter carries an explicit `: <Type>` annotation:
 
 ```meme
-define function withdraw with balance, amount
-  if amount <= balance
-    return balance - amount
-  else
-    return balance - amount - 10
+function withdraw(balance: Float, amount: Float) -> Float:
+    if amount <= balance:
+        return balance - amount
+    else:
+        return balance - amount - 10
 
-# Call helpers from top-level code (do not define main()):
-define result as withdraw from 100, 30
-print result
+# Call from top-level code (do not define main()):
+define result2: Float as withdraw(100, 30)
+print result2
 ```
 
-> **Note on `main()`:** Memelang programs are top-level statements; defining a function named `main()` is rejected by the static verifier (`Error: do not define main() — Memelang programs are top-level statements; use 'call <fn>(...)' or top-level code`). Invoke helpers from top-level code or use `call <fn>(...)`.
+(A function defined `-> Float` is called with `withdraw(100, 30)` in canonical
+voice; the `withdraw from 100, 30` phrasing is conversational — **Python
+toolchain only**.)
 
-- In **LLM-voice only**, untyped parameters infer their type from use (`Float` by default; write
-  `with balance as Int` style annotations or the word *integer* when you need `Int`).
-- In **offline (`heuristic`)** mode, every parameter must carry an explicit `: <Type>` annotation.
-- A function has **one static return type**. If one branch returns a number and another
-  returns an error string, write the error branch as a failure:
+- A function has **one static return type**. If one branch returns a number and
+  another returns an error string, write the error branch as a failure
+  (**Python toolchain only** — this example uses `ends with`, `fail with`, and
+  the JSON number-list reader):
 
 ```meme
-# LLM-voice only:
-define function loadFile with filepath
-  if filepath is json
-    define list as fromFile from filepath
-    return list
-  else return "Wrong File Type"
-
-# Offline (heuristic):
 function loadFile(filepath: String) -> List<Float>:
     if filepath ends with ".json":
         define list fromFile as read JSON number list from filepath
@@ -462,30 +479,25 @@ function loadFile(filepath: String) -> List<Float>:
         fail with "Wrong File Type"
 ```
 
-The `else return "<message>"` form (**LLM-voice only**) and `fail with "<message>"` (**offline**) compile to a `fail_stmt`: it prints the message to stdout and **exits with status code 1 (non-zero)** — it counts as diverging/returning on that branch, so the static verifier stays happy.
+`fail with "<message>"` prints the message to stdout and **exits with status
+code 1** — it counts as a diverging/returning branch, so the static verifier
+stays happy. (**Python toolchain only** for now; natively, use
+`print error "..."` + `exit with code 1`.)
 
-To exit the process immediately with an arbitrary integer status code (without printing an error line), use `exit with code <int-expr>` (**offline** & **LLM-voice**):
+To exit immediately with an arbitrary integer status code (without printing):
 
 ```meme
 if errors > 0:
     exit with code 2
-exit with code 0
 ```
 
-Exit codes use C `exit()` unsigned-byte truncation (`code & 0xFF` modulo 256) across all three targets (Python, Rust, C++), so values outside `0..255` wrap deterministically into `0..255` (e.g., `-1` → `255`, `256` → `0`, `258` → `2`). Like `fail with`, `exit with code` counts as a diverging return path in the static verifier.
+Exit codes use C `exit()` unsigned-byte truncation (`code & 0xFF`) across all
+reference targets, so values outside `0..255` wrap deterministically (`-1` →
+`255`, `256` → `0`, `258` → `2`). `exit with code` counts as a diverging return
+path in the static verifier.
 
-**Structured English equivalent** (**offline** & **LLM-voice**, typed, with colons):
-
-```meme
-function withdraw(balance: Float, amount: Float) -> Float:
-    if amount <= balance:
-        return balance - amount
-    else:
-        return balance - amount - 10
-```
-
-**Calling functions as statements (`call`):**
-To invoke a function for its side effects without assigning its return value, use the `call` statement (**offline** & **LLM-voice**, all six targets):
+**Calling functions as statements (`call`):** to invoke a function for its side
+effects, use the `call` statement — the return value, if any, is discarded:
 
 ```meme
 function log_message(msg: String) -> Void:
@@ -494,11 +506,11 @@ function log_message(msg: String) -> Void:
 call log_message("system initialized")
 ```
 
-For `Void` functions, `call` is the natural way to execute procedures. If the called function returns a non-`Void` value (such as a status code), its return value is safely discarded. This retires the earlier `define rc as func(...)` workaround idiom (though assigning the return value still works).
-
 ### Mutual Recursion and Forward References
 
-Functions in the same file or imported module support **forward references** and **mutual recursion** via two-pass definition resolution. A function can call another function defined later in the same file without forward declaration boilerplate:
+Functions support **forward references** and **mutual recursion** — a function
+can call another function defined later in the same file (or imported module)
+without forward-declaration boilerplate:
 
 ```meme
 function is_even(n: Int) -> Bool:
@@ -512,39 +524,21 @@ function is_odd(n: Int) -> Bool:
     return is_even(n - 1)
 ```
 
-Static verification resolves top-level function signatures in a first pass before checking function bodies in a second pass, and backends emit appropriate forward declarations across all targets (such as C and C++).
+Verification resolves top-level function signatures in a first pass before
+checking bodies in a second pass, and the C backends emit forward declarations
+automatically.
 
 ---
 
 ## 9. Writing Unambiguous English
 
-The compiler refuses to guess. If a sentence has two readings, it halts (exit code 2)
-with numbered candidates and locks nothing. The classic example:
+The compiler refuses to guess. In the **Python toolchain**, if a sentence has
+two readings it halts (exit code 2) with numbered candidates and locks nothing —
+you resolve once with `--resolve ID=OPT` and the choice is locked into
+`build.lock` forever (see the Appendix for that workflow; the native compiler
+has no resolver, so it rejects such programs outright).
 
-```meme
-array = 10.random numbers
-
-for each number in array
-    sort from 1 to 10
-```
-
-compiles to a warning like:
-
-```text
-[Compiler Warning: Ambiguous Intent at Statement 2 (Line 3)]
-  Did you mean:
-    (1) Mutate `array` by sorting all elements in ascending order
-    (2) Clamp each item in `array` between bounds and sort ascending
-    (3) Generate random integers restricted to the specified range for `array` and sort
-```
-
-Resolve it once, and the choice is locked forever:
-
-```bash
-uv run meme compile array.meme --resolve 2=3 --target rust
-```
-
-**Habits that never trigger ambiguity:**
+**Habits that keep programs unambiguous (both voices):**
 
 1. **Name the target of mutations.** Write `sort array ascending`, not bare
    `sort from 1 to 10`.
@@ -557,18 +551,21 @@ uv run meme compile array.meme --resolve 2=3 --target rust
    over improvised phrasing — the verifier knows the verbs.
 6. **Reuse variable names consistently.** The compiler auto-heals small typos, but
    don't rely on it.
+7. **Avoid naming functions after statement keywords** (`add`, `remove`,
+   `print`, ...). The native compiler currently refuses such programs with an
+   "opaque" construct error; a function named `square` is fine, one named `add`
+   is not.
 
 ---
 
-## 10. Determinism and Lockfiles
+## 10. Determinism and Lockfiles (Python toolchain)
 
-Compiling writes `build.lock` in the current working directory by default (or to a custom
-path via `--lockfile <path>`): a SHA-256 of the source plus the fully-resolved IR plus
-the **Canonical Structured English** decompilation of your program. Rebuilds read the
-lockfile — **zero LLM calls, zero latency** — so the same source always produces the
-same output.
-
-Inspect what the compiler understood:
+Compiling with `meme compile` writes `build.lock` in the current working
+directory by default (or to a custom path via `--lockfile <path>`): a SHA-256 of
+the source plus the fully-resolved IR plus the **Canonical Structured English**
+decompilation of your program. Rebuilds read the lockfile — **zero LLM calls,
+zero latency** — so the same source always produces the same output, even if it
+was originally dictated to an LLM.
 
 ```bash
 uv run meme explain my_program.meme      # canonical English + lock status
@@ -576,14 +573,16 @@ uv run meme check my_program.meme        # verify without compiling
 cat build.lock                           # the locked IR and canonical form
 ```
 
-If you edit the `.meme` file, the SHA changes and the compiler re-synthesizes on the
-next compile, then re-locks.
+If you edit the `.meme` file, the SHA changes and the compiler re-synthesizes on
+the next compile, then re-locks. The native compiler has no lockfiles — it is
+already fully deterministic end to end.
 
 ---
 
 ## 11. Records and Maps
 
-Memelang supports typed user-defined records (structs) and key-value maps (dictionaries) for modeling structured data, domain entities, and API contracts.
+Memelang supports typed user-defined records (structs) and key-value maps
+(dictionaries) for modeling structured data, domain entities, and API contracts.
 
 ### Records (Structs)
 
@@ -597,29 +596,33 @@ record User:
     is_active: Bool
 ```
 
-Records can contain scalar fields (`Int`, `Float`, `Bool`, `String`), collection fields (`List<T>`, `Map<K, V>`, `Set<T>`), and `Optional<T>` fields. Records may also be directly recursive via `Optional<Record>` indirection (e.g., `parent: Optional<Node>`), or indirectly through collections (`children: List<Node>`). Across all six targets (Python, Rust, C++, Go, C, TypeScript), recursive records use safe pointer/heap indirection (heap-allocated `Box` in Rust, `_MemeBoxOpt` pointer in C++, heap pointers in C/Go, objects/references in Python/TypeScript) preventing infinite struct size.
+Records can contain scalar fields (`Int`, `Float`, `Bool`, `String`), collection
+fields (`List<T>`, `Map<K, V>`, `Set<T>`), and `Optional<T>` fields. Records may
+also be directly recursive via `Optional<Record>` indirection (e.g.
+`parent: Optional<Node>`), or indirectly through collections (`children:
+List<Node>`). Across all six reference targets, recursive records use safe
+pointer/heap indirection preventing infinite struct size.
 
-> **Empty collections as general expressions:** `empty List<T>`, `empty Set<T>` (or `empty set of <T>`), and `empty Map<K, V>` are general expressions. They parse and evaluate anywhere an expression is expected — including inside record literal field initializers (`Node(value=1, children=empty List<Node>)`), function call arguments (`foo(empty Map<Int, String>)`), list literals (`[empty List<Int>]`), return statements, and comparison expressions.
+> **Empty collections as general expressions:** `empty List<T>`, `empty Set<T>`
+> (or `empty set of <T>`), and `empty Map<K, V>` are general expressions — they
+> parse and evaluate anywhere an expression is expected, including record
+> literal field initializers, function call arguments, list literals, return
+> statements, and comparison expressions.
 
-Construct a record using `RecordName(field1=val1, field2=val2)`:
+Construct a record with `RecordName(field1=val1, field2=val2)`:
 
 ```meme
 define admin as User(id=1, name="Alice", email="alice@corp.internal", is_active=true)
 ```
 
-Access fields with dot notation:
+Access fields with dot notation; mutate them with `set <target>.<field> to`:
 
 ```meme
 print admin.name, admin.email
-```
-
-Mutate fields with `set <target>.<field> to <value>`:
-
-```meme
 set admin.is_active to false
 ```
 
-Record types can be used as function parameters and return types:
+Record types work as function parameters and return types:
 
 ```meme
 record AuthResponse:
@@ -631,53 +634,40 @@ function authenticate(user_id: Int, username: String) -> AuthResponse:
     return AuthResponse(success=true, user=u)
 ```
 
-### Maps (Lookup Tables / Dictionaries)
+### Maps (Lookup Tables / Dictionaries) — Python toolchain only
 
-Maps associate keys of a static type with values of a static type. Define maps with literal `{key: value, ...}` or `empty Map<KeyType, ValueType>`:
+Maps associate keys of a static type with values of a static type:
 
 ```meme
 define user_roles as {"alice": "admin", "bob": "editor"}
 define user_scores as empty Map<String, Int>
-```
 
-Set key-value entries:
-
-```meme
 set user_roles["charlie"] to "viewer"
 set user_scores["alice"] to 100
-```
 
-Read entries with index lookup `m[key]` or provide a default fallback with `m[key] default <fallback>`:
-
-```meme
 define role as user_roles["alice"]
 define guest_role as user_roles["nobody"] default "guest"
-```
 
-Check key membership with `target has key key`:
-
-```meme
 if user_roles has key "alice":
     print "Found alice"
-```
 
-Iterate over map keys in deterministic sorted key order (optionally with a 0-based index):
-
-```meme
-for each k in user_roles:
+for each k in user_roles:                  # sorted deterministic key order
     print k, user_roles[k]
-
-for each index idx item k in user_roles:
-    print idx, k, user_roles[k]
 ```
 
-All three compiler backends (Python, standalone Rust, and C++20) generate native representations (Python `@dataclass` and `dict`, Rust `struct` and `std::collections::HashMap`, C++ `struct` and `std::unordered_map`) with deterministic output formatting and sorted-key iteration parity.
+> **Native note:** maps are not yet in the native subset (literals, `keys of`,
+> sorted key iteration, and map JSON). A portable native-safe idiom is two
+> parallel lists with an `Optional`-returning lookup — see the
+> [Cookbook](COOKBOOK.md#5-key-value-store-without-maps-native-safe-idiom).
+
+All six reference targets generate native representations with deterministic
+output formatting and sorted-key iteration parity.
 
 ---
 
 ## 11b. File I/O
 
-Memelang provides four built-in file I/O constructs supported in both **offline** (`heuristic`) and **LLM-voice** modes:
+Core file I/O, in canonical voice:
 
 ```meme
 define path: String as "notes.txt"
@@ -685,20 +675,25 @@ define path: String as "notes.txt"
 if not (file exists path):
     write file path with "Header\n"
 
-append "First item\n" to file path
-define contents: String as read string from file path
+define contents as read string from file path
 print contents
 ```
 
-- **`write file <path> with <string-expr>`** — overwrites `<path>` with `<string-expr>` (creating the file if missing). Both `<path>` and `<string-expr>` must have type `String`.
-- **`append <string-expr> to file <path>`** (or `add <string-expr> to file <path>`) — appends `<string-expr>` to the end of `<path>` without truncating existing contents (creating the file if missing). Both arguments must have type `String`.
-- **`read string from file <path>`** — reads the entire UTF-8 text of `<path>` and returns a `String`. If the file does not exist or cannot be read, the program prints `Error reading file: <path>` to stdout and exits immediately with status code `1` across all four targets (Python, Rust, C++, Go).
-- **`file exists <path>`** — returns `Bool` (`true` if `<path>` exists and is a regular file, `false` otherwise). Never raises a runtime error.
-- **`read json file <path> as List<T>`** — reads a JSON array from `<path>` as `List<Int>`, `List<Float>`, `List<String>`, or `List<Bool>` (**offline** & **LLM-voice**). Handles arbitrary whitespace between tokens, quoted strings with JSON escapes (`\"`, `\\`, `\n`, `\t`, `\uXXXX`), and `true`/`false` booleans. JSON `null` or element type mismatches (e.g., booleans inside an `Int`/`Float` list) fail deterministically with exit code `1` across Python, Rust, C++, and Go. The legacy alias `read JSON number list from <path>` remains supported for `List<Float>`.
+- **`write file <path> with <string-expr>`** — overwrites `<path>` with
+  `<string-expr>` (creating the file if missing). Both must be `String`.
+- **`read string from file <path>`** — reads the entire UTF-8 text of `<path>`.
+  Missing file: prints `Error reading file: <path>` and exits 1 — unless you use
+  the null-safe form (section 11j).
+- **`file exists <path>`** — returns `Bool`. Never raises a runtime error.
 
-### File Management (11b.1)
+> **Native note:** `write file`, `read string from file`, `file exists`, and
+> `delete file` are supported natively. The filesystem-management verbs below
+> (`append ... to file`, `copy`, `move`, `rename`, `create directory`,
+> `list files in`) and `read lines from file` are currently **Python toolchain
+> only**. Programs run in your current directory with the native driver, so
+> relative paths behave as expected.
 
-Six filesystem-management builtins (**offline** & **LLM-voice**, all six targets):
+### File Management (11b.1) — Python toolchain only
 
 ```meme
 copy file "raw/card.jpg" to "photos/card.jpg"
@@ -709,14 +704,16 @@ create directory "photos/2026"
 define names: List<String> as list files in "photos"
 ```
 
-- **`copy file <src> to <dst>`** — copies, overwriting an existing destination; creates parent directories if needed. Missing source: prints `Error copying file: <src>`, exits 1.
+- **`copy file <src> to <dst>`** — copies, overwriting an existing destination;
+  creates parent directories if needed. Missing source: `Error copying file: <src>`, exit 1.
 - **`move file <src> to <dst>`** — moves (overwrites destination). Missing source: `Error moving file: <src>`, exit 1.
-- **`rename file <path> to <new-name>`** — renames (relocates if `<new-name>` is a path). Missing source: `Error renaming file: <path>`, exit 1.
-- **`delete file <path>`** — removes the file. Missing file: `Error deleting file: <path>`, exit 1.
+- **`rename file <path> to <new-name>`** — renames (relocates if `<new-name>` is a path).
+- **`delete file <path>`** — removes the file (supported natively). Missing file: `Error deleting file: <path>`, exit 1.
 - **`create directory <path>`** — recursive, idempotent (`mkdir -p` semantics).
-- **`list files in <path>`** — returns `List<String>` of entry names (files and subdirectories, plain names not paths), **sorted lexicographically** for deterministic parity. Invalid path: `Error listing directory: <path>`, exit 1.
+- **`list files in <path>`** — `List<String>` of entry names, **sorted
+  lexicographically**. Invalid path: `Error listing directory: <path>`, exit 1.
 
-### Safe Conversion & Character Checks (11b.2)
+### Safe Conversion & Character Checks (11b.2) — Python toolchain only
 
 ```meme
 define qty: Int as integer value of text or else 0
@@ -724,15 +721,21 @@ if is digit first_char:
     print "numeric"
 ```
 
-- **`integer value of <s> or else <d>`** — safe parse: returns the parsed Int, or `<d>` when `<s>` is not valid integer text. The default is **lazy** — evaluated only when parsing fails (mirrors `value of x or else`). Synonym forms follow `integer value of`.
-- **`is digit <c>`** — `Bool`: true when `<c>` is a single character `0`-`9`. Empty string or multi-character input is `false`.
+- **`integer value of <s> or else <d>`** — safe parse: the parsed `Int`, or
+  `<d>` when `<s>` is not valid integer text. The default is **lazy** —
+  evaluated only when parsing fails.
+- **`is digit <c>`** — true when `<c>` is a single character `0`-`9`.
 
 ### List Removal (11b.3)
 
-- **`remove item <index> from <list-var>`** — statement; removes the element at `<index>` in place, shifting later elements left. Out-of-range index: deterministic `Error: list index out of range`, exit 1.
-- **`remove last item from <list-var>`** — statement; removes the final element (out-of-range on an empty list uses the same error).
+- **`remove item <index> from <list-var>`** — removes the element at `<index>`
+  in place (**Python toolchain only**).
+- **`remove last item from <list-var>`** — removes the final element
+  (supported natively).
+- **`remove <value> from <set-var>`** — set removal (**Python toolchain only**;
+  natively, sets support `add` and `contains`).
 
-### Line-by-Line File Reading (11b.4)
+### Line-by-Line File Reading (11b.4) — Python toolchain only
 
 ```meme
 define lines: List<String> as read lines from file "cards.csv"
@@ -740,10 +743,10 @@ for each line in lines:
     print line
 ```
 
-- **`read lines from file <path>`** — returns `List<String>` containing the lines of `<path>` without newline characters (`\n`), and without a trailing empty element for a final newline (e.g. `"a\nb\n"` and `"a\nb"` both yield `["a", "b"]`). An empty file returns an empty list (`[]`).
-- **Implementation Note:** This is an ergonomic builtin implemented as a whole-file read followed by splitting in a single runtime helper call, rather than a streaming runtime iterator. It is lightweight and suited for personal-collection scale data.
-- **Line Ending Semantics:** `read lines from file` splits strictly on `\n`. On CRLF files (`\r\n`), `\r` is treated as an ordinary character and preserved on each line (e.g. `"a\r"`). Callers dealing with CRLF inputs can use `trim` to strip carriage returns.
-- **Error Behavior:** Missing or unreadable files fail deterministically with `Error reading file: <path>` and exit code 1 across all six targets, identical to `read string from file`.
+- **`read lines from file <path>`** — `List<String>` of the lines of `<path>`
+  without newline characters; `"a\nb\n"` and `"a\nb"` both yield `["a", "b"]`;
+  an empty file returns `[]`. Splits strictly on `\n` (on CRLF files, `\r` is
+  preserved — use `trim`). Missing file: `Error reading file: <path>`, exit 1.
 
 ### Expression Statements (11b.5)
 
@@ -754,37 +757,24 @@ function greet(name: String) -> Void:
 call greet("world")
 ```
 
-- **`call <function-name>(<args>)`** — invokes `<function-name>` as a statement. If the function returns a value (e.g. `Int` or `String`), the return value is discarded. The function may return `Void` or any data type.
-- **Verification:** The target function must exist and its parameter count and argument types must match the function signature, checked identically to call expressions.
-- **Retires Workaround:** Retires the `define rc as func(...)` workaround pattern; capturing the return value in a variable remains valid.
+- **`call <function-name>(<args>)`** — invokes the function as a statement;
+  the return value is discarded. The target function must exist with matching
+  parameter count and types.
 
 ### Character Predicates (11b.6)
 
 ```meme
 if is letter c:
     print "Alphabetic character"
-
-if is upper c:
-    print "Uppercase letter"
-
-if is lower c:
-    print "Lowercase letter"
 ```
 
-Memelang provides three character predicates alongside `is digit` (section 11b.2) for character classification:
-
-- **`is letter <c>`** — returns `Bool` (`true` if `<c>` is an ASCII letter `A`-`Z` or `a`-`z`, `false` otherwise).
-- **`is upper <c>`** — returns `Bool` (`true` if `<c>` is an ASCII uppercase letter `A`-`Z`, `false` otherwise).
-- **`is lower <c>`** — returns `Bool` (`true` if `<c>` is an ASCII lowercase letter `a`-`z`, `false` otherwise).
-
-**Input and Character Model Semantics:**
-- `<c>` must be a `String`.
-- If `<c>` has length other than 1 (i.e. empty string `""` or multi-character string `"abc"`), all predicates return `false`.
-- **ASCII-only byte semantics:** These predicates test ASCII byte values (`a`-`z`, `A`-`Z`). Non-ASCII letters (e.g., `é`, `ñ`, `ü`) evaluate to `false`. This matches memelang's current ASCII string model (see `GAPS.md` Unicode note) so users aren't surprised when `is letter "é"` is `false`. Divergence risk between codegen targets on Unicode is explicitly avoided by sticking to ASCII.
+- **`is letter <c>`** — ASCII letter `A`-`Z` or `a`-`z` (supported natively).
+- **`is upper <c>` / `is lower <c>` / `is digit <c>`** — ASCII classification
+  (**Python toolchain only**).
+- All take a `String`; length other than 1 evaluates to `false`; ASCII-only byte
+  semantics so non-ASCII letters evaluate to `false` by design.
 
 ### Command-Line Arguments (`argv`)
-
-Memelang programs can inspect command-line arguments using two built-in expressions (**offline** & **LLM-voice**):
 
 ```meme
 define argc: Int as argument count
@@ -795,39 +785,39 @@ else:
     print "No arguments provided"
 ```
 
-- **`argument count`** — returns `Int` equal to `argc` (**including the program name** at index `0`). When invoked with no user arguments, `argument count` is `1`. When invoked with `K` user arguments, `argument count` is `1 + K`.
-- **`argument <n>`** — returns `String` at integer index `<n>`. User arguments are **1-based** (`argument 1` is the first user argument, `argument 2` is the second, and `argument 0` is the program path/name). If `<n>` is out of range (`< 0` or `>= argument count`), the program prints `Error: argument index <n> out of range` to stdout and exits immediately with status code `1` across all four targets (Python, Rust, C++, Go). Negative literal indices are rejected statically by the verifier.
-- **Forwarding arguments with `meme run`:** To pass command-line arguments to a program executed via `meme run`, separate compiler options from program arguments using a literal `--`:
+- **`argument count`** — `Int` equal to `argc` **including the program name** at
+  index `0`: no user arguments → `1`; `K` user arguments → `1 + K`.
+- **`argument <n>`** — `String` at index `<n>`. User arguments are **1-based**
+  (`argument 0` is the program path/name). Out of range: prints
+  `Error: argument index <n> out of range` and exits 1. Negative literal indices
+  are rejected statically.
+- **Forwarding arguments:** with the native driver, everything after the source
+  file is forwarded as argv: `./memelang run app.meme hello world`. With the
+  Python toolchain, use `--`:
   ```bash
   uv run meme run app.meme --target python -- hello world
   ```
-  Everything following `--` is forwarded as the program's argv. `argument count` and `argument <n>` see exactly those forwarded arguments, matching the behavior of binaries produced by `meme build app.meme -o app && ./app hello world` across all six runtime targets.
 
 ### Standard Error Output (11b.7)
-
-Memelang provides the `print error` statement for outputting diagnostics, warnings, and error messages to standard error (`stderr`) (**offline** & **LLM-voice**):
 
 ```meme
 print error "fatal: configuration file not found"
 print error "failed at index:", idx, "with code:", err_code
 ```
 
-- **`print error <expr1>, <expr2>, ...`** — formats and joins expressions with a space delimiter and prints the formatted line to `stderr` with a trailing newline.
-- Formatting and expression joining follow identical semantics to standard `print` (`_meme_fmt`), only the output stream differs (`stderr` instead of `stdout`).
-- **Cross-target parity across all six targets:**
-  - **Python:** `_meme_builtins.print(..., file=_meme_sys.stderr)`
-  - **Rust:** `eprintln!(...)`
-  - **C++:** `std::cerr << ... << '\n';`
-  - **Go:** `fmt.Fprintln(os.Stderr, ...)`
-  - **C:** `fprintf(stderr, "%s ...\n", ...);`
-  - **TypeScript:** `process.stderr.write(...)`
-- **Diagnostic preference:** While `fail with <msg>` also halts execution with an error message (to stdout for backward compatibility), `print error` is the preferred mechanism for stderr diagnostics, logging, and error reporting.
+- **`print error <expr1>, <expr2>, ...`** — joins expressions with a space and
+  prints to `stderr` with a trailing newline; formatting identical to `print`.
+- While `fail with <msg>` also halts with an error message (to stdout for
+  backward compatibility), `print error` is the preferred mechanism for stderr
+  diagnostics.
 
 ---
 
 ## 11c. Optional Values (Optional<T>)
 
-Memelang uses `Optional<T>` as its deterministic null-safety and error-channel model (**offline** & **LLM-voice**). `Optional<T>` represents a value of type `T` that may either be present or absent (`nothing`).
+Memelang uses `Optional<T>` as its deterministic null-safety and error-channel
+model. `Optional<T>` is a value of type `T` that may either be present or absent
+(`nothing`).
 
 ```meme
 # Declaration & initialization
@@ -851,20 +841,31 @@ print unwrapped  # prints 42
 ```
 
 ### Static Rules & Parity Semantics
-- **Strict typing (Null safety):** `Optional<T>` is NOT assignable where `T` is expected and vice-versa. You cannot access the inner value without unwrapping (`value of x` or `value of x or else <default>`).
-- **No nested optionals:** `Optional<Optional<T>>` is statically rejected by the verifier.
-- **No `Optional<Void>`:** declaring variables or parameters as `Optional<Void>` or untyped `define x as nothing` is statically rejected.
-- **Functions:** functions may return `Optional<T>`. `return nothing` is legal only in functions declaring `-> Optional<T>`.
-- **Short-circuiting fallback:** in `value of x or else <expr>`, `<expr>` is evaluated **only** when `x` is absent (`nothing`). If `x` is present, the `<expr>` branch is never executed (preventing unwanted side effects or runtime exceptions like division by zero).
-- **Strict unwrap failure:** if `value of x` is evaluated on an absent optional (`nothing`), the program prints `Unwrap failed: Optional value is nothing` to stdout and exits with status code `1` across Python, Rust, and C++.
+- **Strict typing (null safety):** `Optional<T>` is NOT assignable where `T` is
+  expected and vice-versa. You cannot access the inner value without unwrapping
+  (`value of x` or `value of x or else <default>`).
+- **No nested optionals:** `Optional<Optional<T>>` is statically rejected.
+- **No `Optional<Void>`:** declaring `Optional<Void>` or untyped
+  `define x as nothing` is statically rejected.
+- **Functions:** functions may return `Optional<T>`; `return nothing` is legal
+  only in functions declaring `-> Optional<T>`.
+- **Short-circuiting fallback:** in `value of x or else <expr>`, `<expr>` is
+  evaluated **only** when `x` is absent — present values never execute the
+  fallback (no unwanted side effects, no division by zero in the fallback).
+- **Strict unwrap failure:** `value of x` on an absent optional prints
+  `Unwrap failed: Optional value is nothing` and exits 1.
 
 ---
 
 ## 11d. Modules and Imports (use <module>)
 
-Memelang supports multi-file program decomposition via `use <module>` (**offline** and **LLM-voice**).
+Multi-file program decomposition via `use <module>`:
 
 ```meme
+# math_ops.meme
+function square(n: Int) -> Int:
+    return n * n
+
 # geometry.meme
 use math_ops
 
@@ -876,7 +877,7 @@ function make_point(x: Int, y: Int) -> Point:
     return Point(x=x, y=y)
 
 function distance_squared(p: Point) -> Int:
-    return add(square(p.x), square(p.y))
+    return square(p.x) + square(p.y)
 
 # main.meme
 use geometry
@@ -886,21 +887,40 @@ define dist: Int as distance_squared(p)
 print dist
 ```
 
+```bash
+./memelang run main.meme     # modules resolve automatically
+```
+
 ### Static Rules & Parity Semantics
-- **Surface Syntax:** `use <module>` must be a top-level statement. The `<module>` specifier can be a bare identifier (e.g. `use math_ops`) or a parent-relative path like `use ../common_lib` or `use ../../shared/math_ops` (one or more leading `../`). No quotes or `.meme` extension. The compiler resolves `<module>.meme`.
-- **Relative Resolution:** Modules are resolved: (1) in the directory containing the importing file, and (2) if not found and the specifier starts with `../`, relative to the parent directory recursively for each `../` prefix. Missing module files produce a static verifier error explicitly naming the expected path.
-- **Importable Items:** Only top-level function declarations (`function ...`) and record definitions (`record ...`) (plus nested `use` statements) are permitted inside modules. Modules cannot contain top-level executable statements (`print`, loops, assignments); attempting to do so triggers a static verifier error.
-- **Flat Namespace & Hard Collisions:** All imported functions and records enter the importing file's flat namespace. If an imported symbol name collides with another imported symbol, a local definition, or a local variable, the static verifier halts with a clear collision error (no silent shadowing).
-- **No Re-export:** Imports are strictly non-transitive. If module `B` imports module `A`, another file `C` that imports `B` does not gain access to `A`'s symbols; `C` must write `use A` itself to use `A` directly.
-- **Cycle Detection:** Circular module imports (`A -> B -> A`) are detected at compile-time and reported with the full cycle path.
-- **Deterministic Topological Codegen:** Single-binary codegen is preserved across all four targets (**Python**, **Rust**, **C++**, **Go**). Imported definitions are topologically sorted (dependencies first) and concatenated before the root program's items.
-- **Transitive Lockfile Hashing:** Deterministic lockfiles record the SHA-256 hashes of the root file and all transitively imported module files. Any change or removal in any module file in the dependency closure invalidates the lock and forces re-verification.
+- **Surface syntax:** `use <module>` must be a top-level statement. The specifier
+  is a bare identifier (no quotes, no `.meme` extension); the compiler resolves
+  `<module>.meme`.
+- **Resolution:** modules resolve in the directory containing the importing file.
+  Parent-relative specifiers (`use ../common_lib`) are a Python-toolchain
+  feature; the native compiler currently resolves siblings only — a parent-relative
+  import parses but its functions are reported unknown at codegen.
+- **Importable items:** only top-level `function` declarations, `record`
+  definitions, and nested `use` statements are permitted inside modules. Modules
+  cannot contain top-level executable statements
+  (`Module <name> may only contain functions, records, and use statements`).
+- **Flat namespace & hard collisions:** imported symbols enter the importing
+  file's flat namespace; collisions halt with a clear error (no silent shadowing).
+- **No re-export:** imports are strictly non-transitive — if `B` imports `A`,
+  a file `C` importing `B` does not gain `A`'s symbols. (`C` must `use A`
+  itself to name `A`'s symbols directly; `A`'s functions called *inside* `B`
+  still work.)
+- **Cycle detection:** circular imports (`A -> B -> A`) are detected at
+  compile time with the full cycle path.
+- **Deterministic topological codegen:** imported definitions are topologically
+  sorted (dependencies first) and concatenated before the root program's items.
+- **Transitive lockfile hashing (Python toolchain):** lockfiles record SHA-256
+  hashes of the root file and all transitively imported modules.
 
 ---
 
 ## 11e. Assert Statements (assert)
 
-Memelang provides runtime assertions for invariant checking and test verification (**offline** and **LLM-voice**).
+Runtime assertions for invariant checking:
 
 ```meme
 define x: Int as 5
@@ -910,16 +930,14 @@ print "assertion passed"
 ```
 
 ### Static Rules & Parity Semantics
-- **Syntax:** `assert <expr>` evaluates `<expr>` which must statically type-check to `Bool`.
-- **Failure Behavior:** If `<expr>` evaluates to `false` at runtime, the program immediately writes an assertion failure message to `stderr` and terminates with status code `1` across all six targets (**Python**, **Rust**, **C++**, **Go**, **C**, **TypeScript**).
-- **Parity Format:** On assertion failure, `stderr` outputs: `ASSERT FAILED line <lineno>: <expr>\n`.
-- **Success:** If `<expr>` evaluates to `true`, execution continues without runtime overhead or output.
+- **Syntax:** `assert <expr>` — `<expr>` must statically type-check to `Bool`.
+- **Failure:** writes `ASSERT FAILED line <lineno>: <expr>` to `stderr` and
+  terminates with status code 1 across all six reference targets.
+- **Success:** no output, no runtime overhead.
 
 ---
 
-## 11f. Test Blocks and Test Runner (test, meme test)
-
-Memelang includes first-class test blocks and a dedicated test runner command (`meme test`) (**offline** and **LLM-voice**).
+## 11f. Test Blocks and Test Runner (test, meme test) — Python toolchain only
 
 ```meme
 function double(n: Int) -> Int:
@@ -930,21 +948,26 @@ test double_test:
     assert ans == 8
 ```
 
-### Static Rules & Parity Semantics
-- **Surface Syntax:** `test <identifier>:` declares an isolated top-level test block. Test block names must match `[a-z_][a-z0-9_]*`.
-- **Top-Level Isolation:** Test blocks are not executed during normal program runs (`meme run` or standard binary execution). They are invoked specifically via the test harness.
-- **Dedicated Test Runner (`meme test`):**
+- **Surface syntax:** `test <identifier>:` declares an isolated top-level test
+  block. Test blocks are not executed during normal program runs.
+- **Dedicated test runner:**
+
   ```bash
   uv run meme test [PATH] [--target python|rust|cpp|go|c|ts]
   ```
-  `meme test` discovers `.meme` files in `PATH` (or `tests/` by default), compiles test programs, and runs each test block in an isolated process across the requested target backend.
-- **Reporting:** Outputs `PASS <file>::<name>` or `FAIL <file>::<name> (line <N>)`, followed by a summary `Ran N cases, M failed`. Returns exit code `0` when all tests pass, or `1` if any test fails.
+
+  Discovers `.meme` files in `PATH` (or `tests/` by default), compiles them, and
+  runs each test block in an isolated process. Reports
+  `PASS <file>::<name>` / `FAIL <file>::<name> (line <N>)` and
+  `Ran N cases, M failed`; exit 0 when all pass, 1 otherwise.
+- Natively, verify logic with `assert` statements at the bottom of your program
+  (they are part of the run) — see the Tutorial's final step.
 
 ---
 
 ## 11g. Float Formatting (format ... with N decimals)
 
-Memelang supports deterministic floating-point precision formatting (**offline** and **LLM-voice**).
+Deterministic floating-point precision formatting:
 
 ```meme
 define pi: Float as 3.1415926
@@ -953,16 +976,19 @@ print formatted
 ```
 
 ### Static Rules & Parity Semantics
-- **Syntax:** `format <expr> with <N> decimals` takes a `Float` expression and an integer `<N>` representing decimal places.
-- **Int to Float conversion:** `float of <int-expr>` converts an `Int` expression to `Float` (exact value with no precision loss for |x| < 2^53). This enables formatting integer amounts directly: `format float of cents with 2 decimals`.
-- **Return Type:** Returns a `String`.
-- **Cross-Target Parity:** Implements standardized half-away-from-zero rounding across all six targets, ensuring byte-identical float rendering across Python, Rust, C++, Go, C, and TypeScript.
+- **Syntax:** `format <expr> with <N> decimals` — a `Float` expression and an
+  integer `<N>`; returns a `String`.
+- **Int to Float conversion:** `float of <int-expr>` converts an `Int` to
+  `Float` (exact for |x| < 2^53), enabling `format float of cents with 2 decimals`
+  — **Python toolchain only** for now.
+- **Cross-target parity:** standardized half-away-from-zero rounding across all
+  six reference targets.
 
 ---
 
 ## 11h. JSON Record Serialization and Deserialization
 
-Memelang provides built-in strongly-typed JSON serialization and deserialization for user records (**offline** and **LLM-voice**).
+Strongly-typed JSON serialization for user records:
 
 ```meme
 record ServerConfig:
@@ -978,18 +1004,24 @@ if loaded is not nothing:
 ```
 
 ### Static Rules & Parity Semantics
-- **Reading Single Record:** `read json record <RecordType> from file <path> or else nothing` returns `Optional<RecordType>`. If `<path>` is missing, invalid JSON, or does not match the record schema, it safely returns `nothing`.
-- **Reading Record List:** `read json records <RecordType> from file <path> or else nothing` returns `Optional<List<RecordType>>`.
-- **Writing Records:** `write <record-expr> as json to file <path>` serializes `<record-expr>` into `<path>`.
-- **Writing Record Lists:** `write <list-of-records> as json to file <path>` serializes the list as a JSON array.
-- **Field Mappings:** Automatically serializes and deserializes primitive fields (`Int`, `Float`, `String`, `Bool`), collection fields (`List<T>`, `Set<T>`, `Map<String, T>`, `Map<Int, T>`), nested records (`RecordType`), optional records (`Optional<RecordType>`), and collections of records (`List<RecordType>`, `Set<RecordType>`, `Map<String, RecordType>`) with proper JSON escaping and recursive composition across all six targets.
-- **Recursive Records in JSON:** Recursive records such as `record Node: name: String, parent: Optional<Node>, children: List<Node>` can be serialized to JSON and deserialized back into structured records round-trip.
+- **Reading single record:** `read json record <RecordType> from file <path> or
+  else nothing` → `Optional<RecordType>`. Missing path, invalid JSON, or schema
+  mismatch safely returns `nothing`.
+- **Reading record list:** `read json records <RecordType> from file <path> or
+  else nothing` → `Optional<List<RecordType>>`.
+- **Writing:** `write <record-expr> as json to file <path>` (single record;
+  lists of records via `write <list-of-records> as json to file <path>` —
+  Python toolchain only).
+- **Field mappings:** primitives, collection fields, nested records, optional
+  records, and collections of records, with proper escaping and recursive
+  composition across all six reference targets.
+- **Recursive records in JSON:** records like
+  `record Node: name: String, parent: Optional<Node>, children: List<Node>`
+  round-trip through JSON.
 
 ---
 
-## 11i. System Clock and Environment Variables
-
-Memelang exposes system clock time and operating system environment variables (**offline** and **LLM-voice**).
+## 11i. System Clock and Environment Variables — Python toolchain only
 
 ```meme
 define now: Int as current epoch seconds
@@ -1000,15 +1032,16 @@ define port: String as value of env_port or else "3000"
 print port
 ```
 
-### Static Rules & Parity Semantics
-- **Current Epoch Seconds:** `current epoch seconds` returns an `Int` representing POSIX epoch timestamp (seconds since 1970-01-01T00:00:00Z UTC).
-- **Environment Variable:** `environment variable <name-expr>` accepts a `String` variable name and returns `Optional<String>`. Returns `optional <val>` if the environment variable is present in the process environment, or `nothing` if unset.
+- **`current epoch seconds`** — `Int` POSIX epoch timestamp (seconds since
+  1970-01-01T00:00:00Z UTC).
+- **`environment variable <name-expr>`** — `Optional<String>`; `optional <val>`
+  if set, `nothing` if unset.
 
 ---
 
 ## 11j. Optional File Readers
 
-Memelang provides null-safe file reading operations returning `Optional<T>` (**offline** and **LLM-voice**).
+Null-safe file reading returning `Optional<T>` — no panic on missing files:
 
 ```meme
 define content: Optional<String> as read string from file "missing.txt" or else nothing
@@ -1021,42 +1054,49 @@ if lines is nothing:
 ```
 
 ### Static Rules & Parity Semantics
-- **String Reader:** `read string from file <path> or else nothing` returns `Optional<String>`. If `<path>` exists and is readable, returns `optional <content>`. If `<path>` does not exist or cannot be read, returns `nothing` without terminating the process.
-- **Lines Reader:** `read lines from file <path> or else nothing` returns `Optional<List<String>>`. If `<path>` does not exist or cannot be read, returns `nothing`.
+- **String reader:** `read string from file <path> or else nothing` →
+  `Optional<String>` — `optional <content>` if readable, `nothing` otherwise,
+  without terminating. Also supports a direct fallback:
+  `read string from file <path> or else "default"` (**lazy** — the default is
+  evaluated only when absent).
+- **Lines reader:** `read lines from file <path> or else nothing` →
+  `Optional<List<String>>` (**Python toolchain only**).
 
 ---
 
 ## 11k. Sets (Set<T>)
 
-Memelang features first-class generic sets with deterministic sorted iteration order (**offline** and **LLM-voice**).
+First-class generic sets with deterministic sorted iteration order:
 
 ```meme
 define fruits: Set<String> as empty set of String
 add "banana" to set fruits
 add "apple" to set fruits
 add "apple" to set fruits
-print length of set fruits
+print length of fruits
 if fruits contains "apple":
     print "has apple"
-remove "apple" from set fruits
-for each item in fruits:
+remove "apple" from set fruits          # Python toolchain only
+for each item in fruits:                # always sorted order
     print item
 ```
 
 ### Static Rules & Parity Semantics
-- **Declaration:** `define <name> as empty set of <T>` or `define <name>: Set<T> as empty set of <T>`.
-- **Set Operations:**
-  - `add <expr> to set <name>`: adds element; idempotent (no duplicates).
-  - `remove <expr> from set <name>`: removes element if present; no-op if absent.
-  - `<name> contains <expr>`: returns `Bool` testing membership. Structural equality applies to records.
-  - `length of set <name>`: returns `Int` count of unique elements.
-- **Deterministic Sorted Iteration:** Iterating over a set (`for each item in set:`) always visits elements in deterministic sorted order (numeric order for numbers, lexicographic byte order for strings, field-order for records) across all six codegen targets.
+- **Declaration:** `define <name> as empty set of <T>` or
+  `define <name>: Set<T> as empty Set<T>`.
+- **Operations:** `add <expr> to set <name>` (idempotent);
+  `remove <expr> from set <name>` (no-op if absent — Python toolchain only);
+  `<name> contains <expr>` (structural equality for records);
+  `length of <name>`.
+- **Deterministic sorted iteration:** sets always visit elements in sorted order
+  (numeric for numbers, lexicographic byte order for strings, field-order for
+  records) across all six reference targets.
+- **Native note:** set *literals* (`{5, 1, 5}`) are not yet native — declare an
+  empty set and `add` elements.
 
 ---
 
 ## 11l. Two-Dimensional Lists (List<List<T>>)
-
-Memelang supports generic nested two-dimensional lists (**offline** and **LLM-voice**).
 
 ```meme
 define grid: List<List<Int>> as [[1, 2], [3, 4]]
@@ -1068,183 +1108,215 @@ for each row in grid:
 ```
 
 ### Static Rules & Parity Semantics
-- **Literals & Types:** Nested list literals `[[...], [...]]` type-check as `List<List<T>>`. Empty nested lists can be declared with `empty List<List<T>>`.
-- **Jagged Rows:** Rows can have varying lengths (ragged/jagged lists are fully supported).
-- **Indexing & Mutation:** Access elements via `g[i][j]` (0-based) and mutate elements via `set g[i][j] to <val>`. Out-of-bounds indexing triggers `Error: list index out of range` and exits code `1` across all targets.
-- **Iteration:** Rows can be iterated normally using `for each row in grid:`.
+- **Literals & types:** nested list literals type-check as `List<List<T>>`;
+  empty nested lists via `empty List<List<T>>`. Jagged rows are fully supported.
+- **Indexing & mutation:** `g[i][j]` (0-based), `set g[i][j] to <val>`.
+- **Bounds checking:** out-of-bounds indexing raises
+  `Error: list index out of range` and exits 1 with the Python toolchain. The
+  native compiler does **not** bounds-check list indexing today (out-of-range
+  reads return garbage values silently) — guard accesses with `length of` in
+  native programs.
+- **Iteration:** `for each row in grid:`.
 
 ---
 
 ## 12. CLI Cheat Sheet
 
-```bash
-uv run meme compile app.meme --target rust      # compile (writes build.lock, defaults to auto provider)
-uv run meme run app.meme --target python        # compile + execute (defaults to auto provider)
-uv run meme run app.meme --target python -- arg1 arg2  # compile + execute forwarding argv after --
-uv run meme run app.meme --target cpp --resolve 2=3
-uv run meme check app.meme                      # static check only
-uv run meme explain app.meme                    # show canonical form + lock status
-uv run meme build app.meme -o app               # compile to standalone native C binary (defaults to heuristic provider)
-uv run meme test tests/meme --target python     # run test suites (defaults to heuristic provider, advisory locks)
+**Native driver** (the shipped compiler — Canonical Structured English):
 
-# Providers:
-# compile, run, check, explain default to --provider auto (LLM-first)
-# build and test default to --provider heuristic (zero-LLM by default)
-uv run meme run app.meme --provider heuristic          # offline, structured English
-uv run meme run app.meme --provider ollama:qwen2.5-coder:3b
-uv run meme run app.meme --provider gemini:gemini-2.5-flash
+```bash
+./memelang run app.meme                  # compile & run (args after the file become argv)
+./memelang run app.meme hello world      # argv forwarded to the program
+./memelang build app.meme -o app         # standalone native executable (cc -O2 -lm)
+./memelang transpile app.meme -o app.c   # C11 source only (+ one .c per imported module)
+./memelang check app.meme [more.meme]    # static type-check only
+MEMELANG_CC=clang ./memelang build app.meme -o app             # choose the C compiler
+MEMELANG_CFLAGS="-O0 -g -lm" ./memelang build app.meme -o app  # custom compile flags
 ```
 
-Targets: `python`, `rust`, `cpp`, `go`. Rust output is standalone (compiles with bare
-`rustc`, no Cargo.toml); C++ output is standard C++20; Go output is standalone (`package main`, `func main`, compiles with `go build` or runs with `go run`, no go.mod or network needed).
+> `MEMELANG_CFLAGS` **replaces** the default `-O2 -lm` entirely — if your program
+> uses floats (`format`, `/` on Floats) include `-lm` yourself or the link fails
+> with undefined references to `floor`.
+
+**Python toolchain** (full surface — see the Appendix):
+
+```bash
+uv run meme compile app.meme --target rust      # compile (writes build.lock, defaults to auto provider)
+uv run meme run app.meme --target python        # compile + execute
+uv run meme run app.meme --target python -- arg1 arg2  # argv after --
+uv run meme run app.meme --target cpp --resolve 2=3    # resolve ambiguity candidate
+uv run meme check app.meme                      # static check only
+uv run meme explain app.meme                    # canonical form + lock status
+uv run meme build app.meme -o app               # native binary via C11 (heuristic provider by default)
+uv run meme test tests/meme --target python     # run test suites
+uv run meme run app.meme --provider ollama:qwen2.5-coder:3b   # dictation provider
+```
 
 ---
 
-## 13. Teaching the Language: the `examples/` Axis
+## 13. Teaching the Language: the `examples/` Axis (Python toolchain)
 
-The compiler's BM25 retriever learns phrasing from `.meme` files in `examples/` that
-have a paired, verified `.meme.lock` sidecar (such as the locked examples in
-`examples/cs101/`, `cs102/`, `cs103/`, and `examples/advanced/`). When you invent a phrasing the compiler doesn't
-know, the fix is usually to **add a locked example**:
+The compiler's BM25 retriever learns phrasing from `.meme` files in `examples/`
+that have a paired, verified `.meme.lock` sidecar. When you invent a phrasing
+the compiler doesn't know, the fix is usually to **add a locked example**:
 
 1. Write a small, canonical `.meme` file demonstrating the idiom in `examples/`.
-2. Generate its verified sidecar lockfile with `--lockfile`:
+2. Generate its verified sidecar lockfile:
    ```bash
    uv run meme check examples/cs101/my_idiom.meme --lockfile examples/cs101/my_idiom.meme.lock
    ```
-3. New programs using similar phrasing now retrieve your locked example as a few-shot
-   demonstration during synthesis (unlocked `.meme` files are ignored by the retriever).
+3. New programs using similar phrasing now retrieve your locked example as a
+   few-shot demonstration during synthesis (unlocked `.meme` files are ignored
+   by the retriever).
 
 The `.meme` scripts under `tests/corpus/` include deliberate typo and ambiguity
-stress-test cases — don't copy phrasing from `typo` or `ambiguous` corpus scripts.
+stress-test cases — don't copy phrasing from `typo` or `ambiguous` corpus
+scripts.
 
 ---
 
 ## 14. A Complete Worked Program
 
-Putting it all together — input, a helper function, and a call
-(verified end-to-end: `meme run --provider llama-cpp --target python`, input `88 92 79`
-→ `86.33333333333333`):
+Putting it together — input, a helper function, and deterministic float
+formatting (verified end-to-end with the native driver: input `88 92 79` →
+`86.33`):
 
 ```meme
-this runs in the shell
-
-class exam-scorer
-
-  define function average3 with a, b, c
+function average3(a: Float, b: Float, c: Float) -> Float:
     define total as a + b + c
     return total / 3
 
-  # Top-level code runs directly after helpers (do not define main()):
-  define first from user "First score? "
-  define second from user "Second score? "
-  define third from user "Third score? "
-  define top_avg as average3 from first, second, third
-  print top_avg
+define first: Float as read Float with prompt "First score? "
+define second: Float as read Float with prompt "Second score? "
+define third: Float as read Float with prompt "Third score? "
+print format average3(first, second, third) with 2 decimals
 ```
-
-Run it on any target — the lockfile guarantees the same program, the backend is your
-choice:
 
 ```bash
-uv run meme run exam-scorer.meme --target python
-uv run meme run exam-scorer.meme --target rust
-uv run meme run exam-scorer.meme --target cpp
-uv run meme run exam-scorer.meme --target go
-uv run meme run exam-scorer.meme --target c
-uv run meme run exam-scorer.meme --target ts
+./memelang run exam-scorer.meme          # interactive, or:
+printf '88\n92\n79\n' | ./memelang run exam-scorer.meme
+./memelang build exam-scorer.meme -o exam-scorer && ./exam-scorer
 ```
 
-**Type-matching tip:** untyped function parameters default to `Float`, so pass `Float`
-values into them. If you read integers (`10 random integers`) or count with `% 10`
-arithmetic, either do the arithmetic in the main body or keep the list operations and
-function calls operating on the same kind of number — the verifier does not silently
-widen `Int` to `Float` at call boundaries.
+**Type-matching tip:** the verifier does not silently widen `Int` to `Float` at
+call boundaries. If you read integers (`read Int with prompt`) or count with
+`% 10` arithmetic, either keep the arithmetic in the main body or match the
+parameter types exactly.
+
+---
+
+## Appendix: the Python toolchain
+
+The native compiler is the product; the Python toolchain is the workshop in
+which the language is developed. It hosts the full grammar surface, all six
+codegen backends, the test runner, lockfiles, ambiguity resolution, and the LLM
+dictation frontends. You need it only for features marked **Python toolchain
+only** above, or to work on the compiler itself.
+
+```bash
+git clone https://github.com/ahardy11397/memelang.git
+cd memelang
+uv sync                                  # core install — zero-model; deps: pydantic, httpx
+uv run meme run my_program.meme --target go
+uv run meme compile my_program.meme --target go -o app.go
+go build -o app app.go && ./app
+
+uv run meme compile my_program.meme --target c -o app.c
+gcc -std=c11 -O2 app.c -o app -lm && ./app
+
+uv run meme compile my_program.meme --target ts -o app.ts
+tsc app.ts --outDir dist --target es2022 --module node16 && node dist/app.js
+
+# Dictation (optional):
+uv sync --extra local-gguf
+uv run meme pull                         # one-time ~2GB local compiler model
+uv run meme run app.meme --provider ollama:qwen2.5-coder:3b
+```
+
+The Python CLI accepts both voices, and its deterministic `heuristic` provider
+parses the canonical voice fully offline.
 
 ---
 
 ## Quick Rules Card
 
-Each construct is labeled **offline** (supported by the zero-dependency `heuristic` parser as well as LLM providers) or **LLM-voice only** (requires `ollama`, `openai-local`, `llama-cpp`, or `gemini`).
+Each construct is labeled **native** (works with the shipped compiler in
+canonical voice) or **Python toolchain only** (requires `uv run meme ...` with
+the `heuristic` provider or an LLM provider).
 
-| I want to... | Write | Voice |
+| I want to... | Write | Support |
 |---|---|---|
-| Import module | `use <module>` / `use ../<module>` *(bare identifier or parent-relative `../` path, top-level only)* | **offline** |
-| Interactive header | `this runs in the shell` | **LLM-voice only** |
-| Declare a variable | `define x as <expr>` / `define x: <Type> as <expr>` | **offline** |
-| Reassign a variable | `set x to <expr>` *(always `set ... to`, never `set ... as`)* | **offline** |
-| Compound assignment (`Int`/`Float`) | `add <expr> to x` / `subtract <expr> from x` / `multiply x by <expr>` / `divide x by <expr>` | **offline** |
-| Declare an empty list | `define list out as empty List<Int>` (**offline**) / `define out as empty` (**LLM-voice only**) | **offline** / **LLM-voice only** |
-| Empty collection expressions | `empty List<T>` / `empty Set<T>` / `empty set of <T>` / `empty Map<K, V>` *(general expressions; valid anywhere an expression is expected, including record initializers, call arguments, list literals)* | **offline** |
-| Read input | `define x: <Type> as read <Int\|Float\|Bool\|String> with prompt "Prompt? "` (**offline**) / `define x from user "Prompt? "` (**LLM-voice only**) | **offline** / **LLM-voice only** |
-| Print | `print x` / `print "a, ", b` | **offline** |
-| Branch | `if <cond>[:]` / `else if <cond>[:]` / `else[:]` (indentation) | **offline** |
-| Match / Switch | `match <expr>[:]` / `when <literal>[:]` / `otherwise[:]` | **offline** |
-| Count 1..N inclusive | `for i from 1 to N[:]` | **offline** |
-| Iterate a list, map, or collection expression | `for each x in <col-expr>[:]` *(two words `for each`; `foreach` is **LLM-voice only**; collection can be variable or expression like `t.deps`, `get_items()`, `grid[0]`; iterates sorted keys on `Map<K, V>`)* | **offline** |
-| Iterate with 0-based index | `for each index i item x in <col-expr>[:]` / `for each i, x in <col-expr>[:]` | **offline** |
-| Repeat while | `while <cond>[:]` | **offline** |
-| Exit loop early | `break` | **offline** |
-| Skip to next iteration | `continue` | **offline** |
-| Sort in place | `sort list ascending` / `sort list descending` | **offline** |
-| Sort into a copy | `define list out as list` + `sort out descending` (**offline**) / `define out as empty` + `sort list into out descending` (**LLM-voice only**; verifier normalizes `empty` + `sort` via `_normalize_sort_into_empty`) | **offline** / **LLM-voice only** |
-| Filter (in-place) | `filter list where item >= 0` *(mutates `list` in place — **offline**)* / `define evens as each n in list where <cond>` (**LLM-voice only**) | **offline** / **LLM-voice only** |
-| Append | `add x to list` / `append x to list` | **offline** |
-| First/last element | `list[0]` / `list[length of list - 1]` (0-based, **offline**) / `list item 1` / `list item last` (1-based, **LLM-voice only**) | **offline** / **LLM-voice only** |
-| Mutate an element | `set list[i] to v` (**offline**) / `set list item i to v` (**LLM-voice only**) | **offline** / **LLM-voice only** |
-| List length | `length of list` | **offline** |
-| String length | `length of string s` (**offline**) / `length of s` (**LLM-voice only** on strings) | **offline** / **LLM-voice only** |
-| Char at position / slice | `char at idx of s` / `slice s from idx to idx + 1` (0-based, **offline**) / `s char k` (1-based, **LLM-voice only**) | **offline** / **LLM-voice only** |
-| String predicates | `s contains sub` / `s starts with pre` / `s ends with suf` | **offline** |
-| String case & trim | `upper s` / `lower s` / `trim s` | **offline** |
-| String replace | `replace old with new in s` | **offline** |
-| String split & join | `split s by sep` / `join items with sep` | **offline** |
-| String index of | `index of sub in s` *(0-based `Int`, `-1` if absent)* | **offline** |
-| Define a function | `function f(a: Int, b: Int) -> Int:` (**offline**, explicit types required; forward references & mutual recursion supported) / `define function f with a, b` (**LLM-voice only**, defaults params to `Float`) | **offline** / **LLM-voice only** |
-| Call a function | `define r: Int as f(a, b)` (**offline**) / `define r as f from a, b` (**LLM-voice only**) | **offline** / **LLM-voice only** |
-| Define a record | `record User:\n    id: Int\n    name: String` | **offline** |
-| Instantiate a record | `define u as User(id=1, name="Alice")` | **offline** |
-| Access record field | `u.name` | **offline** |
-| Mutate record field | `set u.name to "Bob"` | **offline** |
-| Define a map | `define m as {"a": 1, "b": 2}` / `empty Map<K, V>` | **offline** |
-| Map lookup / default | `m["a"]` / `m["c"] default 0` | **offline** |
-| Map key test | `m has key "a"` | **offline** |
-| Mutate map entry | `set m["a"] to 10` | **offline** |
-| Declare an optional variable | `define x: Optional<Int> as nothing` / `define x: Optional<Int> as optional 42` | **offline** |
-| Test optional presence | `x is nothing` / `x is not nothing` | **offline** |
-| Safe unwrap with default | `value of x or else <default>` *(evaluates default only if absent)* | **offline** |
-| Strict unwrap | `value of x` *(exits with code 1 if absent)* | **offline** |
-| Assert statement | `assert <cond>` *(exits code 1 if false)* | **offline** |
-| Test block | `test <name>:` *(run via `meme test`)* | **offline** |
-| Int to Float | `float of <int-expr>` | **offline** |
-| String to codepoint | `number of <string-expr>` | **offline** |
-| Codepoint to String | `character of <int-expr>` | **offline** |
-| SHA-256 digest | `sha256 of <string-expr>` | **offline** |
-| Format float | `format <expr> with <N> decimals` | **offline** |
-| Check file exists | `file exists path` | **offline** |
-| Read text file | `read string from file path` | **offline** |
-| Write file (overwrite) | `write file path with content` | **offline** |
-| Append to file | `append content to file path` / `add content to file path` | **offline** |
-| Read string or else nothing | `read string from file path or else nothing` | **offline** |
-| Read lines or else nothing | `read lines from file path or else nothing` | **offline** |
-| Read typed JSON list | `read json file path as List<Int\|Float\|String\|Bool>` / `read JSON number list from path` | **offline** |
-| Read JSON record | `read json record <Type> from file path or else nothing` | **offline** |
-| Read JSON record list | `read json records <Type> from file path or else nothing` | **offline** |
-| Write JSON record or list | `write <expr> as json to file path` | **offline** |
-| Current epoch seconds | `current epoch seconds` | **offline** |
-| Read environment variable | `environment variable <name>` | **offline** |
-| Define empty set | `define s as empty set of <T>` | **offline** |
-| Add element to set | `add <item> to set s` | **offline** |
-| Remove element from set | `remove <item> from set s` | **offline** |
-| Test set membership | `s contains <item>` | **offline** |
-| Set length | `length of set s` | **offline** |
-| 2D list literal | `define grid as [[1, 2], [3, 4]]` | **offline** |
-| 2D list index | `grid[i][j]` | **offline** |
-| Mutate 2D list cell | `set grid[i][j] to <val>` | **offline** |
-| Argument count (`argc`) | `argument count` *(includes program name at index 0)* | **offline** |
-| Read CLI argument | `argument n` *(1-based for user arguments)* | **offline** |
-| Fail (exits code 1) | `fail with "error message"` (**offline**) / `else return "error message"` (**LLM-voice only**) | **offline** / **LLM-voice only** |
-| Exit with status code | `exit with code <int-expr>` *(truncated via `code & 0xFF` to `0..255`)* | **offline** |
-| Comment (line or inline) | `# this is ignored` / `define x as 1 # inline comment` | **offline** |
+| Import module | `use <module>` *(bare identifier, sibling file; modules contain only functions/records/use)* | **native** |
+| Interactive header | `this runs in the shell` | Python toolchain only |
+| Declare a variable | `define x as <expr>` / `define x: <Type> as <expr>` | **native** |
+| Reassign a variable | `set x to <expr>` *(always `set ... to`, never `set ... as`)* | **native** |
+| Compound assignment | `add <expr> to x` **native**; `subtract <expr> from x` / `multiply x by <expr>` / `divide x by <expr>` Python toolchain only | mixed |
+| Declare an empty list | `define xs: List<Int> as empty List<Int>` | **native** |
+| Empty collection expressions | `empty List<T>` / `empty Set<T>` / `empty set of <T>` / `empty Map<K, V>` | **native** (maps themselves: Python toolchain) |
+| Read input | `define x: <Type> as read <Int\|Float\|Bool\|String> with prompt "Prompt? "` | **native** |
+| Print to stdout | `print x` / `print "a, ", b` | **native** |
+| Print to stderr | `print error "..."` | **native** |
+| Branch | `if <cond>:` / `else if <cond>:` / `else:` (indentation) | **native** |
+| Match / Switch | `match <expr>:` / `when <literal>:` / `otherwise:` | Python toolchain only |
+| Count 1..N inclusive | `for i from 1 to N:` | **native** |
+| Iterate a collection expression | `for each x in <col-expr>:` *(collection can be `t.deps`, `get_items()`, `grid[0]`; sorted keys on `Map<K, V>`)* | **native** (maps: Python toolchain) |
+| Iterate with 0-based index | `for each index i item x in <col>:` / `for each i, x in <col>:` | **native** |
+| Repeat while | `while <cond>:` | **native** |
+| Exit loop early / skip iteration | `break` / `continue` | **native** |
+| Sort in place | `sort list ascending` / `sort list descending` | Python toolchain only |
+| Filter (in-place) | `filter list where item >= 0` | Python toolchain only |
+| Append to list | `add x to list` / `append x to list` | **native** |
+| Remove element | `remove last item from list` **native**; `remove item <i> from list` / `remove <v> from set s` Python toolchain only | mixed |
+| Index an element | `list[0]` (0-based) / `list item 1` (1-based, Python toolchain only) | **native** |
+| Mutate an element | `set list[i] to v` | **native** |
+| List length | `length of list` | **native** |
+| String length | `length of string s` | **native** |
+| Char at position / slice | `char at idx of s` / `slice s from idx to idx + 1` (0-based) | **native** |
+| String substring test | `s contains sub` | **native** |
+| String prefix/suffix | `s starts with pre` / `s ends with suf` | Python toolchain only |
+| String case & trim | `upper s` / `lower s` Python toolchain only; `trim s` **native** | mixed |
+| String replace | `replace old with new in s` | Python toolchain only |
+| String split & join | `split s by sep` / `join items with sep` | **native** |
+| String index of | `index of sub in s` *(0-based, `-1` if absent)* | **native** |
+| Parse/format Int | `integer value of s` Python toolchain only; `text of n` **native** | mixed |
+| Codepoint conversions | `number of <s>` / `character of <n>` / `is digit` / `is upper` / `is lower` | Python toolchain only |
+| Char class | `is letter <c>` | **native** |
+| Define a function | `function f(a: Int, b: Int) -> Int:` *(explicit types; forward references & mutual recursion supported)* | **native** |
+| Call a function | `define r: Int as f(a, b)` / `call f(...)` as a statement | **native** |
+| Define a record | `record User:` + typed fields (incl. recursive `Optional<Record>`) | **native** |
+| Instantiate a record | `define u as User(id=1, name="Alice")` | **native** |
+| Access / mutate record field | `u.name` / `set u.name to "Bob"` | **native** |
+| Define a map | `define m as {"a": 1}` / `empty Map<K, V>` | Python toolchain only |
+| Map lookup / default / key test / mutate | `m["a"]` / `m["c"] default 0` / `m has key "a"` / `set m["a"] to 10` | Python toolchain only |
+| Declare an optional | `define x: Optional<Int> as nothing` / `as optional 42` | **native** |
+| Test optional presence | `x is nothing` / `x is not nothing` | **native** |
+| Safe unwrap with default | `value of x or else <default>` *(default evaluated only if absent)* | **native** |
+| Strict unwrap | `value of x` *(exits 1 if absent)* | **native** |
+| Assert statement | `assert <cond>` *(exits 1 if false, stderr diagnostic)* | **native** |
+| Test block | `test <name>:` *(run via `meme test`)* | Python toolchain only |
+| Int to Float | `float of <int-expr>` | Python toolchain only |
+| SHA-256 digest | `sha256 of <string-expr>` | **native** |
+| Format float | `format <expr> with <N> decimals` *(half-away-from-zero)* | **native** |
+| Check file exists | `file exists path` / `not (file exists path)` | **native** |
+| Write file (overwrite) | `write file path with content` | **native** |
+| Append to file | `append content to file path` | Python toolchain only |
+| Read text file | `read string from file path` / `... or else nothing` / `... or else "default"` | **native** |
+| Read lines | `read lines from file path or else nothing` | Python toolchain only |
+| Read typed JSON list | `read json file path as List<Int\|Float\|String\|Bool>` | Python toolchain only |
+| Read JSON record(s) | `read json record <T> from file path or else nothing` / `read json records <T> ...` | **native** |
+| Write JSON | `write <record-expr> as json to file path` *(single record; lists: Python toolchain)* | **native** |
+| File management | `copy file a to b` / `move file a to b` / `rename file a to b` / `create directory p` / `list files in p` | Python toolchain only |
+| Delete file | `delete file p` | **native** |
+| Current epoch seconds | `current epoch seconds` | Python toolchain only |
+| Read environment variable | `environment variable <name>` | Python toolchain only |
+| Define empty set | `define s as empty set of <T>` / `define s: Set<T> as empty Set<T>` | **native** |
+| Add to set / membership / length | `add <item> to set s` / `s contains <item>` / `length of s` | **native** |
+| Remove from set | `remove <item> from set s` | Python toolchain only |
+| Set literal | `define s: Set<Int> as {5, 1}` | Python toolchain only |
+| 2D list | `define grid as [[1, 2], [3, 4]]` / `grid[i][j]` / `set grid[i][j] to v` | **native** |
+| Argument count / argv | `argument count` *(includes program name at index 0)* / `argument n` *(1-based)* | **native** |
+| Fail (exits code 1) | `fail with "error message"` | Python toolchain only |
+| Exit with status code | `exit with code <int-expr>` *(`code & 0xFF` wrap to `0..255`)* | **native** |
+| Comment | `# this is ignored` / `define x as 1 # inline comment` | **native** |
 
 Happy memeing.

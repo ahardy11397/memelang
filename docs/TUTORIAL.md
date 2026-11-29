@@ -1,23 +1,40 @@
 # Tutorial: Build Your First Real Memelang App
 
-This tutorial walks you through creating a small, self‑contained Memelang program that reads a CSV of 2‑D points, computes the squared Euclidean distance for each point, and writes the results to a file. It demonstrates:
-- Installing the compiler
+This tutorial walks you through building a small, complete Memelang application
+with the **native compiler** — no Python anywhere. The app reads 2-D points
+from standard input, computes the squared Euclidean distance for each point,
+and writes the results to a file. Along the way it demonstrates:
+
+- Installing the compiler (one tarball, one C compiler)
 - Defining records and functions
 - Using modules (`use`)
 - Working with variables, lists, and strings
-- File I/O (`read string from file`, `write file`)
-- Integer parsing (`integer value of` / `text of`)
+- Reading stdin (`read Int with prompt`) and file I/O (`write file`)
+- Checking (`memelang check`), transpiling (`memelang transpile`), and building a native binary (`memelang build`)
 
 ## Prerequisites
+
+Grab the release tarball and make sure you have any C compiler as `cc` on PATH:
+
 ```bash
-# Install dependencies (Python 3.13+, uv, and a C compiler for native targets)
-uv sync --extra local-gguf   # pulls the built‑in heuristic parser and optional GGUF model
-uv run meme pull              # download the default ~2 GB local model (optional for LLM‑voice)
+curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.5.0-beta/memelang-v0.5.0-beta-linux-x86_64.tar.gz
+tar xzf memelang-v0.5.0-beta-linux-x86_64.tar.gz
+./memelang 2>&1 | head -4   # show the usage banner
 ```
-The tutorial uses the offline **heuristic** provider, so no LLM is required.
+
+That's the whole install. Create a working directory next to the extracted
+`memelang` and `memelang-compiler` files — all tutorial files live in one
+directory.
+
+> Every command in this tutorial was verified against the shipped v0.5.0-beta
+> binary. Features marked *Python toolchain only* in the
+> [Writing Guide](WRITING_GUIDE.md) are not used here.
 
 ## Step 1: Create a module
-Create `simple_math.meme` which defines a record and a helper function.
+
+Create `simple_math.meme` — a reusable module with a record and a helper
+function:
+
 ```meme
 # simple_math.meme – a reusable module
 record Point:
@@ -27,134 +44,178 @@ record Point:
 function distance_squared(p: Point) -> Int:
     return p.x * p.x + p.y * p.y
 ```
-Save this file in the same directory as the main program.
+
+Save it in the same directory as the main program. A module may contain only
+`record` definitions, `function` definitions, and `use` statements — no
+top-level executable statements.
 
 ## Step 2: Write the main program
+
+Create `tutorial.meme` in the same directory:
+
 ```meme
 # tutorial.meme – the application entry point
 use simple_math
 
-function parse_point(line: String) -> Point:
-    define parts as split line by ","
-    define x as integer value of parts[0]
-    define y as integer value of parts[1]
-    return Point(x=x, y=y)
+define count: Int as read Int with prompt "How many points? "
+define points: List<Point> as empty List<Point>
+for i from 1 to count:
+    define x: Int as read Int with prompt "Point x? "
+    define y: Int as read Int with prompt "Point y? "
+    append Point(x=x, y=y) to points
 
-define path as "points.csv"
-if not (file exists path):
-    print error "points.csv not found"
-    exit with code 1
-define content as read string from file path
-define lines as split content by "\n"
-define points as empty List<Point>
-for each raw in lines:
-    if length of string raw == 0:
-        continue
-    define pt as parse_point(raw)
-    append pt to points
-define distances as empty List<Int>
-for each p in points:
-    define d as distance_squared(p)
-    append d to distances
-# write results to a file
 define out as ""
-for i from 0 to length of distances - 1:
-    define line as text of distances[i] + "\n"
-    set out to out + line
+for each p in points:
+    define d: Int as distance_squared(p)
+    set out to out + text of d + "\n"
 write file "distances.txt" with out
 print "Wrote distances.txt"
 ```
-Place this file alongside `simple_math.meme`.
 
-## Step 3: Prepare input data
-Create a CSV called `points.csv` in the same directory:
-```
-3,4
-5,12
-```
-Each line is `x,y`.
+What each part does:
 
-## Step 4: Compile and run
+- `use simple_math` pulls the record and function from the sibling module into
+  this program's namespace.
+- `read Int with prompt "..."` reads one line from stdin and parses it as an
+  `Int`. Note: the native build reads stdin **silently** — the prompt text is
+  accepted but not displayed (a current limitation of the C transpiler); the
+  prompt displays when running the same program with the Python toolchain.
+  Typing a non-integer fails deterministically with
+  `Error parsing integer: <input>` and exit code 1.
+- `define points: List<Point> as empty List<Point>` declares a typed empty list
+  (empty collections need explicit type parameters), and `append ... to points`
+  fills it.
+- `text of d` formats the `Int` distance as a decimal string, so we can build
+  the output file contents with `+` and `"\n"`.
+- `write file "distances.txt" with out` writes the accumulated text. Because
+  the native driver runs your program in the directory you invoke it from, the
+  relative path lands exactly where you expect.
+
+## Step 3: Run it
+
+Pipe the input (5 numbers: how many points, then x y pairs):
+
 ```bash
-# Compile to Python (fast, no external toolchain required)
-uv run meme compile tutorial.meme --provider heuristic --target python -o app.py
-python app.py
+printf '2\n3\n4\n5\n12\n' | ./memelang run tutorial.meme
 ```
+
 You should see:
-```
+
+```text
 Wrote distances.txt
 ```
+
+(With the native driver, stdin is read silently — prompts are not displayed.
+If you run the program interactively in a terminal you still type the five
+numbers, one per line.)
+
 The generated `distances.txt` contains:
-```
+
+```text
 25
 169
 ```
+
 These are the squared distances (3²+4² = 25, 5²+12² = 169).
 
-## Step 5: Build a native binary (`meme build`)
+## Step 4: Check and inspect the generated C
 
-You can also build your application directly into a standalone native binary via the C11 backend:
+Before building, run the static type-checker on its own:
 
 ```bash
-uv run meme build tutorial.meme -o app_bin
-./app_bin
+./memelang check tutorial.meme
 ```
 
-- **Usage:** `meme build <source.meme> -o <binary_path>`
-- **Compiler Requirements:** Uses standard `cc` (with `gcc` fallback) and flags `-std=c11 -O2`. Customize via `--cc <compiler>` or `--cflags "<flags>"`.
-- **Exit-Code Semantics:** Exit codes from `exit with code N` propagate directly to the shell process exit code.
-- **Zero-LLM Lockfile Contract:** Once locked into `build.lock` (or a custom `--lockfile`), rebuilds never invoke the LLM frontend, guaranteeing fast, reproducible builds.
-- **Modules Linked:** All imported modules (`use simple_math`) are automatically linked into the single resulting native binary.
+```text
+tutorial.meme: OK (8 statements checked)
+```
 
-## Step 6: Testing your programs (`assert`, `meme test`, and JSON round-trip)
+`check` accepts multiple files and exits 1 with a line-attributed message on
+any type error, for example:
 
-Memelang includes built-in test blocks and assertions so you can verify your logic and data serialization:
+```text
+badcheck.meme: line 2: type mismatch: variable d declared as String but initialized with Int
+```
 
-Create `simple_math_test.meme` alongside `simple_math.meme` (or in a subdirectory like `tests/test_math.meme` using `use ../simple_math`):
+To see exactly what the compiler emits — useful for reviewing performance or
+learning how Memelang maps to C — transpile without compiling:
+
+```bash
+./memelang transpile tutorial.meme -o tutorial.c
+grep -c "distance_squared" tutorial.c    # the function is right there in C
+```
+
+`transpile` also emits one `.c` file per imported module (`simple_math.c`)
+next to the output, resolving `use` chains recursively.
+
+## Step 5: Build a native binary
+
+Compile the whole application — main program plus linked module — into a
+standalone executable:
+
+```bash
+./memelang build tutorial.meme -o app
+printf '2\n3\n4\n5\n12\n' | ./app
+cat distances.txt
+```
+
+```text
+built app
+Wrote distances.txt
+```
+
+- The binary needs nothing but libc — you can copy it to another machine with
+  the same architecture and run it.
+- Exit codes from `exit with code N` propagate directly to the shell.
+- The C compiler and flags come from `cc -O2 -lm`; override with
+  `MEMELANG_CC=clang` and, e.g., `MEMELANG_CFLAGS="-O0 -g -lm"` (custom flags
+  replace the defaults entirely — keep `-lm` if your program uses floats).
+
+## Step 6: Verify your logic with `assert`
+
+The cross-target test runner (`meme test`) lives in the Python toolchain (see
+the Writing Guide appendix), but assertions are part of the language and run
+with your program. Add an invariant check to the bottom of `tutorial.meme`:
 
 ```meme
-# simple_math_test.meme
-use simple_math
-
-test distance_squared_test:
-    define p: Point as Point(x=3, y=4)
-    define d: Int as distance_squared(p)
-    assert d == 25
-
-test json_point_roundtrip:
-    define original: Point as Point(x=10, y=20)
-    write original as json to file "point.json"
-    define loaded: Optional<Point> as read json record Point from file "point.json" or else nothing
-    assert loaded is not nothing
-    define pt: Point as value of loaded
-    assert pt.x == 10
-    assert pt.y == 20
+assert distance_squared(Point(x=3, y=4)) == 25
+assert distance_squared(Point(x=0, y=0)) == 0
+print "all checks passed"
 ```
 
-Run your test suite across any target using `meme test`:
+Now a run both computes and self-verifies:
 
 ```bash
-uv run meme test simple_math_test.meme --target python
-uv run meme test simple_math_test.meme --target rust
-uv run meme test simple_math_test.meme --target cpp
+printf '2\n3\n4\n5\n12\n' | ./memelang run tutorial.meme
 ```
 
-You should see:
 ```text
-PASS simple_math_test.meme::distance_squared_test
-PASS simple_math_test.meme::json_point_roundtrip
-Ran 2 cases, 0 failed
+Wrote distances.txt
+all checks passed
 ```
+
+A failed `assert` writes `ASSERT FAILED line <lineno>: <expr>` to stderr and
+exits with code 1 — so `./memelang run tutorial.meme && echo ok` is a
+legitimate one-line regression check.
 
 ## What you learned
-- **Modules** (`use simple_math`) keep code organized.
-- **Records** let you model structured data.
-- **Functions** encapsulate reusable logic.
-- **Lists** store collections, and `for each` iterates deterministically.
-- **String toolbox** (`split`, `text of`, `integer value of`) bridges text and numbers.
-- **File I/O** (`read string from file`, `write file`) lets programs interact with the filesystem.
-- **Testing & Assertions** (`assert`, `test`, `meme test`) allow isolating and running test suites across backends.
-- **JSON Records** (`write ... as json`, `read json record ...`) enable typed serialization and null-safe round-tripping.
-- **Lockfiles** ensure the same source always produces identical output across targets.
 
-Congratulations! You have built a real‑world Memelang application.
+- **One-tarball install:** the compiler is a static native binary; you only
+  need `cc`.
+- **Modules** (`use simple_math`) keep code organized; modules contain only
+  functions, records, and `use` statements.
+- **Records** (`record Point`) model structured data, with typed fields and
+  dot access.
+- **Typed collections** need explicit type parameters when empty
+  (`empty List<Point>`), and `append` / `add` fill them.
+- **Stdin and prompts:** `read Int with prompt "..."` reads typed input.
+- **File I/O** (`write file`, `read string from file`) works on relative paths
+  in your current directory.
+- **The four commands:** `run` (compile & execute), `check` (static
+  verification), `transpile` (inspect the C), `build` (standalone binary).
+- **Assertions** (`assert`) give you executable verification inside the
+  program itself.
+
+Congratulations! You have built a real, natively-compiled Memelang
+application. Next steps: the [Writing Guide](WRITING_GUIDE.md) for the full
+language surface, and the [Cookbook](COOKBOOK.md) for copy-paste recipes.
