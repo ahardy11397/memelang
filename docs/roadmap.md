@@ -55,3 +55,34 @@ at a time. Each rung is a working, shipped thing:
 - [x] THE REFLEXIVE PROOF (self-hosting step 12, final) — the C transpiler compiles its own 9 modules; the self-hosted binary emits byte-identical C and passes the 8/8 three-way oracle. The bootstrap ladder is complete: no Python in the shipped toolchain.
 - [x] Transpiler batch B: format-with-decimals, parent-relative use, checker truth-up (both transpilers, evidence-table discipline)
 - [x] SHIP THE BINARY: `memelang` driver + static self-hosted compiler attached to the v0.5.0-beta release — beta testers download and go (requires only `cc`)
+
+---
+
+## Horizon 2: Self-Sufficient Ecosystem (v0.6 -> v1.0)
+
+Now that the compiler self-hosts as a single static binary with zero Python, the next horizon grows Memelang into a complete, zero-dependency, terminal-native ecosystem — written in Memelang itself: full native compiler parity + systems primitives, an interactive English shell (`memesh`), a single-binary terminal IDE & compiler TUI (`meme-tui`), and a completely natively written neural network compiler (`meme-nn`, both inference and training in Memelang/C) that replaces external open-weight LLMs while remaining strictly gated by the deterministic parser, static verifier, and ambiguity-halt.
+
+Design spec: [2026-11-30-post-v050-roadmap-and-batch-c1-design.md](superpowers/specs/2026-11-30-post-v050-roadmap-and-batch-c1-design.md).
+
+### v0.6 — Native Compiler Parity & Systems Primitives (Track 1)
+
+- [x] Native parity Batch C1: correctness fixes (list bounds checking, `check` opaque refusal, `List` `contains` static rejection), string/char builtins (`starts with`, `ends with`, `upper`, `lower`, `replace`, `is digit`, `is upper`, `is lower`, `number of`, `character of`), `integer value of` (+ `or else`), `float of`, compound assignments (`subtract`/`multiply`/`divide`) — 21/21 C oracle + 9-module reflexive proof + Python transpiler sync
+- [ ] Native parity Batch C2: `Map<K, V>` end-to-end, set literals + `remove from set`, `read json file ... as List<T>`, `write List<Record> as json`, `sort`, `filter`, `match`/`when`/`otherwise`
+- [ ] Native parity Batch C3: filesystem, env & time (`environment variable`, `current epoch seconds`, `read lines from file`, `append`/`copy`/`move`/`rename file`, `create directory`, `list files in`, `fail with`), keyword-named functions
+- [ ] Systems Wave S1 (7-artifact rule + native, for Memeshell): subprocess execution (captured stdout/stderr/exit + passthrough), `current directory` / `change directory`, `set environment variable`, EOF-aware `read line`
+
+### v0.7 — Memeshell (`memesh`, Track 2)
+
+- [ ] Interactive Memelang REPL & English shell-scripting runner (`#!/usr/bin/env memesh`), process pipelines, cwd/env/filesystem workflows — written in Memelang
+
+### v0.8 — Terminal IDE & Compiler TUI (`meme-tui`, Track 3)
+
+- [ ] Systems Wave S2 (7-artifact rule + native, for TUI): raw TTY mode, terminal dimensions, key input, non-newline write, millisecond sleep
+- [ ] Single-binary terminal IDE & compiler TUI written in Memelang (zero GUI dependencies): multi-file editor, live parse/type-check/ambiguity-halt inspector, canonical-form preview, build/run output, embedded Memeshell pane
+
+### v0.9 -> v1.0 — Native Neural Network Compiler (`meme-nn`, Track 4)
+
+- [ ] Systems Wave S3 (7-artifact rule + native, for neural runtime): transcendental math (`exp`, `log`, `sqrt`, `tanh`, `pow`), seeded PRNG, binary byte/float buffer I/O
+- [ ] Native tensor/autodiff & training + inference engine written in Memelang/C (zero Python, zero external ML frameworks)
+- [ ] Purpose-built small neural frontend (free-form English -> canonical Memelang / typed IR) replacing external open-weight LLMs completely, strictly gated by the deterministic parser, static verifier, and ambiguity-halt
+- [ ] v1.0 release: single native toolchain with offline deterministic compiler, Memeshell, terminal IDE/TUI, and native neural dictation frontend
