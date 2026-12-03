@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path
+import re
 from typing import Callable, cast
 
 from memelang.ir.canonical import format_expr, to_canonical_meme
@@ -576,6 +577,17 @@ def _has_exit_stmt(stmts: list[IRStatement]) -> bool:
     return False
 
 
+_VERIFIER_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _validate_identifier(name: str, kind: str, stmt_idx: int | None = None) -> None:
+    if not _VERIFIER_IDENT_RE.fullmatch(name):
+        raise StaticVerificationError(
+            f"Invalid {kind} identifier `{name}`; expected `[A-Za-z_][A-Za-z0-9_]*`",
+            stmt_idx,
+        )
+
+
 class _StaticChecker:
     def __init__(self) -> None:
         self.functions: dict[str, tuple[list[MemeType], MemeType]] = {}
@@ -584,6 +596,7 @@ class _StaticChecker:
     def register_func_signature(
         self, stmt: FuncDefStmt, stmt_idx: int | None = None
     ) -> None:
+        _validate_identifier(stmt.name, "function", stmt_idx)
         if stmt.name == "main":
             raise StaticVerificationError(
                 "Error: do not define main() — Memelang programs are top-level statements; use 'call <fn>(...)' or top-level code",
@@ -596,6 +609,7 @@ class _StaticChecker:
         param_types: list[MemeType] = []
         fn_param_names: set[str] = set()
         for p in stmt.params:
+            _validate_identifier(p.name, "parameter", stmt_idx)
             if p.param_type == "Void":
                 raise StaticVerificationError(
                     f"Parameter `{p.name}` cannot have type Void", stmt_idx
@@ -1532,6 +1546,7 @@ class _StaticChecker:
     ) -> bool:
         """Validates `stmt`; returns True iff statement guarantees a return on all paths."""
         if isinstance(stmt, VarDeclStmt):
+            _validate_identifier(stmt.name, "variable", stmt_idx)
             if stmt.var_type == "Void":
                 raise StaticVerificationError(
                     f"Variable `{stmt.name}` cannot have type Void", stmt_idx
@@ -1642,6 +1657,7 @@ class _StaticChecker:
                     f"`filter` requires a List variable, got {target_t}", stmt_idx
                 )
             pred_scope = _Scope(parent=scope)
+            _validate_identifier(stmt.item_var, "filter item", stmt_idx)
             pred_scope.define(stmt.item_var, elem_t)
             pred_t = self.infer_expr_type(stmt.predicate, pred_scope, stmt_idx)
             if pred_t != "Bool":
@@ -1926,6 +1942,8 @@ class _StaticChecker:
             return all_cases_ret and bool(stmt.default_body) and default_ret
 
         if isinstance(stmt, ForEachStmt):
+            if stmt.collection_expr is None:
+                _validate_identifier(stmt.collection, "collection", stmt_idx)
             col_expr = (
                 stmt.collection_expr
                 if stmt.collection_expr is not None
@@ -1946,7 +1964,9 @@ class _StaticChecker:
                     f"`for each` requires a List, Map, or Set collection, got {col_t}", stmt_idx
                 )
             loop_scope = _Scope(parent=scope)
+            _validate_identifier(stmt.item_var, "loop item", stmt_idx)
             if stmt.index_var is not None:
+                _validate_identifier(stmt.index_var, "loop index", stmt_idx)
                 if stmt.index_var == stmt.item_var:
                     raise StaticVerificationError(
                         f"`for each` index variable `{stmt.index_var}` cannot have the same name as item variable `{stmt.item_var}`",
@@ -1973,6 +1993,7 @@ class _StaticChecker:
                     f"`for_range` bounds must be Int, got ({s_t}, {e_t})", stmt_idx
                 )
             loop_scope = _Scope(parent=scope)
+            _validate_identifier(stmt.loop_var, "loop", stmt_idx)
             loop_scope.define(stmt.loop_var, "Int")
             for child in stmt.body:
                 self.check_stmt(
@@ -2080,6 +2101,7 @@ class _StaticChecker:
             return True
 
         if isinstance(stmt, RecordDefStmt):
+            _validate_identifier(stmt.name, "record", stmt_idx)
             if expected_return is not None:
                 raise StaticVerificationError(
                     "Nested record definitions inside functions are not supported",
@@ -2092,6 +2114,7 @@ class _StaticChecker:
             self.records[stmt.name] = {}
             fields: dict[str, MemeType] = {}
             for f in stmt.fields:
+                _validate_identifier(f.name, "record field", stmt_idx)
                 if f.field_type == "Void":
                     raise StaticVerificationError(
                         f"Record field `{f.name}` cannot have type Void", stmt_idx
@@ -2478,15 +2501,18 @@ def _resolve_and_verify_modules(
     topo_order: list[str] = []
 
     def _load_and_traverse(mod_name: str, importing_dir: Path, stack: list[str], stack_names: list[str]) -> None:
-        target_path = importing_dir / f"{mod_name}.meme"
-        if not target_path.is_file():
-            cand = (importing_dir / f"{mod_name}.meme").resolve()
-            if cand.is_file():
-                target_path = cand
-            else:
-                raise StaticVerificationError(f"Module file not found: {target_path}")
-        else:
-            target_path = target_path.resolve()
+        if not re.fullmatch(r"(?:\.\./)*[A-Za-z_]\w*", mod_name):
+            raise StaticVerificationError(f"Invalid module name: {mod_name!r}")
+        rel_mod = f"{mod_name}.meme"
+        cur = importing_dir
+        for part in Path(rel_mod).parts:
+            cur = cur / part
+            if cur.is_symlink():
+                raise StaticVerificationError(f"Refusing to import symlinked module: {mod_name}")
+        raw_target = importing_dir / rel_mod
+        if not raw_target.is_file():
+            raise StaticVerificationError(f"Module file not found: {raw_target}")
+        target_path = raw_target.resolve()
 
         canon_key = str(target_path)
         if canon_key in stack:
@@ -2661,17 +2687,44 @@ def verify_program(program: ProgramIR, source_path: Path | str | None = None) ->
             checker.functions.update(imp_funcs)
             checker.records.update(imp_recs)
         else:
+            imported_records: list[RecordDefStmt] = []
+            imported_funcs: list[FuncDefStmt] = []
+            imported_names: set[str] = set()
             for d in program.imported_definitions:
                 if isinstance(d, RecordDefStmt):
-                    checker.records[d.name] = {f.name: f.field_type for f in d.fields}
+                    if d.name in imported_names:
+                        raise StaticVerificationError(f"Duplicate imported definition `{d.name}`")
+                    imported_names.add(d.name)
+                    imported_records.append(d)
                 elif isinstance(d, FuncDefStmt):
-                    checker.functions[d.name] = ([p.param_type for p in d.params], d.return_type)
+                    if d.name in imported_names:
+                        raise StaticVerificationError(f"Duplicate imported definition `{d.name}`")
+                    imported_names.add(d.name)
+                    imported_funcs.append(d)
+                else:
+                    op_name = getattr(d, "op", type(d).__name__)
+                    raise StaticVerificationError(
+                        f"Imported definitions may only contain records and functions, found `{op_name}`"
+                    )
+            for s in program.statements:
+                if isinstance(s, (RecordDefStmt, FuncDefStmt, VarDeclStmt)) and s.name in imported_names:
+                    raise StaticVerificationError(
+                        f"Collision: `{s.name}` collides with imported definition"
+                    )
+            for r in imported_records:
+                if r.name in checker.records and checker.records[r.name]:
+                    raise StaticVerificationError(f"Duplicate record definition `{r.name}`")
+                checker.records[r.name] = {}
+            for r in imported_records:
+                checker.check_stmt(r, _Scope(), stmt_idx=None, is_top_level=True)
+            for f in imported_funcs:
+                checker.register_func_signature(f, stmt_idx=None)
+            for f in imported_funcs:
+                checker.check_stmt(f, _Scope(), stmt_idx=None, is_top_level=True)
     elif program.imported_definitions:
-        for d in program.imported_definitions:
-            if isinstance(d, RecordDefStmt):
-                checker.records[d.name] = {f.name: f.field_type for f in d.fields}
-            elif isinstance(d, FuncDefStmt):
-                checker.functions[d.name] = ([p.param_type for p in d.params], d.return_type)
+        raise StaticVerificationError(
+            "Program contains `imported_definitions` without any `use` import statements"
+        )
 
     # Pass 1: register all records
     for idx, stmt in enumerate(program.statements, start=1):

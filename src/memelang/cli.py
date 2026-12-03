@@ -141,16 +141,16 @@ def _load_or_synthesize_program(
     if cached is not None:
         return cached, []
 
+    draft_entry = (
+        lock_mgr.get_entry(source_key)
+        if not resolutions and interactive and lock_mgr.has_matching_draft(source_key, source_text)
+        else None
+    )
     if resolutions and lock_mgr.has_matching_draft(source_key, source_text):
         outcome = lock_mgr.apply_resolutions(source_key, source_text, resolutions)
-    elif not resolutions and interactive and lock_mgr.has_matching_draft(source_key, source_text):
-        entry = lock_mgr.get_entry(source_key)
-        assert entry is not None
-        if entry.pending_ambiguities:
-            interactive_choices = _prompt_interactive_resolutions(entry.pending_ambiguities)
-            outcome = lock_mgr.apply_resolutions(source_key, source_text, interactive_choices)
-        else:
-            outcome = VerificationOutcome(program=entry.ir, ambiguities=[])
+    elif draft_entry is not None and draft_entry.pending_ambiguities:
+        interactive_choices = _prompt_interactive_resolutions(draft_entry.pending_ambiguities)
+        outcome = lock_mgr.apply_resolutions(source_key, source_text, interactive_choices)
     else:
         retriever = ExampleRetriever()
         retriever.index_corpus()

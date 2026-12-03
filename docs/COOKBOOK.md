@@ -221,5 +221,5 @@ match status_code:
 
 ---
 
-All recipes marked **native** were verified against the shipped v0.5.0-beta
+All recipes marked **native** were verified against the shipped v0.5.1-beta
 binary. Copy, adapt, and combine them to build richer applications.

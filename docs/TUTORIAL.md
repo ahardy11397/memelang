@@ -17,8 +17,8 @@ and writes the results to a file. Along the way it demonstrates:
 Grab the release tarball and make sure you have any C compiler as `cc` on PATH:
 
 ```bash
-curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.5.0-beta/memelang-v0.5.0-beta-linux-x86_64.tar.gz
-tar xzf memelang-v0.5.0-beta-linux-x86_64.tar.gz
+curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.5.1-beta/memelang-v0.5.1-beta-linux-x86_64.tar.gz
+tar xzf memelang-v0.5.1-beta-linux-x86_64.tar.gz
 ./memelang 2>&1 | head -4   # show the usage banner
 ```
 
@@ -26,7 +26,7 @@ That's the whole install. Create a working directory next to the extracted
 `memelang` and `memelang-compiler` files — all tutorial files live in one
 directory.
 
-> Every command in this tutorial was verified against the shipped v0.5.0-beta
+> Every command in this tutorial was verified against the shipped v0.5.1-beta
 > binary. Features marked *Python toolchain only* in the
 > [Writing Guide](WRITING_GUIDE.md) are not used here.
 

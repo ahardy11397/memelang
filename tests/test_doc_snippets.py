@@ -51,12 +51,12 @@ def test_tutorial_snippets_heuristic_parse(tmp_path: Path):
     outcome_app = verify_synthesis(res_app, source_path=app_file)
     assert outcome_app.program is not None
 
-    # Check simple_math_test.meme test snippet
-    m_test = re.search(r"```meme\n(# simple_math_test\.meme.*?)\n```", content, flags=re.DOTALL)
-    assert m_test is not None
-    test_src = m_test.group(1)
-    test_file = tmp_path / "simple_math_test.meme"
-    test_file.write_text(test_src, encoding="utf-8")
-    res_test = provider.synthesize(test_src, source_path=str(test_file))
-    outcome_test = verify_synthesis(res_test, source_path=test_file)
-    assert outcome_test.program is not None
+    # Check Step 6 assert snippet appended to tutorial.meme
+    m_assert = re.search(r"## Step 6:.*?```meme\n(.*?)\n```", content, flags=re.DOTALL)
+    assert m_assert is not None
+    checked_src = app_src.rstrip() + "\n" + m_assert.group(1) + "\n"
+    checked_file = tmp_path / "tutorial_checked.meme"
+    checked_file.write_text(checked_src, encoding="utf-8")
+    res_checked = provider.synthesize(checked_src, source_path=str(checked_file))
+    outcome_checked = verify_synthesis(res_checked, source_path=checked_file)
+    assert outcome_checked.program is not None

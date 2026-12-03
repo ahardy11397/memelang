@@ -9,6 +9,8 @@ keyword tables, TS-specific typing defaults) stay in the backend modules.
 
 from __future__ import annotations
 
+import re
+
 from memelang.ir.schema import (
     ArgAtExpr,
     ArgCountExpr,
@@ -101,6 +103,16 @@ def _set_type_of(set_type: str) -> str | None:
 
 # Historical alias: c_gen and ts_gen named this helper `_set_types_of`.
 _set_types_of = _set_type_of
+
+
+_CODEGEN_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def validate_ident(name: str) -> str:
+    """Reject unvalidated IR identifiers before emitting target code."""
+    if not _CODEGEN_IDENT_RE.fullmatch(name):
+        raise ValueError(f"Invalid Memelang identifier {name!r}")
+    return name
 
 
 def escape_str(val: str, ctrl_mode: str) -> str:

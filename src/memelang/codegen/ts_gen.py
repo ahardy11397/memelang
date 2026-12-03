@@ -18,7 +18,7 @@ import math
 import re
 from typing import Any
 
-from memelang.codegen.base import BaseGen, _get_transitive_json_records, _set_types_of
+from memelang.codegen.base import BaseGen, _get_transitive_json_records, _set_types_of, validate_ident
 from memelang.ir.canonical import format_expr
 from memelang.ir.schema import (
     AppendFileStmt,
@@ -147,8 +147,8 @@ _TS_KEYWORDS = {
 
 
 def _ts_ident(name: str) -> str:
-    clean = re.sub(r"[^a-zA-Z0-9_]", "_", name)
-    if clean in _TS_KEYWORDS or (clean and clean[0].isdigit()):
+    clean = validate_ident(name)
+    if clean in _TS_KEYWORDS or clean.startswith("_meme_") or (clean and clean[0].isdigit()):
         return f"_{clean}"
     return clean
 
@@ -184,7 +184,7 @@ def _ts_set_cmp_expr(el_t: str) -> str:
         return '(a: number, b: number) => (a < b ? -1 : a > b ? 1 : 0)'
     if el_t == "Bool":
         return '(a: boolean, b: boolean) => (Number(a) - Number(b))'
-    return f"_meme_set_cmp_{el_t}"
+    return f"_meme_set_cmp_{_ts_ident(el_t)}"
 
 
 def _ts_type(t: str) -> str:
@@ -351,6 +351,7 @@ class _TSGen(BaseGen):
             return f"{self.gen_expr(expr.target, scope)}.has({self.gen_expr(expr.key, scope)})"
 
         if isinstance(expr, RecordLiteralExpr):
+            validate_ident(expr.record_name)
             field_init: list[str] = [f"_meme_type: {json.dumps(expr.record_name)}"]
             r_schema = self.records.get(expr.record_name, {})
             for f in expr.fields:
@@ -409,7 +410,7 @@ class _TSGen(BaseGen):
             return f"({self.gen_expr(expr.items, scope)}).join({self.gen_expr(expr.separator, scope)})"
 
         if isinstance(expr, StringIndexOfExpr):
-            return f"({self.gen_expr(expr.target, scope)}).indexOf({self.gen_expr(expr.substring, scope)})"
+            return f"_meme_str_index_of({self.gen_expr(expr.target, scope)}, {self.gen_expr(expr.substring, scope)})"
 
         if isinstance(expr, StringCharAtExpr):
             return f"_meme_char_at({self.gen_expr(expr.target, scope)}, {self.gen_expr(expr.index, scope)})"
@@ -497,6 +498,8 @@ class _TSGen(BaseGen):
             return f"_meme_list_files({self.gen_expr(expr.path, scope)})"
 
         if isinstance(expr, ReadJsonListExpr):
+            if expr.element_type not in ("Int", "Float", "String", "Bool"):
+                raise ValueError(f"Unsupported ReadJsonList element type: {expr.element_type!r}")
             if expr.default_val is not None:
                 p = self.gen_expr(expr.filepath, scope)
                 call = f"_meme_read_json_list_{expr.element_type.lower()}_opt({p})"
@@ -507,20 +510,22 @@ class _TSGen(BaseGen):
             return f"_meme_read_json_list_{expr.element_type.lower()}({self.gen_expr(expr.filepath, scope)})"
 
         if isinstance(expr, ReadJsonRecordExpr):
+            r_ident = _ts_ident(expr.record_name)
             self.uses_json_records = True
             self.json_records_read.add(expr.record_name)
             p = self.gen_expr(expr.filepath, scope)
-            call = f"_meme_read_json_record_{expr.record_name}({p})"
+            call = f"_meme_read_json_record_{r_ident}({p})"
             if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
                 d = self.gen_expr(expr.default_val, scope)
                 return f"((_r => _r !== null ? _r : {d})({call}))"
             return call
 
         if isinstance(expr, ReadJsonRecordsExpr):
+            r_ident = _ts_ident(expr.record_name)
             self.uses_json_records = True
             self.json_record_lists_read.add(expr.record_name)
             p = self.gen_expr(expr.filepath, scope)
-            call = f"_meme_read_json_records_{expr.record_name}({p})"
+            call = f"_meme_read_json_records_{r_ident}({p})"
             if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
                 d = self.gen_expr(expr.default_val, scope)
                 return f"((_r => _r !== null ? _r : {d})({call}))"
@@ -874,11 +879,13 @@ class _TSGen(BaseGen):
             tgt = self.gen_expr(stmt.target, scope)
             if tgt_t in self.records:
                 self.json_records_write.add(tgt_t)
-                return [f"{pad}_meme_write_file({fp}, _meme_serialize_json_record_{tgt_t}({tgt}));"]
+                return [f"{pad}_meme_write_file({fp}, _meme_serialize_json_record_{_ts_ident(tgt_t)}({tgt}));"]
             elif tgt_t.startswith("List<") and tgt_t.endswith(">"):
                 r_name = tgt_t[5:-1]
                 self.json_records_write.add(r_name)
-                return [f"{pad}_meme_write_file({fp}, _meme_serialize_json_records_{r_name}({tgt}));"]
+                return [f"{pad}_meme_write_file({fp}, _meme_serialize_json_records_{_ts_ident(r_name)}({tgt}));"]
+            else:
+                raise ValueError(f"Unsupported WriteJson target type: {tgt_t!r}")
 
         if isinstance(stmt, AppendFileStmt):
             p = self.gen_expr(stmt.filepath, scope)
@@ -1075,47 +1082,50 @@ def _ts_json_serialize_val(val_expr: str, ftype: str) -> str:
 
 
 def _emit_ts_json_record_reader(r_name: str, fields: dict[str, str]) -> list[str]:
+    r_ident = _ts_ident(r_name)
     lines = [
-        f"function _meme_parse_record_{r_name}(_d: any): {r_name} | null {{",
+        f"function _meme_parse_record_{r_ident}(_d: any): {r_ident} | null {{",
         "    if (typeof _d !== \"object\" || _d === null || Array.isArray(_d)) return null;",
         f"    const _res: any = {{ _meme_type: {json.dumps(r_name)} }};",
     ]
     for fname, ftype in fields.items():
         fn_json = json.dumps(fname)
+        f_ident = _ts_ident(fname)
+        fn_ts_key = json.dumps(f_ident)
         lines.append(f"    if (!({fn_json} in _d)) {{")
         if ftype.startswith("Optional<"):
-            lines.append(f"        _res[{fn_json}] = null;")
+            lines.append(f"        _res[{fn_ts_key}] = null;")
         else:
             lines.append("        return null;")
         lines.append("    } else {")
-        lines.append(f"        const _v_{fname} = _d[{fn_json}];")
-        dec_expr, dec_code = _ts_json_decode_val(f"_v_{fname}", ftype, "        ")
+        lines.append(f"        const _v_{f_ident} = _d[{fn_json}];")
+        dec_expr, dec_code = _ts_json_decode_val(f"_v_{f_ident}", ftype, "        ")
         lines.extend(dec_code)
-        lines.append(f"        _res[{fn_json}] = {dec_expr};")
+        lines.append(f"        _res[{fn_ts_key}] = {dec_expr};")
         lines.append("    }")
 
-    lines.append(f"    return _res as {r_name};")
+    lines.append(f"    return _res as {r_ident};")
     lines.append("}")
     lines.append("")
     lines.extend([
-        f"function _meme_read_json_record_{r_name}(path: string): {r_name} | null {{",
+        f"function _meme_read_json_record_{r_ident}(path: string): {r_ident} | null {{",
         "    try {",
         "        const raw = _fs.readFileSync(_meme_resolve_path(path), \"utf-8\");",
         "        const d = JSON.parse(raw);",
-        f"        return _meme_parse_record_{r_name}(d);",
+        f"        return _meme_parse_record_{r_ident}(d);",
         "    } catch (_) {",
         "        return null;",
         "    }",
         "}",
         "",
-        f"function _meme_read_json_records_{r_name}(path: string): {r_name}[] | null {{",
+        f"function _meme_read_json_records_{r_ident}(path: string): {r_ident}[] | null {{",
         "    try {",
         "        const raw = _fs.readFileSync(_meme_resolve_path(path), \"utf-8\");",
         "        const d = JSON.parse(raw);",
         "        if (!Array.isArray(d)) return null;",
-        f"        const out: {r_name}[] = [];",
+        f"        const out: {r_ident}[] = [];",
         "        for (const item of d) {",
-        f"            const rec = _meme_parse_record_{r_name}(item);",
+        f"            const rec = _meme_parse_record_{r_ident}(item);",
         "            if (rec === null) return null;",
         "            out.push(rec);",
         "        }",
@@ -1130,8 +1140,9 @@ def _emit_ts_json_record_reader(r_name: str, fields: dict[str, str]) -> list[str
 
 
 def _emit_ts_json_record_writer(r_name: str, fields: dict[str, str]) -> list[str]:
+    r_ident = _ts_ident(r_name)
     lines = [
-        f"function _meme_serialize_json_record_{r_name}(rec: {r_name}): string {{",
+        f"function _meme_serialize_json_record_{r_ident}(rec: {r_ident}): string {{",
         "    const parts: string[] = [];",
     ]
     for fname, ftype in fields.items():
@@ -1143,8 +1154,8 @@ def _emit_ts_json_record_writer(r_name: str, fields: dict[str, str]) -> list[str
         "    return '{' + parts.join(',') + '}';",
         "}",
         "",
-        f"function _meme_serialize_json_records_{r_name}(recs: {r_name}[]): string {{",
-        f"    return '[' + recs.map(_meme_serialize_json_record_{r_name}).join(',') + ']';",
+        f"function _meme_serialize_json_records_{r_ident}(recs: {r_ident}[]): string {{",
+        f"    return '[' + recs.map(_meme_serialize_json_record_{r_ident}).join(',') + ']';",
         "}",
         "",
     ])
@@ -1179,6 +1190,7 @@ def generate_ts(ir: ProgramIR) -> str:
         "// Ambient declarations for Node builtins (no @types/node required)",
         "declare const process: {",
         "    argv: string[];",
+        "    pid: number;",
         "    exit(code?: number): never;",
         "    env: Record<string, string | undefined>;",
         "    stdout: { write(str: string): boolean };",
@@ -1385,11 +1397,18 @@ def generate_ts(ir: ProgramIR) -> str:
         "}",
         "",
         "function _meme_char_at(s: string, idx: number): string {",
-        "    if (idx < 0 || idx >= s.length) {",
+        "    const cps = Array.from(s);",
+        "    if (idx < 0 || idx >= cps.length) {",
         "        console.log(`Error: string index ${idx} out of range`);",
         "        process.exit(1);",
         "    }",
-        "    return s.charAt(idx);",
+        "    return cps[idx];",
+        "}",
+        "",
+        "function _meme_str_index_of(s: string, sub: string): number {",
+        "    const idx = s.indexOf(sub);",
+        "    if (idx <= 0) return idx;",
+        "    return Array.from(s.slice(0, idx)).length;",
         "}",
         "",
         "function _meme_number_of(s: string): number {",
@@ -1496,11 +1515,49 @@ def generate_ts(ir: ProgramIR) -> str:
         "    return s.split(\"\\n\");",
         "}",
         "",
+        "let _memeTmpSeq = 0;",
+        "function _meme_check_writable_target(p: string): void {",
+        "    try {",
+        "        const lst = _fs.lstatSync(p);",
+        "        if (lst.isSymbolicLink() || !lst.isFile()) {",
+        "            throw new Error(\"not a regular file\");",
+        "        }",
+        "    } catch (e: any) {",
+        "        if (e && e.code === \"ENOENT\") return;",
+        "        throw e;",
+        "    }",
+        "}",
         "function _meme_write_file(filePath: string, content: string): void {",
         "    const p = filePath.trim();",
+        "    let tmp: string | null = null;",
+        "    let fd: number | null = null;",
         "    try {",
-        "        _fs.writeFileSync(p, content, \"utf-8\");",
+        "        if (!p) throw new Error(\"empty path\");",
+        "        _meme_check_writable_target(p);",
+        "        const dir = _path.dirname(p) || \".\";",
+        "        const noFollow = (_fs.constants && _fs.constants.O_NOFOLLOW) ? _fs.constants.O_NOFOLLOW : 0;",
+        "        for (let attempt = 0; attempt < 32; attempt++) {",
+        "            _memeTmpSeq += 1;",
+        "            const cand = _path.join(dir, `.meme_tmp_${process.pid}_${_memeTmpSeq}`);",
+        "            try {",
+        "                fd = _fs.openSync(cand, _fs.constants.O_WRONLY | _fs.constants.O_CREAT | _fs.constants.O_EXCL | noFollow, 0o644);",
+        "                tmp = cand;",
+        "                break;",
+        "            } catch (e: any) {",
+        "                if (e && e.code === \"EEXIST\") continue;",
+        "                throw e;",
+        "            }",
+        "        }",
+        "        if (fd === null || tmp === null) throw new Error(\"temp create failed\");",
+        "        _fs.writeFileSync(fd, content, \"utf-8\");",
+        "        _fs.closeSync(fd);",
+        "        fd = null;",
+        "        _meme_check_writable_target(p);",
+        "        _fs.renameSync(tmp, p);",
+        "        tmp = null;",
         "    } catch {",
+        "        if (fd !== null) { try { _fs.closeSync(fd); } catch {} }",
+        "        if (tmp !== null) { try { _fs.unlinkSync(tmp); } catch {} }",
         "        console.log(`Error writing file: ${filePath}`);",
         "        process.exit(1);",
         "    }",
@@ -1508,11 +1565,55 @@ def generate_ts(ir: ProgramIR) -> str:
         "",
         "function _meme_append_file(filePath: string, content: string): void {",
         "    const p = filePath.trim();",
+        "    let fd: number | null = null;",
         "    try {",
-        "        _fs.appendFileSync(p, content, \"utf-8\");",
+        "        if (!p) throw new Error(\"empty path\");",
+        "        _meme_check_writable_target(p);",
+        "        const noFollow = (_fs.constants && _fs.constants.O_NOFOLLOW) ? _fs.constants.O_NOFOLLOW : 0;",
+        "        fd = _fs.openSync(p, _fs.constants.O_WRONLY | _fs.constants.O_CREAT | _fs.constants.O_APPEND | noFollow, 0o644);",
+        "        _fs.writeFileSync(fd, content, \"utf-8\");",
+        "        _fs.closeSync(fd);",
+        "        fd = null;",
         "    } catch {",
+        "        if (fd !== null) { try { _fs.closeSync(fd); } catch {} }",
         "        console.log(`Error writing file: ${filePath}`);",
         "        process.exit(1);",
+        "    }",
+        "}",
+        "",
+        "function _meme_safe_copy_bytes(sp: string, dst: string): void {",
+        "    const p = dst.trim();",
+        "    if (!p) throw new Error(\"empty path\");",
+        "    _meme_check_writable_target(p);",
+        "    const data = _fs.readFileSync(sp);",
+        "    const dir = _path.dirname(p) || \".\";",
+        "    const noFollow = (_fs.constants && _fs.constants.O_NOFOLLOW) ? _fs.constants.O_NOFOLLOW : 0;",
+        "    let tmp: string | null = null;",
+        "    let fd: number | null = null;",
+        "    try {",
+        "        for (let attempt = 0; attempt < 32; attempt++) {",
+        "            _memeTmpSeq += 1;",
+        "            const cand = _path.join(dir, `.meme_tmp_${process.pid}_${_memeTmpSeq}`);",
+        "            try {",
+        "                fd = _fs.openSync(cand, _fs.constants.O_WRONLY | _fs.constants.O_CREAT | _fs.constants.O_EXCL | noFollow, 0o644);",
+        "                tmp = cand;",
+        "                break;",
+        "            } catch (e: any) {",
+        "                if (e && e.code === \"EEXIST\") continue;",
+        "                throw e;",
+        "            }",
+        "        }",
+        "        if (fd === null || tmp === null) throw new Error(\"temp create failed\");",
+        "        _fs.writeFileSync(fd, data);",
+        "        _fs.closeSync(fd);",
+        "        fd = null;",
+        "        _meme_check_writable_target(p);",
+        "        _fs.renameSync(tmp, p);",
+        "        tmp = null;",
+        "    } catch (e) {",
+        "        if (fd !== null) { try { _fs.closeSync(fd); } catch {} }",
+        "        if (tmp !== null) { try { _fs.unlinkSync(tmp); } catch {} }",
+        "        throw e;",
         "    }",
         "}",
         "",
@@ -1523,7 +1624,7 @@ def generate_ts(ir: ProgramIR) -> str:
         "            console.log(`Error copying file: ${src}`);",
         "            process.exit(1);",
         "        }",
-        "        _fs.copyFileSync(sp, dst.trim());",
+        "        _meme_safe_copy_bytes(sp, dst);",
         "    } catch {",
         "        console.log(`Error copying file: ${src}`);",
         "        process.exit(1);",
@@ -1531,17 +1632,19 @@ def generate_ts(ir: ProgramIR) -> str:
         "}",
         "",
         "function _meme_move_file(src: string, dst: string): void {",
-        "    const sp = _meme_resolve_path(src);",
+        "    const sp = src.trim();",
         "    try {",
         "        if (!_fs.statSync(sp).isFile()) {",
         "            console.log(`Error moving file: ${src}`);",
         "            process.exit(1);",
         "        }",
         "        const target = dst.trim();",
+        "        if (!target) throw new Error(\"empty path\");",
+        "        _meme_check_writable_target(target);",
         "        try {",
         "            _fs.renameSync(sp, target);",
         "        } catch {",
-        "            _fs.copyFileSync(sp, target);",
+        "            _meme_safe_copy_bytes(sp, target);",
         "            _fs.unlinkSync(sp);",
         "        }",
         "    } catch {",
@@ -1551,20 +1654,21 @@ def generate_ts(ir: ProgramIR) -> str:
         "}",
         "",
         "function _meme_rename_file(filePath: string, newName: string): void {",
-        "    const sp = _meme_resolve_path(filePath);",
+        "    const sp = filePath.trim();",
         "    try {",
         "        if (!_fs.statSync(sp).isFile()) {",
         "            console.log(`Error renaming file: ${filePath}`);",
         "            process.exit(1);",
         "        }",
-        "        const p = filePath.trim();",
-        "        const dir = _path.dirname(p);",
+        "        const dir = _path.dirname(sp);",
         "        const nn = _path.basename(newName.trim());",
         "        const target = dir === \".\" || dir === \"\" ? nn : _path.join(dir, nn);",
+        "        if (!target) throw new Error(\"empty path\");",
+        "        _meme_check_writable_target(target);",
         "        try {",
         "            _fs.renameSync(sp, target);",
         "        } catch {",
-        "            _fs.copyFileSync(sp, target);",
+        "            _meme_safe_copy_bytes(sp, target);",
         "            _fs.unlinkSync(sp);",
         "        }",
         "    } catch {",
@@ -1574,7 +1678,7 @@ def generate_ts(ir: ProgramIR) -> str:
         "}",
         "",
         "function _meme_delete_file(filePath: string): void {",
-        "    const sp = _meme_resolve_path(filePath);",
+        "    const sp = filePath.trim();",
         "    try {",
         "        if (!_fs.statSync(sp).isFile()) {",
         "            console.log(`Error deleting file: ${filePath}`);",
@@ -1904,11 +2008,11 @@ def generate_ts(ir: ProgramIR) -> str:
             record_blocks.append(f"    {_ts_ident(f.name)}: {_ts_type(f.field_type)};")
         record_blocks.append("}")
         if not r.fields:
-            record_blocks.append(f'_meme_record_formatters[{json.dumps(r.name)}] = (r: any) => "{r.name}()";')
+            record_blocks.append(f"_meme_record_formatters[{json.dumps(r.name)}] = (r: any) => {json.dumps(f'{r.name}()')};")
         else:
-            fmt_parts = [f"`{f.name}=${{_meme_fmt(r.{_ts_ident(f.name)})}}`" for f in r.fields]
+            fmt_parts = [f"{json.dumps(f'{f.name}=')} + _meme_fmt(r.{_ts_ident(f.name)})" for f in r.fields]
             record_blocks.append(
-                f'_meme_record_formatters[{json.dumps(r.name)}] = (r: any) => "{r.name}(" + [{", ".join(fmt_parts)}].join(", ") + ")";'
+                f'_meme_record_formatters[{json.dumps(r.name)}] = (r: any) => {json.dumps(f"{r.name}(")} + [{", ".join(fmt_parts)}].join(", ") + ")";'
             )
         record_blocks.append("")
 
@@ -1946,7 +2050,7 @@ def generate_ts(ir: ProgramIR) -> str:
         r_def = next((r for r in records if r.name == r_name), None)
         if r_def is None:
             continue
-        cmp_name = f"_meme_set_cmp_{r_name}"
+        cmp_name = f"_meme_set_cmp_{_ts_ident(r_name)}"
         if any(b.startswith(f"function {cmp_name}") for b in record_blocks):
             continue
         record_blocks.append(

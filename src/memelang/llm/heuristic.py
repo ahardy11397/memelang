@@ -2756,12 +2756,18 @@ class HeuristicProvider:
         )
 
     def _load_module_symbols(self, mod_name: str) -> None:
+        if not re.fullmatch(r"(?:\.\./)*[A-Za-z_]\w*", mod_name):
+            return
         source_dir = getattr(self, "_source_dir", Path.cwd())
-        mod_file = source_dir / f"{mod_name}.meme"
-        if not mod_file.is_file():
-            mod_file = (source_dir / f"{mod_name}.meme").resolve()
-            if not mod_file.is_file():
+        rel_mod = f"{mod_name}.meme"
+        cur = source_dir
+        for part in Path(rel_mod).parts:
+            cur = cur / part
+            if cur.is_symlink():
                 return
+        mod_file = source_dir / rel_mod
+        if not mod_file.is_file():
+            return
         try:
             content = mod_file.read_text(encoding="utf-8")
         except OSError:

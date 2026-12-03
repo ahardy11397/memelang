@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MemeType = str
 SetType = str
+_IDENT_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
+Identifier = Annotated[str, Field(pattern=_IDENT_PATTERN)]
 
 # Scope guard (Phase 2 Task 16): Bitwise and shift operators (`&`, `|`, `^`, `<<`, `>>`)
 # are intentionally deferred because Python's unbounded arbitrary-precision ints vs
@@ -95,7 +98,7 @@ class ListLiteralExpr(IRNode):
 
 class VarRefExpr(IRNode):
     expr_type: Literal["var_ref"] = "var_ref"
-    name: str
+    name: Identifier
 
 
 class RandomIntExpr(IRNode):
@@ -138,7 +141,7 @@ class ListIndexExpr(IRNode):
 
 class CallExpr(IRNode):
     expr_type: Literal["call"] = "call"
-    func_name: str
+    func_name: Identifier
     args: list[IRExpr] = Field(default_factory=list)
 
 
@@ -253,14 +256,14 @@ class ReadJsonListExpr(IRNode):
 
 class ReadJsonRecordExpr(IRNode):
     expr_type: Literal["read_json_record"] = "read_json_record"
-    record_name: str
+    record_name: Identifier
     filepath: IRExpr
     default_val: IRExpr | None = None
 
 
 class ReadJsonRecordsExpr(IRNode):
     expr_type: Literal["read_json_records"] = "read_json_records"
-    record_name: str
+    record_name: Identifier
     filepath: IRExpr
     default_val: IRExpr | None = None
 
@@ -340,20 +343,20 @@ class Sha256Expr(IRNode):
 
 
 class RecordFieldInit(IRNode):
-    name: str
+    name: Identifier
     value: IRExpr
 
 
 class RecordLiteralExpr(IRNode):
     expr_type: Literal["record_literal"] = "record_literal"
-    record_name: str
+    record_name: Identifier
     fields: list[RecordFieldInit] = Field(default_factory=list)
 
 
 class RecordFieldExpr(IRNode):
     expr_type: Literal["record_field"] = "record_field"
     target: IRExpr
-    field_name: str
+    field_name: Identifier
 
 
 class MapEntry(IRNode):
@@ -502,13 +505,13 @@ IRExpr = Annotated[
 
 
 class FuncParam(IRNode):
-    name: str
+    name: Identifier
     param_type: MemeType
 
 
 class VarDeclStmt(IRNode):
     op: Literal["var_decl"] = "var_decl"
-    name: str
+    name: Identifier
     var_type: MemeType
     value: IRExpr
     source_line: int | None = None
@@ -516,14 +519,14 @@ class VarDeclStmt(IRNode):
 
 class AssignStmt(IRNode):
     op: Literal["assign"] = "assign"
-    name: str
+    name: Identifier
     value: IRExpr
     source_line: int | None = None
 
 
 class CompoundAssignStmt(IRNode):
     op: Literal["compound_assign"] = "compound_assign"
-    target: str
+    target: Identifier
     operator: CompoundOperator
     value: IRExpr
     source_line: int | None = None
@@ -531,14 +534,14 @@ class CompoundAssignStmt(IRNode):
 
 class SortCollectionStmt(IRNode):
     op: Literal["sort_collection"] = "sort_collection"
-    target: str
+    target: Identifier
     direction: SortDirection = "ascending"
     source_line: int | None = None
 
 
 class ClampCollectionStmt(IRNode):
     op: Literal["clamp_collection"] = "clamp_collection"
-    target: str
+    target: Identifier
     min_val: IRExpr
     max_val: IRExpr
     source_line: int | None = None
@@ -546,22 +549,22 @@ class ClampCollectionStmt(IRNode):
 
 class FilterCollectionStmt(IRNode):
     op: Literal["filter_collection"] = "filter_collection"
-    target: str
-    item_var: str
+    target: Identifier
+    item_var: Identifier
     predicate: IRExpr
     source_line: int | None = None
 
 
 class ListAppendStmt(IRNode):
     op: Literal["list_append"] = "list_append"
-    target: str
+    target: Identifier
     value: IRExpr
     source_line: int | None = None
 
 
 class ListInsertStmt(IRNode):
     op: Literal["list_insert"] = "list_insert"
-    target: str
+    target: Identifier
     index: IRExpr
     value: IRExpr
     source_line: int | None = None
@@ -569,7 +572,7 @@ class ListInsertStmt(IRNode):
 
 class ListSetIndexStmt(IRNode):
     op: Literal["list_set_index"] = "list_set_index"
-    target: str
+    target: Identifier
     index: IRExpr
     nested_index: IRExpr | None = None
     value: IRExpr
@@ -578,7 +581,7 @@ class ListSetIndexStmt(IRNode):
 
 class ListRemoveStmt(IRNode):
     op: Literal["list_remove"] = "list_remove"
-    target: str
+    target: Identifier
     index: IRExpr | None = None
     source_line: int | None = None
 
@@ -655,17 +658,25 @@ class SwitchStmt(IRNode):
 
 class ForEachStmt(IRNode):
     op: Literal["for_each"] = "for_each"
-    item_var: str
-    index_var: str | None = None
+    item_var: Identifier
+    index_var: Identifier | None = None
     collection: str = ""
     collection_expr: IRExpr | None = None
     body: list[IRStatement]
     source_line: int | None = None
 
+    @model_validator(mode="after")
+    def _validate_collection(self) -> ForEachStmt:
+        if self.collection_expr is None and not re.fullmatch(_IDENT_PATTERN, self.collection):
+            raise ValueError(
+                f"`for_each` collection must be a valid identifier when `collection_expr` is omitted, got {self.collection!r}"
+            )
+        return self
+
 
 class ForRangeStmt(IRNode):
     op: Literal["for_range"] = "for_range"
-    loop_var: str
+    loop_var: Identifier
     start: IRExpr
     end: IRExpr
     body: list[IRStatement]
@@ -691,7 +702,7 @@ class ContinueStmt(IRNode):
 
 class FuncDefStmt(IRNode):
     op: Literal["func_def"] = "func_def"
-    name: str
+    name: Identifier
     params: list[FuncParam] = Field(default_factory=list)
     return_type: MemeType = "Void"
     body: list[IRStatement]
@@ -705,28 +716,28 @@ class ReturnStmt(IRNode):
 
 
 class RecordFieldDef(IRNode):
-    name: str
+    name: Identifier
     field_type: MemeType
 
 
 class RecordDefStmt(IRNode):
     op: Literal["record_def"] = "record_def"
-    name: str
+    name: Identifier
     fields: list[RecordFieldDef] = Field(default_factory=list)
     source_line: int | None = None
 
 
 class RecordSetFieldStmt(IRNode):
     op: Literal["record_set_field"] = "record_set_field"
-    target: str
-    field_name: str
+    target: Identifier
+    field_name: Identifier
     value: IRExpr
     source_line: int | None = None
 
 
 class MapSetStmt(IRNode):
     op: Literal["map_set"] = "map_set"
-    target: str
+    target: Identifier
     key: IRExpr
     value: IRExpr
     source_line: int | None = None
@@ -734,14 +745,14 @@ class MapSetStmt(IRNode):
 
 class SetAddStmt(IRNode):
     op: Literal["set_add"] = "set_add"
-    target: str
+    target: Identifier
     value: IRExpr
     source_line: int | None = None
 
 
 class SetRemoveStmt(IRNode):
     op: Literal["set_remove"] = "set_remove"
-    target: str
+    target: Identifier
     value: IRExpr
     source_line: int | None = None
 
@@ -815,7 +826,7 @@ class ImportStmt(IRNode):
 
 class CallStmt(IRNode):
     op: Literal["call_stmt"] = "call_stmt"
-    func_name: str
+    func_name: Identifier
     args: list[IRExpr] = Field(default_factory=list)
     source_line: int | None = None
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from memelang.codegen.base import BaseGen, _get_transitive_json_records, _map_types_of, _set_type_of, escape_str
+from memelang.codegen.base import BaseGen, _get_transitive_json_records, _map_types_of, _set_type_of, escape_str, validate_ident
 from memelang.ir.canonical import format_expr
 from memelang.ir.schema import (
     AppendFileStmt,
@@ -136,7 +136,7 @@ def _escape_go_str(val: str) -> str:
 
 
 def _go_ident(name: str) -> str:
-    cleaned = name.replace("-", "_")
+    cleaned = validate_ident(name)
     if cleaned in _GO_KEYWORDS or cleaned.startswith("_meme_"):
         return f"m_{cleaned}"
     return cleaned
@@ -178,6 +178,7 @@ class _GoGen(BaseGen):
         self.uses_sort = False
         self.uses_strconv = False
         self.uses_strings = False
+        self.uses_syscall = False
         self.uses_bufio = False
         self.uses_bytes = False
         self.uses_json = False
@@ -209,6 +210,7 @@ class _GoGen(BaseGen):
         self.uses_json_io = False
         self.uses_json_list_opt = False
         self.uses_str_split = False
+        self.uses_str_index_of = False
         self.uses_char_at = False
         self.uses_str_slice = False
         self.uses_optional_helpers = False
@@ -364,10 +366,11 @@ class _GoGen(BaseGen):
             return f"strings.Join({self.gen_expr(expr.items, scope)}, {self.gen_expr(expr.separator, scope)})"
 
         if isinstance(expr, StringIndexOfExpr):
+            self.uses_str_index_of = True
             self.uses_strings = True
             tgt = self.gen_expr(expr.target, scope)
             sub = self.gen_expr(expr.substring, scope)
-            return f"int64(strings.Index({tgt}, {sub}))"
+            return f"_meme_str_index_of({tgt}, {sub})"
 
         if isinstance(expr, StringCharAtExpr):
             self.uses_char_at = True
@@ -1402,14 +1405,14 @@ def generate_go(ir: ProgramIR) -> str:
         record_blocks.append("}")
         record_blocks.append(f"func (r {r_name}) memeFmt() string {{")
         if not r.fields:
-            record_blocks.append(f'    return "{r.name}()"')
+            record_blocks.append(f"    return {_escape_go_str(f'{r.name}()')}")
         else:
             gen.uses_fmt = True
             f_fmts = ", ".join(
-                f'"{f.name}=" + _meme_fmt(r.{_go_ident(f.name)})' for f in r.fields
+                f'{_escape_go_str(f"{f.name}=")} + _meme_fmt(r.{_go_ident(f.name)})' for f in r.fields
             )
-            record_blocks.append(f'    _parts := []string{{{f_fmts}}}')
-            record_blocks.append(f'    return "{r.name}(" + strings.Join(_parts, ", ") + ")"')
+            record_blocks.append(f"    _parts := []string{{{f_fmts}}}")
+            record_blocks.append(f'    return {_escape_go_str(f"{r.name}(")} + strings.Join(_parts, ", ") + ")"')
             gen.uses_strings = True
         record_blocks.append("}")
         record_blocks.append(f"func _meme_less_{r_name}(a, b {r_name}) bool {{")
@@ -1641,17 +1644,33 @@ def generate_go(ir: ProgramIR) -> str:
             ]
         )
 
+    if gen.uses_str_index_of:
+        gen.uses_strings = True
+        helpers.extend(
+            [
+                "func _meme_str_index_of(s string, sub string) int64 {",
+                "    b := strings.Index(s, sub)",
+                "    if b < 0 {",
+                "        return -1",
+                "    }",
+                "    return int64(len([]rune(s[:b])))",
+                "}",
+                "",
+            ]
+        )
+
     if gen.uses_char_at:
         gen.uses_fmt = True
         gen.uses_os = True
         helpers.extend(
             [
                 "func _meme_char_at(s string, idx int64) string {",
-                "    if idx < 0 || idx >= int64(len(s)) {",
+                "    runes := []rune(s)",
+                "    if idx < 0 || idx >= int64(len(runes)) {",
                 '        fmt.Printf("Error: string index %d out of range\\n", idx)',
                 "        os.Exit(1)",
                 "    }",
-                "    return string(s[idx])",
+                "    return string(runes[idx])",
                 "}",
                 "",
             ]
@@ -1869,8 +1888,10 @@ def generate_go(ir: ProgramIR) -> str:
         gen.uses_fmt = True
         gen.uses_os = True
         gen.uses_sort = True
+        gen.uses_strconv = True
         gen.uses_filepath = True
         gen.uses_strings = True
+        gen.uses_syscall = True
         helpers.extend(
             [
                 "func _meme_file_exists(path string) bool {",
@@ -1935,9 +1956,61 @@ def generate_go(ir: ProgramIR) -> str:
                 "    return &res",
                 "}",
                 "",
+                "var _memeTmpSeq uint64",
+                "",
+                "func _meme_write_temp_and_replace(p string, data []byte) bool {",
+                "    if p == \"\" {",
+                "        return false",
+                "    }",
+                "    if info, err := os.Lstat(p); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular()) {",
+                "        return false",
+                "    }",
+                "    dir := filepath.Dir(p)",
+                "    if dir == \"\" {",
+                "        dir = \".\"",
+                "    }",
+                "    pid := strconv.Itoa(os.Getpid())",
+                "    var f *os.File",
+                "    var tmpPath string",
+                "    for attempt := 0; attempt < 32; attempt++ {",
+                "        _memeTmpSeq++",
+                "        cand := filepath.Join(dir, \".meme_tmp_\"+pid+\"_\"+strconv.FormatUint(_memeTmpSeq, 10))",
+                "        tf, err := os.OpenFile(cand, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0644)",
+                "        if err == nil {",
+                "            f = tf",
+                "            tmpPath = cand",
+                "            break",
+                "        }",
+                "        if !os.IsExist(err) {",
+                "            break",
+                "        }",
+                "    }",
+                "    if f == nil {",
+                "        return false",
+                "    }",
+                "    if _, err := f.Write(data); err != nil {",
+                "        f.Close()",
+                "        os.Remove(tmpPath)",
+                "        return false",
+                "    }",
+                "    if err := f.Close(); err != nil {",
+                "        os.Remove(tmpPath)",
+                "        return false",
+                "    }",
+                "    if info, err := os.Lstat(p); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular()) {",
+                "        os.Remove(tmpPath)",
+                "        return false",
+                "    }",
+                "    if err := os.Rename(tmpPath, p); err != nil {",
+                "        os.Remove(tmpPath)",
+                "        return false",
+                "    }",
+                "    return true",
+                "}",
+                "",
                 "func _meme_write_file(path string, content string) {",
                 "    p := strings.TrimSpace(path)",
-                "    if err := os.WriteFile(p, []byte(content), 0644); err != nil {",
+                "    if !_meme_write_temp_and_replace(p, []byte(content)) {",
                 '        fmt.Printf("Error writing file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
@@ -1945,13 +2018,30 @@ def generate_go(ir: ProgramIR) -> str:
                 "",
                 "func _meme_append_file(path string, content string) {",
                 "    p := strings.TrimSpace(path)",
-                "    f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)",
+                "    if p == \"\" {",
+                '        fmt.Printf("Error writing file: %s\\n", path)',
+                "        os.Exit(1)",
+                "    }",
+                "    if info, err := os.Lstat(p); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular()) {",
+                '        fmt.Printf("Error writing file: %s\\n", path)',
+                "        os.Exit(1)",
+                "    }",
+                "    f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0644)",
                 "    if err != nil {",
                 '        fmt.Printf("Error writing file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
-                "    defer f.Close()",
+                "    if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() {",
+                "        f.Close()",
+                '        fmt.Printf("Error writing file: %s\\n", path)',
+                "        os.Exit(1)",
+                "    }",
                 "    if _, err := f.WriteString(content); err != nil {",
+                "        f.Close()",
+                '        fmt.Printf("Error writing file: %s\\n", path)',
+                "        os.Exit(1)",
+                "    }",
+                "    if err := f.Close(); err != nil {",
                 '        fmt.Printf("Error writing file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
@@ -1960,39 +2050,37 @@ def generate_go(ir: ProgramIR) -> str:
                 "func _meme_copy_file(src string, dst string) {",
                 "    rsrc := _meme_resolve_path(src)",
                 "    info, err := os.Stat(rsrc)",
-                "    if err != nil || info.IsDir() {",
+                "    if err != nil || !info.Mode().IsRegular() {",
                 '        fmt.Printf("Error copying file: %s\\n", src)',
                 "        os.Exit(1)",
                 "    }",
                 "    data, err := os.ReadFile(rsrc)",
-                "    if err != nil {",
-                '        fmt.Printf("Error copying file: %s\\n", src)',
-                "        os.Exit(1)",
-                "    }",
-                "    err = os.WriteFile(strings.TrimSpace(dst), data, 0644)",
-                "    if err != nil {",
+                "    if err != nil || !_meme_write_temp_and_replace(strings.TrimSpace(dst), data) {",
                 '        fmt.Printf("Error copying file: %s\\n", src)',
                 "        os.Exit(1)",
                 "    }",
                 "}",
                 "",
                 "func _meme_move_file(src string, dst string) {",
-                "    rsrc := _meme_resolve_path(src)",
+                "    rsrc := strings.TrimSpace(src)",
                 "    info, err := os.Stat(rsrc)",
-                "    if err != nil || info.IsDir() {",
+                "    if err != nil || !info.Mode().IsRegular() {",
                 '        fmt.Printf("Error moving file: %s\\n", src)',
                 "        os.Exit(1)",
                 "    }",
                 "    target := strings.TrimSpace(dst)",
+                "    if target == \"\" {",
+                '        fmt.Printf("Error moving file: %s\\n", src)',
+                "        os.Exit(1)",
+                "    }",
+                "    if info, lerr := os.Lstat(target); lerr == nil && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular()) {",
+                '        fmt.Printf("Error moving file: %s\\n", src)',
+                "        os.Exit(1)",
+                "    }",
                 "    err = os.Rename(rsrc, target)",
                 "    if err != nil {",
                 "        data, rerr := os.ReadFile(rsrc)",
-                "        if rerr != nil {",
-                '            fmt.Printf("Error moving file: %s\\n", src)',
-                "            os.Exit(1)",
-                "        }",
-                "        werr := os.WriteFile(target, data, 0644)",
-                "        if werr != nil {",
+                "        if rerr != nil || !_meme_write_temp_and_replace(target, data) {",
                 '            fmt.Printf("Error moving file: %s\\n", src)',
                 "            os.Exit(1)",
                 "        }",
@@ -2001,28 +2089,31 @@ def generate_go(ir: ProgramIR) -> str:
                 "}",
                 "",
                 "func _meme_rename_file(path string, newName string) {",
-                "    rsrc := _meme_resolve_path(path)",
+                "    rsrc := strings.TrimSpace(path)",
                 "    info, err := os.Stat(rsrc)",
-                "    if err != nil || info.IsDir() {",
+                "    if err != nil || !info.Mode().IsRegular() {",
                 '        fmt.Printf("Error renaming file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
-                "    p := strings.TrimSpace(path)",
+                "    p := rsrc",
                 "    dir := filepath.Dir(p)",
                 "    nn := filepath.Base(strings.TrimSpace(newName))",
-                '    target := nn',
+                "    target := nn",
                 '    if dir != "." && dir != "" {',
                 "        target = filepath.Join(dir, nn)",
+                "    }",
+                "    if target == \"\" {",
+                '        fmt.Printf("Error renaming file: %s\\n", path)',
+                "        os.Exit(1)",
+                "    }",
+                "    if info, lerr := os.Lstat(target); lerr == nil && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular()) {",
+                '        fmt.Printf("Error renaming file: %s\\n", path)',
+                "        os.Exit(1)",
                 "    }",
                 "    err = os.Rename(rsrc, target)",
                 "    if err != nil {",
                 "        data, rerr := os.ReadFile(rsrc)",
-                "        if rerr != nil {",
-                '            fmt.Printf("Error renaming file: %s\\n", path)',
-                "            os.Exit(1)",
-                "        }",
-                "        werr := os.WriteFile(target, data, 0644)",
-                "        if werr != nil {",
+                "        if rerr != nil || !_meme_write_temp_and_replace(target, data) {",
                 '            fmt.Printf("Error renaming file: %s\\n", path)',
                 "            os.Exit(1)",
                 "        }",
@@ -2031,7 +2122,7 @@ def generate_go(ir: ProgramIR) -> str:
                 "}",
                 "",
                 "func _meme_delete_file(path string) {",
-                "    rsrc := _meme_resolve_path(path)",
+                "    rsrc := strings.TrimSpace(path)",
                 "    info, err := os.Stat(rsrc)",
                 "    if err != nil || info.IsDir() {",
                 '        fmt.Printf("Error deleting file: %s\\n", path)',
@@ -2522,6 +2613,8 @@ def generate_go(ir: ProgramIR) -> str:
         imports.append('"strconv"')
     if gen.uses_strings:
         imports.append('"strings"')
+    if gen.uses_syscall:
+        imports.append('"syscall"')
     if gen.uses_time:
         imports.append('"time"')
 

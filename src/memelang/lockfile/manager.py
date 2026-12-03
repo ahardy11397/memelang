@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 import re
+import tempfile
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -58,7 +60,7 @@ class LockfileManager:
         normalized = source_text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
         lines = normalized.split("\n")
         top_lines: list[str] = []
-        test_blocks: dict[str, list[str]] = {}
+        test_blocks: dict[str, list[list[str]]] = {}
         curr_test: str | None = None
         has_tests = False
 
@@ -67,12 +69,12 @@ class LockfileManager:
             if m:
                 has_tests = True
                 curr_test = m.group(1)
-                test_blocks[curr_test] = [raw_line]
+                test_blocks.setdefault(curr_test, []).append([raw_line])
                 continue
 
             if curr_test is not None:
                 if raw_line.startswith((" ", "\t")) or not raw_line.strip():
-                    test_blocks[curr_test].append(raw_line)
+                    test_blocks[curr_test][-1].append(raw_line)
                     continue
                 else:
                     curr_test = None
@@ -82,13 +84,18 @@ class LockfileManager:
         if has_tests:
             reconstructed_parts = ["\n".join(top_lines).rstrip("\n")]
             for name in sorted(test_blocks.keys()):
-                block_content = "\n".join(test_blocks[name]).rstrip("\n")
-                reconstructed_parts.append(block_content)
+                for block_lines in test_blocks[name]:
+                    block_content = "\n".join(block_lines).rstrip("\n")
+                    reconstructed_parts.append(block_content)
             normalized = "\n\n".join(p for p in reconstructed_parts if p).rstrip("\n")
 
         return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
     def _load_doc(self) -> LockFileDocument:
+        if self.lockfile_path.is_symlink():
+            raise LockfileResolutionError(
+                f"Refusing to access symlinked lockfile `{self.lockfile_path}`"
+            )
         if not self.lockfile_path.exists():
             return LockFileDocument()
         try:
@@ -168,11 +175,32 @@ class LockfileManager:
             return True
 
     def _save_doc(self, doc: LockFileDocument) -> None:
+        if self.lockfile_path.is_symlink():
+            raise LockfileResolutionError(
+                f"Refusing to access symlinked lockfile `{self.lockfile_path}`"
+            )
         self.lockfile_path.parent.mkdir(parents=True, exist_ok=True)
-        self.lockfile_path.write_text(
-            doc.model_dump_json(indent=2) + "\n",
-            encoding="utf-8",
-        )
+        payload = doc.model_dump_json(indent=2) + "\n"
+        tmp_path: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.lockfile_path.parent,
+                prefix=".meme_lock_",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp:
+                tmp_path = tmp.name
+                tmp.write(payload)
+            os.replace(tmp_path, self.lockfile_path)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
 
     def get_entry(self, source_key: str) -> LockEntry | None:
         doc = self._load_doc()
@@ -208,21 +236,36 @@ class LockfileManager:
         source_path = self._resolve_source_path(source_key)
         source_dir = source_path.parent if (source_path.is_file() or source_path.suffix == ".meme") else source_path
         for rel_path, expected_hash in mod_files.items():
-            mod_path = (source_dir / rel_path).resolve()
-            if not mod_path.is_file():
-                cand_cwd = (Path.cwd() / rel_path).resolve()
-                cand_lock = (self.lockfile_path.parent / rel_path).resolve()
-                if cand_cwd.is_file():
-                    mod_path = cand_cwd
-                elif cand_lock.is_file():
-                    mod_path = cand_lock
-                else:
-                    return False
+            if (
+                not rel_path
+                or "\x00" in rel_path
+                or Path(rel_path).is_absolute()
+                or not rel_path.endswith(".meme")
+            ):
+                return False
+            mod_path: Path | None = None
+            for base_dir in (
+                source_dir,
+                Path.cwd(),
+                self.lockfile_path.parent,
+            ):
+                cur = base_dir
+                for part in Path(rel_path).parts:
+                    cur = cur / part
+                    if cur.is_symlink():
+                        return False
+                if cur.exists():
+                    if not cur.is_file():
+                        return False
+                    mod_path = cur.resolve()
+                    break
+            if mod_path is None:
+                return False
             try:
                 mod_text = mod_path.read_text(encoding="utf-8")
                 if self.compute_source_hash(mod_text) != expected_hash:
                     return False
-            except OSError:
+            except (OSError, UnicodeDecodeError):
                 return False
         return True
 

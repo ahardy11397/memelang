@@ -17,8 +17,8 @@ VM — the only requirement beyond the binary itself is any C compiler (`cc`) on
 your PATH:
 
 ```bash
-curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.5.0-beta/memelang-v0.5.0-beta-linux-x86_64.tar.gz
-tar xzf memelang-v0.5.0-beta-linux-x86_64.tar.gz
+curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.5.1-beta/memelang-v0.5.1-beta-linux-x86_64.tar.gz
+tar xzf memelang-v0.5.1-beta-linux-x86_64.tar.gz
 
 ./memelang run my_program.meme            # compile & run (args + stdin forwarded)
 ./memelang build my_program.meme -o app   # standalone native executable
@@ -164,15 +164,14 @@ Compound assignment statements on `Int` or `Float` variables:
 
 ```meme
 add 5 to count              # count += 5
-subtract 2 from count       # count -= 2        (Python toolchain only)
-multiply count by 3         # count *= 3        (Python toolchain only)
-divide count by 2           # count /= 2        (Python toolchain only)
+subtract 2 from count       # count -= 2
+multiply count by 3         # count *= 3
+divide count by 2           # count /= 2
 ```
 
-> **Native note:** only `add <expr> to <var>` compound assignment is supported by
-> the native compiler today; for the others, write `set count to count - 2`
-> (verified working). When the target is a `List<T>`, `add <expr> to <list>`
-> appends instead of adding numerically.
+> **Native note:** all four compound assignments (`add`, `subtract`, `multiply`,
+> `divide ... by`) are supported by the native compiler. When the target is a
+> `List<T>`, `add <expr> to <list>` appends instead of adding numerically.
 
 Every value resolves to one of these types:
 
@@ -359,11 +358,11 @@ programs built with the Python toolchain.
 
 **Indexing policy:**
 - 0-based bracket indexing only: `numbers[0]`, `sorted[length of sorted - 1]`.
-- **Negative literal indices** (`numbers[-1]`, `slice s from -1 to 2`) are
-  **statically banned by the Python toolchain** — the verifier rejects them and
-  suggests the explicit positive-index equivalent. The native compiler does not
-  guard them today (out-of-range indexing is undefined — verify bounds with
-  `length of` yourself).
+- **Bounds checking & negative literal indices:** out-of-range list reads and
+  writes fail deterministically with `Error: list index out of range` and exit 1
+  in both the native compiler and the Python toolchain. Negative literal indices
+  (`numbers[-1]`, `slice s from -1 to 2`) are additionally rejected statically at
+  check time by the Python toolchain.
 - English positional indexing (`numbers item 1`, `item last`) is
   **Python toolchain only** (1-based when spoken).
 
@@ -391,14 +390,14 @@ define cleaned as trim raw_line            # strip ASCII whitespace from both en
 define parts: List<String> as split s by " "       # split on non-empty separator
 define joined as join parts with "|"       # join List<String> with separator
 define label as text of 42                 # format Int -> String (plain decimal)
-if filepath ends with ".json":             # case-insensitive suffix test (Python toolchain only)
+if filepath ends with ".json":             # case-insensitive suffix test
     ...
-if s starts with "user_":                  # case-sensitive prefix test (Python toolchain only)
+if s starts with "user_":                  # case-sensitive prefix test
     ...
-define up as upper cleaned                 # (Python toolchain only)
-define lo as lower cleaned                 # (Python toolchain only)
-define patched as replace "foo" with "bar" in lo   # (Python toolchain only)
-define qty: Int as integer value of "42"   # parse String -> Int (Python toolchain only)
+define up as upper cleaned
+define lo as lower cleaned
+define patched as replace "foo" with "bar" in lo
+define qty: Int as integer value of "42"   # parse String -> Int
 ```
 
 ### String Verb Semantics (identical across all six reference targets)
@@ -407,14 +406,12 @@ define qty: Int as integer value of "42"   # parse String -> Int (Python toolcha
   `char at <index> of <target>`, and `index of <sub-expr> in <target>` operate on
   0-based byte positions. (TypeScript operates on UTF-16 code units; for ASCII
   parity all six targets produce identical outputs.)
-- **`contains`** is case-sensitive (native); **`starts with`** is case-sensitive
-  and **`ends with`** is case-insensitive for backward compatibility with
-  file-extension checks (both Python toolchain only).
-- **`replace <old> with <new> in <target>`** (Python toolchain only): replaces
-  all non-overlapping occurrences; an empty `<old>` returns `<target>`
-  unchanged.
-- **`upper` / `lower`** (Python toolchain only): return an uppercased /
-  lowercased copy.
+- **`contains`** is case-sensitive; **`starts with`** is case-sensitive and
+  **`ends with`** is case-insensitive for backward compatibility with
+  file-extension checks (all native).
+- **`replace <old> with <new> in <target>`** (native): replaces all
+  non-overlapping occurrences; an empty `<old>` returns `<target>` unchanged.
+- **`upper` / `lower`** (native): return an uppercased / lowercased copy.
 - **`trim`** (native): strips leading and trailing ASCII whitespace (`' '`,
   `'\t'`, `'\n'`, `'\r'`, `'\v'`, `'\f'`).
 - **`split <target> by <separator>`**: splits around every occurrence of a
@@ -430,18 +427,18 @@ define qty: Int as integer value of "42"   # parse String -> Int (Python toolcha
 - **`text of <int-expr>`** (native): formats an `Int` to its plain decimal
   `String`. (Synonyms `string of`, `text from`, `string from` — Python
   toolchain.)
-- **`integer value of <string-expr>`** (Python toolchain only): parses a signed
-  64-bit decimal integer after trimming ASCII whitespace; invalid text prints
-  `Error parsing integer: <original>` and exits 1 (synonym `integer of`).
-- **`number of <string-expr>` / `character of <int-expr>`** (Python toolchain
-  only): Unicode codepoint of the first character / the character for a
+- **`integer value of <string-expr>`** (native): parses a signed 64-bit decimal
+  integer after trimming ASCII whitespace; invalid text prints
+  `Error parsing integer: <original>` and exits 1 (synonym `integer of` in the
+  Python toolchain).
+- **`number of <string-expr>` / `character of <int-expr>`** (native): Unicode
+  codepoint / ASCII byte value of the first character / the character for a
   codepoint. ASCII 32..126 round-trip parity is guaranteed across all backends.
 - **`sha256 of <string-expr>`** (native): 64-character lowercase hex digest of
   the UTF-8 bytes; byte-identical across all six targets.
-- **Character predicates:** `is letter` is native; `is digit` / `is upper` /
-  `is lower` are Python toolchain only. All use ASCII-only byte semantics; a
-  non-1-length operand is `false`; non-ASCII letters (`é`, `ñ`) are `false` by
-  design.
+- **Character predicates:** `is letter`, `is digit`, `is upper`, and `is lower`
+  are all supported natively. All use ASCII-only byte semantics; a non-1-length
+  operand is `false`; non-ASCII letters (`é`, `ñ`) are `false` by design.
 
 ---
 
@@ -467,8 +464,8 @@ toolchain only**.)
 
 - A function has **one static return type**. If one branch returns a number and
   another returns an error string, write the error branch as a failure
-  (**Python toolchain only** — this example uses `ends with`, `fail with`, and
-  the JSON number-list reader):
+  (**Python toolchain only** — this example uses `fail with` and the JSON
+  number-list reader):
 
 ```meme
 function loadFile(filepath: String) -> List<Float>:
@@ -679,19 +676,23 @@ define contents as read string from file path
 print contents
 ```
 
-- **`write file <path> with <string-expr>`** — overwrites `<path>` with
-  `<string-expr>` (creating the file if missing). Both must be `String`.
+- **`write file <path> with <string-expr>`** — overwrites `<path>` cleanly via
+  an atomic temp file with `O_NOFOLLOW`, refusing symlink destinations
+  (creating `<path>` if missing). Both operands must be `String`.
 - **`read string from file <path>`** — reads the entire UTF-8 text of `<path>`.
   Missing file: prints `Error reading file: <path>` and exits 1 — unless you use
   the null-safe form (section 11j).
 - **`file exists <path>`** — returns `Bool`. Never raises a runtime error.
 
 > **Native note:** `write file`, `read string from file`, `file exists`, and
-> `delete file` are supported natively. The filesystem-management verbs below
-> (`append ... to file`, `copy`, `move`, `rename`, `create directory`,
-> `list files in`) and `read lines from file` are currently **Python toolchain
-> only**. Programs run in your current directory with the native driver, so
-> relative paths behave as expected.
+> `delete file` are supported natively. All writes (`write file` and `write ...
+> as json`, as well as `append`, `copy`, `move`, and `rename` in the Python
+> toolchain) write atomically via temporary files with `O_NOFOLLOW` and refuse
+> symlink targets. The filesystem-management verbs below (`append ... to file`,
+> `copy`, `move`, `rename`, `create directory`, `list files in`) and
+> `read lines from file` are currently **Python toolchain only**. Programs run
+> in your current directory with the native driver, so relative paths behave as
+> expected.
 
 ### File Management (11b.1) — Python toolchain only
 
@@ -713,7 +714,7 @@ define names: List<String> as list files in "photos"
 - **`list files in <path>`** — `List<String>` of entry names, **sorted
   lexicographically**. Invalid path: `Error listing directory: <path>`, exit 1.
 
-### Safe Conversion & Character Checks (11b.2) — Python toolchain only
+### Safe Conversion & Character Checks (11b.2)
 
 ```meme
 define qty: Int as integer value of text or else 0
@@ -768,9 +769,8 @@ if is letter c:
     print "Alphabetic character"
 ```
 
-- **`is letter <c>`** — ASCII letter `A`-`Z` or `a`-`z` (supported natively).
-- **`is upper <c>` / `is lower <c>` / `is digit <c>`** — ASCII classification
-  (**Python toolchain only**).
+- **`is letter <c>` / `is upper <c>` / `is lower <c>` / `is digit <c>`** —
+  ASCII classification (all four supported natively).
 - All take a `String`; length other than 1 evaluates to `false`; ASCII-only byte
   semantics so non-ASCII letters evaluate to `false` by design.
 
@@ -895,10 +895,10 @@ print dist
 - **Surface syntax:** `use <module>` must be a top-level statement. The specifier
   is a bare identifier (no quotes, no `.meme` extension); the compiler resolves
   `<module>.meme`.
-- **Resolution:** modules resolve in the directory containing the importing file.
-  Parent-relative specifiers (`use ../common_lib`) are a Python-toolchain
-  feature; the native compiler currently resolves siblings only — a parent-relative
-  import parses but its functions are reported unknown at codegen.
+- **Resolution:** modules resolve relative to the directory containing the
+  importing file. Both sibling imports (`use helpers`) and parent-relative
+  specifiers (`use ../common_lib`) are supported natively and in the Python
+  toolchain; symlink segments in module paths are rejected.
 - **Importable items:** only top-level `function` declarations, `record`
   definitions, and nested `use` statements are permitted inside modules. Modules
   cannot contain top-level executable statements
@@ -980,7 +980,7 @@ print formatted
   integer `<N>`; returns a `String`.
 - **Int to Float conversion:** `float of <int-expr>` converts an `Int` to
   `Float` (exact for |x| < 2^53), enabling `format float of cents with 2 decimals`
-  — **Python toolchain only** for now.
+  (supported natively).
 - **Cross-target parity:** standardized half-away-from-zero rounding across all
   six reference targets.
 
@@ -1111,11 +1111,10 @@ for each row in grid:
 - **Literals & types:** nested list literals type-check as `List<List<T>>`;
   empty nested lists via `empty List<List<T>>`. Jagged rows are fully supported.
 - **Indexing & mutation:** `g[i][j]` (0-based), `set g[i][j] to <val>`.
-- **Bounds checking:** out-of-bounds indexing raises
-  `Error: list index out of range` and exits 1 with the Python toolchain. The
-  native compiler does **not** bounds-check list indexing today (out-of-range
-  reads return garbage values silently) — guard accesses with `length of` in
-  native programs.
+- **Bounds checking:** out-of-bounds indexing prints
+  `Error: list index out of range` and exits 1 in both the native compiler and
+  the Python toolchain. Negative literal indices are also rejected statically at
+  check time by the Python toolchain.
 - **Iteration:** `for each row in grid:`.
 
 ---
@@ -1246,11 +1245,11 @@ the `heuristic` provider or an LLM provider).
 
 | I want to... | Write | Support |
 |---|---|---|
-| Import module | `use <module>` *(bare identifier, sibling file; modules contain only functions/records/use)* | **native** |
+| Import module | `use <module>` / `use ../<module>` *(bare path, no quotes/extension; modules contain only functions/records/use; symlinks rejected)* | **native** |
 | Interactive header | `this runs in the shell` | Python toolchain only |
 | Declare a variable | `define x as <expr>` / `define x: <Type> as <expr>` | **native** |
 | Reassign a variable | `set x to <expr>` *(always `set ... to`, never `set ... as`)* | **native** |
-| Compound assignment | `add <expr> to x` **native**; `subtract <expr> from x` / `multiply x by <expr>` / `divide x by <expr>` Python toolchain only | mixed |
+| Compound assignment | `add <expr> to x` / `subtract <expr> from x` / `multiply x by <expr>` / `divide x by <expr>` | **native** |
 | Declare an empty list | `define xs: List<Int> as empty List<Int>` | **native** |
 | Empty collection expressions | `empty List<T>` / `empty Set<T>` / `empty set of <T>` / `empty Map<K, V>` | **native** (maps themselves: Python toolchain) |
 | Read input | `define x: <Type> as read <Int\|Float\|Bool\|String> with prompt "Prompt? "` | **native** |
@@ -1273,14 +1272,13 @@ the `heuristic` provider or an LLM provider).
 | String length | `length of string s` | **native** |
 | Char at position / slice | `char at idx of s` / `slice s from idx to idx + 1` (0-based) | **native** |
 | String substring test | `s contains sub` | **native** |
-| String prefix/suffix | `s starts with pre` / `s ends with suf` | Python toolchain only |
-| String case & trim | `upper s` / `lower s` Python toolchain only; `trim s` **native** | mixed |
-| String replace | `replace old with new in s` | Python toolchain only |
+| String prefix/suffix | `s starts with pre` / `s ends with suf` | **native** |
+| String case & trim | `upper s` / `lower s` / `trim s` | **native** |
+| String replace | `replace old with new in s` | **native** |
 | String split & join | `split s by sep` / `join items with sep` | **native** |
 | String index of | `index of sub in s` *(0-based, `-1` if absent)* | **native** |
-| Parse/format Int | `integer value of s` Python toolchain only; `text of n` **native** | mixed |
-| Codepoint conversions | `number of <s>` / `character of <n>` / `is digit` / `is upper` / `is lower` | Python toolchain only |
-| Char class | `is letter <c>` | **native** |
+| Parse/format Int | `integer value of s` *(+ `or else`)* / `text of n` | **native** |
+| Codepoint conversions & char class | `number of <s>` / `character of <n>` / `is letter` / `is digit` / `is upper` / `is lower` | **native** |
 | Define a function | `function f(a: Int, b: Int) -> Int:` *(explicit types; forward references & mutual recursion supported)* | **native** |
 | Call a function | `define r: Int as f(a, b)` / `call f(...)` as a statement | **native** |
 | Define a record | `record User:` + typed fields (incl. recursive `Optional<Record>`) | **native** |
@@ -1294,7 +1292,7 @@ the `heuristic` provider or an LLM provider).
 | Strict unwrap | `value of x` *(exits 1 if absent)* | **native** |
 | Assert statement | `assert <cond>` *(exits 1 if false, stderr diagnostic)* | **native** |
 | Test block | `test <name>:` *(run via `meme test`)* | Python toolchain only |
-| Int to Float | `float of <int-expr>` | Python toolchain only |
+| Int to Float | `float of <int-expr>` | **native** |
 | SHA-256 digest | `sha256 of <string-expr>` | **native** |
 | Format float | `format <expr> with <N> decimals` *(half-away-from-zero)* | **native** |
 | Check file exists | `file exists path` / `not (file exists path)` | **native** |

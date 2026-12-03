@@ -16,11 +16,11 @@ An UMBRELLA. Three layers, each with its own rules:
 - `examples/` — the locked example corpus. Every language feature ships a
   canonical example with a `.meme.lock`. Existing examples must never
   change their output.
-- `projects/` — 14 real Memelang apps (incl. self-hosting components
-  meme-tokenizer and meme-canonical-checker), each its OWN GitHub repo
-  linked as a git submodule. Never edit their contents from the umbrella:
-  work happens inside the submodule repo (see its AGENTS.md), then the
-  umbrella bumps the pointer.
+- `projects/` — 21 Memelang repos (12 standalone demo apps + 9 self-hosting
+  toolchain components from `meme-tokenizer` through `meme-transpiler-c`),
+  each its OWN GitHub repo linked as a git submodule. Never edit their
+  contents from the umbrella: work happens inside the submodule repo (see
+  its AGENTS.md), then the umbrella bumps the pointer.
 
 Key docs: `docs/WRITING_GUIDE.md` (the language surface — read before
 writing any `.meme` code or agent brief), `docs/roadmap.md`,
@@ -30,7 +30,7 @@ hardening catalog).
 ## Verify — run these before claiming anything works
 
 ```bash
-uv run pytest -q                                  # full suite (~920 tests), must be green
+uv run pytest -q                                  # full suite (~960 tests), must be green
 uv run python scripts/run_corpus.py --all-targets # release gate: all programs x 6 targets
 ```
 

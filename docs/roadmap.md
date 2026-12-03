@@ -21,15 +21,9 @@ at a time. Each rung is a working, shipped thing:
 1. **DONE — Language closes its known limits** (2026-11-24, e45833b):
    recursive records via Optional, JSON record I/O with collections and
    nested records. Nothing in the language needs a workaround.
-2. **NEXT — Self-hosting step 1: Memelang tokenizer.** A full .meme source
-   tokenizer written in Memelang, compiled to a dependency-free native
-   binary via `meme build` (C backend). Proves compiler-grade work runs on
-   the ladder; tokenizes its own source.
-3. Subsequent components: canonical-form checker, then further compiler
-   pieces as the language allows. Each grows the language, shrinks the
-   Python core.
-4. End state: compiler shippable as a single native file; Python core
-   reduced to the LLM-dictation frontend (optional, swappable) or replaced.
+2. **DONE — Self-hosting step 1: Memelang tokenizer** through **canonical fixer / lock-check / parser / verifier / Python & C transpilers** (2026-11-25..2026-11-28): each rung grew the language and shrank the dependency on Python, proven across all six reference backends and real lockfiles.
+3. **DONE — Static self-hosted compiler & reflexive proof** (v0.4.0-beta / v0.5.0-beta): the C transpiler compiles its own 9 modules to a single dependency-free native binary (`memelang-compiler`).
+4. **Shipped end state & next horizon:** compiler shippable as a single native file (Python core now serves as the reference implementation and optional LLM-dictation workbench); Horizon 2 below tracks native parity, Memeshell, TUI, and native neural dictation.
 
 ## Deliverables on the roadmap
 
@@ -55,6 +49,7 @@ at a time. Each rung is a working, shipped thing:
 - [x] THE REFLEXIVE PROOF (self-hosting step 12, final) — the C transpiler compiles its own 9 modules; the self-hosted binary emits byte-identical C and passes the 8/8 three-way oracle. The bootstrap ladder is complete: no Python in the shipped toolchain.
 - [x] Transpiler batch B: format-with-decimals, parent-relative use, checker truth-up (both transpilers, evidence-table discipline)
 - [x] SHIP THE BINARY: `memelang` driver + static self-hosted compiler attached to the v0.5.0-beta release — beta testers download and go (requires only `cc`)
+- [x] Security hardening release (**v0.5.1-beta**, 2026-12-03): identifier/JSON injection & bounds checks, `O_NOFOLLOW` atomic file I/O across all 6 backends, symlink/traversal validation, depth limits, rebuilt static self-hosted compiler (fixed-point + 27/27 oracle), and hardening across 16 tooling and demo submodules
 
 ---
 

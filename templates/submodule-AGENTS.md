@@ -10,8 +10,9 @@ PLAN.md exists, it wins on scope — never on the non-negotiables below.
 - `*.meme` at the root — the program source (records, modules, main).
   Modules are imported with `use <module>` and resolve relative to the
   importing file's directory.
-- `tests/meme/` — test cases discovered by `meme test` (symlinks to root
-  modules where needed).
+- `tests/meme/` — test cases discovered by `meme test` (import root modules
+  via parent-relative `use ../../<module>`; do not create symlinks —
+  symlinked module paths are rejected).
 - `PLAN.md` — the approved plan (Domain, CLI surface, Tests sections).
 - `data/` — runtime JSON state, created on demand; never write outside
   the repo.
