@@ -965,6 +965,7 @@ class _CGen(BaseGen):
             hi = self.gen_expr(stmt.max_val, scope, el_t)
             return [
                 f"{pad}{{",
+                f"{pad}    _meme_list_{_mangle_type(el_t)}_detach(&{tgt});",
                 f"{pad}    {c_elem} _lo = {lo};",
                 f"{pad}    {c_elem} _hi = {hi};",
                 f"{pad}    if (_lo <= _hi) {{",
@@ -987,6 +988,7 @@ class _CGen(BaseGen):
             pred = self.gen_expr(stmt.predicate, sub)
             return [
                 f"{pad}{{",
+                f"{pad}    _meme_list_{_mangle_type(el_t)}_detach(&{tgt});",
                 f"{pad}    int64_t _w = 0;",
                 f"{pad}    for (int64_t _r = 0; _r < {tgt}.len; ++_r) {{",
                 f"{pad}        {c_elem} {iv} = {tgt}.data[_r];",
@@ -1493,6 +1495,7 @@ def _emit_list_struct(el_t: str) -> list[str]:
         f"    {c_elem}* data;",
         "    int64_t len;",
         "    int64_t cap;",
+        "    int64_t* rc;",
         f"}} meme_list_{m_type};",
     ]
 
@@ -1511,6 +1514,7 @@ def _emit_list_proto(el_t: str, gen: _CGen) -> list[str]:
         f"static inline meme_list_{m_type} _meme_list_{m_type}_new(void);",
         f"static inline meme_list_{m_type} _meme_list_{m_type}_create(int64_t count, {c_elem} const* items);",
         f"static inline meme_list_{m_type} _meme_list_{m_type}_copy(meme_list_{m_type} l);",
+        f"static inline void _meme_list_{m_type}_detach(meme_list_{m_type}* l);",
         f"static inline void _meme_list_{m_type}_append(meme_list_{m_type}* l, {c_elem} val);",
         f"static inline void _meme_list_{m_type}_insert(meme_list_{m_type}* l, int64_t idx, {c_elem} val);",
         f"static inline {c_elem} _meme_list_{m_type}_get(meme_list_{m_type} l, int64_t idx);",
@@ -1549,20 +1553,24 @@ def _emit_list_body(el_t: str, gen: _CGen) -> list[str]:
     else:
         elem_eq = "(a.data[i] == b.data[i])"
 
-    copy_expr = _c_copy_expr(el_t, "l.data[i]", gen)
-    if copy_expr == "l.data[i]":
-        copy_block = [f"    if (l.len > 0 && l.data) {{ memcpy(res.data, l.data, sizeof({c_elem}) * l.len); }}"]
+    detach_copy_expr = _c_copy_expr(el_t, "l->data[i]", gen)
+    if detach_copy_expr == "l->data[i]":
+        detach_copy_block = [f"        if (l->len > 0 && l->data) {{ memcpy(nd, l->data, sizeof({c_elem}) * l->len); }}"]
     else:
-        copy_block = [
-            "    if (l.len > 0 && l.data) {",
-            f"        for (int64_t i = 0; i < l.len; ++i) {{ res.data[i] = {copy_expr}; }}",
-            "    }",
+        detach_copy_block = [
+            "        if (l->len > 0 && l->data) {",
+            f"            for (int64_t i = 0; i < l->len; ++i) {{ nd[i] = {detach_copy_expr}; }}",
+            "        }",
         ]
+    if el_t.startswith("List<") and el_t.endswith(">"):
+        get_ret = f"    return _meme_list_{_mangle_type(el_t[5:-1])}_copy(l.data[idx]);"
+    else:
+        get_ret = "    return l.data[idx];"
 
     list_lines = [
         f"static inline meme_list_{m_type} _meme_list_{m_type}_new(void) {{",
         f"    meme_list_{m_type} l;",
-        "    l.data = NULL; l.len = 0; l.cap = 0;",
+        "    l.data = NULL; l.len = 0; l.cap = 0; l.rc = NULL;",
         "    return l;",
         "}",
         f"static inline meme_list_{m_type} _meme_list_{m_type}_create(int64_t count, {c_elem} const* items) {{",
@@ -1570,30 +1578,59 @@ def _emit_list_body(el_t: str, gen: _CGen) -> list[str]:
         "    l.len = count;",
         "    l.cap = count > 0 ? count : 4;",
         f"    l.data = ({c_elem}*)malloc(sizeof({c_elem}) * l.cap);",
+        "    l.rc = (int64_t*)malloc(sizeof(int64_t));",
+        '    if (!l.data || !l.rc) { printf("Error: out of memory\\n"); exit(1); }',
+        "    *l.rc = 1;",
         f"    if (count > 0 && items) {{ memcpy(l.data, items, sizeof({c_elem}) * count); }}",
         "    return l;",
         "}",
         f"static inline meme_list_{m_type} _meme_list_{m_type}_copy(meme_list_{m_type} l) {{",
-        f"    meme_list_{m_type} res;",
-        "    res.len = l.len;",
-        "    res.cap = l.len > 0 ? l.len : 4;",
-        f"    res.data = ({c_elem}*)malloc(sizeof({c_elem}) * res.cap);",
-        *copy_block,
-        "    return res;",
+        "    if (l.rc) { (*l.rc)++; }",
+        "    return l;",
+        "}",
+        f"static inline void _meme_list_{m_type}_detach(meme_list_{m_type}* l) {{",
+        "    if (l->rc && *l->rc > 1) {",
+        "        (*l->rc)--;",
+        "        int64_t new_cap = l->len > 0 ? l->len : 4;",
+        f"        {c_elem}* nd = ({c_elem}*)malloc(sizeof({c_elem}) * new_cap);",
+        "        int64_t* nrc = (int64_t*)malloc(sizeof(int64_t));",
+        '        if (!nd || !nrc) { printf("Error: out of memory\\n"); exit(1); }',
+        "        *nrc = 1;",
+        *detach_copy_block,
+        "        l->data = nd;",
+        "        l->cap = new_cap;",
+        "        l->rc = nrc;",
+        "    } else if (!l->rc && l->data) {",
+        "        l->rc = (int64_t*)malloc(sizeof(int64_t));",
+        '        if (!l->rc) { printf("Error: out of memory\\n"); exit(1); }',
+        "        *l->rc = 1;",
+        "    }",
         "}",
         f"static inline void _meme_list_{m_type}_append(meme_list_{m_type}* l, {c_elem} val) {{",
+        f"    _meme_list_{m_type}_detach(l);",
         "    if (l->len >= l->cap) {",
         "        l->cap = l->cap == 0 ? 4 : l->cap * 2;",
         f"        l->data = ({c_elem}*)realloc(l->data, sizeof({c_elem}) * l->cap);",
+        "        if (!l->rc) {",
+        "            l->rc = (int64_t*)malloc(sizeof(int64_t));",
+        '            if (!l->rc) { printf("Error: out of memory\\n"); exit(1); }',
+        "            *l->rc = 1;",
+        "        }",
         "    }",
         "    l->data[l->len++] = val;",
         "}",
         f"static inline void _meme_list_{m_type}_insert(meme_list_{m_type}* l, int64_t idx, {c_elem} val) {{",
+        f"    _meme_list_{m_type}_detach(l);",
         "    if (idx < 0) idx = 0;",
         "    if (idx > l->len) idx = l->len;",
         "    if (l->len >= l->cap) {",
         "        l->cap = l->cap == 0 ? 4 : l->cap * 2;",
         f"        l->data = ({c_elem}*)realloc(l->data, sizeof({c_elem}) * l->cap);",
+        "        if (!l->rc) {",
+        "            l->rc = (int64_t*)malloc(sizeof(int64_t));",
+        '            if (!l->rc) { printf("Error: out of memory\\n"); exit(1); }',
+        "            *l->rc = 1;",
+        "        }",
         "    }",
         "    for (int64_t i = l->len; i > idx; --i) l->data[i] = l->data[i - 1];",
         "    l->data[idx] = val;",
@@ -1604,13 +1641,14 @@ def _emit_list_body(el_t: str, gen: _CGen) -> list[str]:
         '        printf("Error: list index out of range\\n");',
         "        exit(1);",
         "    }",
-        "    return l.data[idx];",
+        get_ret,
         "}",
         f"static inline void _meme_list_{m_type}_set(meme_list_{m_type}* l, int64_t idx, {c_elem} val) {{",
         "    if (idx < 0 || idx >= l->len) {",
         '        printf("Error: list index out of range\\n");',
         "        exit(1);",
         "    }",
+        f"    _meme_list_{m_type}_detach(l);",
         "    l->data[idx] = val;",
         "}",
         f"static inline {c_elem}* _meme_list_{m_type}_ptr(meme_list_{m_type}* l, int64_t idx) {{",
@@ -1618,6 +1656,7 @@ def _emit_list_body(el_t: str, gen: _CGen) -> list[str]:
         '        printf("Error: list index out of range\\n");',
         "        exit(1);",
         "    }",
+        f"    _meme_list_{m_type}_detach(l);",
         "    return &l->data[idx];",
         "}",
         f"static inline void _meme_list_{m_type}_remove(meme_list_{m_type}* l, int64_t idx) {{",
@@ -1625,6 +1664,7 @@ def _emit_list_body(el_t: str, gen: _CGen) -> list[str]:
         '        printf("Error: list index out of range\\n");',
         "        exit(1);",
         "    }",
+        f"    _meme_list_{m_type}_detach(l);",
         "    for (int64_t i = idx; i < l->len - 1; ++i) l->data[i] = l->data[i + 1];",
         "    l->len--;",
         "}",
@@ -1633,6 +1673,7 @@ def _emit_list_body(el_t: str, gen: _CGen) -> list[str]:
         '        printf("Error: list index out of range\\n");',
         "        exit(1);",
         "    }",
+        f"    _meme_list_{m_type}_detach(l);",
         "    l->len--;",
         "}",
         f"static inline const char* _meme_fmt_list_{m_type}(meme_list_{m_type} l) {{",
@@ -1674,6 +1715,7 @@ def _emit_list_body(el_t: str, gen: _CGen) -> list[str]:
             "}",
             f"static inline void _meme_list_{m_type}_sort(meme_list_{m_type}* l, bool desc) {{",
             "    if (l->len <= 1) return;",
+            f"    _meme_list_{m_type}_detach(l);",
             f"    {c_elem}* temp = ({c_elem}*)malloc(sizeof({c_elem}) * l->len);",
             f"    _meme_merge_sort_{m_type}(l->data, temp, 0, l->len - 1, desc);",
             "    free(temp);",
