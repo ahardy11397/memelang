@@ -17,8 +17,8 @@ VM — the only requirement beyond the binary itself is any C compiler (`cc`) on
 your PATH:
 
 ```bash
-curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.5.1-beta/memelang-v0.5.1-beta-linux-x86_64.tar.gz
-tar xzf memelang-v0.5.1-beta-linux-x86_64.tar.gz
+curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.6.0-beta/memelang-v0.6.0-beta-linux-x86_64.tar.gz
+tar xzf memelang-v0.6.0-beta-linux-x86_64.tar.gz
 
 ./memelang run my_program.meme            # compile & run (args + stdin forwarded)
 ./memelang build my_program.meme -o app   # standalone native executable

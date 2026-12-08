@@ -1,6 +1,6 @@
 # Memelang
 
-**Memelang** is an experimental programming language in which programs are written in **plain English**. You write a `.meme` file, the compiler parses your English into a strictly-typed Intermediate Representation, statically verifies it for type errors and unresolvable ambiguity, and emits a native executable. Current release: **v0.5.1-beta**.
+**Memelang** is an experimental programming language in which programs are written in **plain English**. You write a `.meme` file, the compiler parses your English into a strictly-typed Intermediate Representation, statically verifies it for type errors and unresolvable ambiguity, and emits a native executable. Current release: **v0.6.0-beta**.
 
 The shipped toolchain is **fully native**: the compiler itself is written in Memelang, transpiled to C by its own transpiler, and compiled to a static binary. There is no Python, no interpreter, and no VM anywhere in the path from source to executable. The only requirement beyond the compiler binary is any C compiler (`cc`) on your PATH.
 
@@ -11,8 +11,8 @@ The shipped toolchain is **fully native**: the compiler itself is written in Mem
 Grab the release tarball and go — no install step, no dependency manager:
 
 ```bash
-curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.5.1-beta/memelang-v0.5.1-beta-linux-x86_64.tar.gz
-tar xzf memelang-v0.5.1-beta-linux-x86_64.tar.gz
+curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.6.0-beta/memelang-v0.6.0-beta-linux-x86_64.tar.gz
+tar xzf memelang-v0.6.0-beta-linux-x86_64.tar.gz
 
 printf 'print "hello, world"\n' > hello.meme
 ./memelang run hello.meme
@@ -71,36 +71,32 @@ A program with records, modules, JSON, and file I/O — see the [Tutorial](docs/
 
 ## What the native compiler does (and doesn't) yet
 
-The native toolchain covers a **core subset** of the language, and the docs are honest about it. Everything below is verified against the shipped v0.5.1-beta binary.
+The native toolchain covers the **core language**, and the docs are honest about the remaining gaps. Everything below is verified against the shipped v0.6.0-beta binary.
 
 **Fully supported natively:**
 
 - **Program shape:** top-level statements, typed and inferred `define`, `set ... to`, compound assignments (`add`, `subtract`, `multiply`, `divide ... by`), comments
-- **Control flow:** `if` / `else if` / `else`, `while`, `for i from a to b`, `for each x in ...` (with optional 0-based index forms), `break`, `continue`
+- **Control flow:** `if` / `else if` / `else`, `match` / `when` / `otherwise`, `while`, `for i from a to b`, `for each x in ...` (with optional 0-based index forms), `break`, `continue`
 - **Values & operators:** `Int` / `Float` / `Bool` / `String` arithmetic and comparisons (`+ - * / %`, unary `-`), string concatenation
-- **Lists:** literals, bounds-checked indexing (`Error: list index out of range`, exit 1), 2D lists (`List<List<T>>`), `add` / `append` to a list, `remove last item from`, `length of`, sorted iteration
-- **Sets:** `empty Set<T>` + `add` + `contains` + deterministic sorted iteration
+- **Lists:** literals, bounds-checked indexing (`Error: list index out of range`, exit 1), copy-on-write refcounted value semantics, 2D lists (`List<List<T>>`), `add` / `append` to a list, `remove last item from`, `length of`, `sort <list> ascending` / `descending`, `filter <list> where ...`, sorted iteration
+- **Sets & Maps:** `empty Set<T>` + `add` + `remove <item> from set` + `contains` + deterministic sorted iteration; `Map<K, V>` literals, indexing, assignment, `keys of`, `contains`, sorted key iteration, and map-aware JSON
 - **Records:** user-defined typed records (including nested and self-referential `Optional<Record>` ones), constructors, field access and mutation, records as function parameters and returns
 - **Optional values:** `nothing` / `optional <expr>` / `is nothing` / `value of x` / `value of x or else <default>`, `Optional` function returns
 - **Strings & characters:** `length of string`, `char at`, `slice`, `split`, `join`, `index of`, `contains`, `starts with`, `ends with`, `upper`, `lower`, `replace`, `trim`, `text of` (`Int` → `String`), `integer value of` (+ `or else`, `String` → `Int`), `is letter`, `is digit`, `is upper`, `is lower`, `number of`, `character of`
-- **I/O:** `print`, `print error` (stderr), `read <Type> with prompt "..."` for stdin (String/Int/Float/Bool), `argument count` / `argument N` (argv), `exit with code N`, `assert`
-- **Files & JSON:** `write file`, `read string from file` (including `or else nothing` fallbacks), `file exists`, `delete file`, `write <record> as json`, `read json record <T> from file ... or else nothing`, `read json records <T> ...` (writes use atomic temp files with `O_NOFOLLOW` refusing symlink destinations; JSON integer parsing enforces finite 64-bit bounds)
+- **I/O & process control:** `print`, `print error` (stderr), `read <Type> with prompt "..."` and EOF-aware `read line or else ...` for stdin, `argument count` / `argument N` (argv), `run command` / `ProcessResult` / `run interactive`, `current directory`, `change directory`, `try change directory`, `environment variable`, `set environment variable`, `current epoch seconds`, `exit with code N`, `fail with`, `assert`
+- **Files & JSON:** `write file`, `append ... to file`, `read string from file` (including `or else nothing` fallbacks), `read lines from file`, `file exists`, `delete file`, `copy` / `move` / `rename file`, `create directory`, `list files in`, `write <record|list-of-records> as json`, `read json record <T> from file ... or else nothing`, `read json records <T> ...`, `read json file ... as List<T>` (writes use atomic temp files with `O_NOFOLLOW` refusing symlink destinations; JSON integer parsing enforces finite 64-bit bounds)
 - **Math & hashing:** `float of` (`Int` → `Float`), `format <float> with N decimals` (deterministic half-away-from-zero), `sha256 of <text>`
-- **Functions:** typed parameters and returns, `call <fn>(...)`, forward references and mutual recursion
+- **Functions:** typed parameters and returns (including keyword-named functions), `call <fn>(...)`, forward references and mutual recursion
 - **Modules:** `use <module>` for sibling and parent-relative (`use ../<module>`) files recursively (symlink segments in module paths are rejected); each module contains only functions, records, and `use` statements
 
 **Not yet native** (use the Python toolchain in the [appendix](#appendix-the-python-toolchain) for these):
 
 - **LLM dictation voice** — conversational programs (`class bank-account`, `define function ... with ...`) require the Python toolchain with an LLM provider. Native accepts **Canonical Structured English** only.
-- **Maps** (`Map<K, V>`) — literals, `keys of`, sorted key iteration, and map-aware JSON
-- **Set and record-list literals** (`{5, 1, 5}`, `[Record(...), ...]` as JSON), `remove <item> from set`, `read json file ... as List<T>`, `write <list-of-records> as json`
-- **Sorting and filtering** (`sort <list> ascending`, `filter <list> where ...`)
-- **Integer division & switch** — explicit `//` integer division, `match` / `when` / `otherwise`
-- **File management:** `copy` / `move` / `rename file`, `create directory`, `list files in`, `append ... to file`, `read lines from file`
-- **Misc builtins:** `fail with`, `current epoch seconds`, `environment variable`
+- **Set literals** — `{5, 1, 5}` is statically refused natively (use `empty Set<T>` + `add`)
+- **Explicit integer division** — `//` operator
 - **Codegen beyond C** — Python/Rust/C++/Go/TypeScript backends, `meme test` test runner, `build.lock` lockfiles, ambiguity diagnostics with `--resolve`, and `meme explain` all live in the Python toolchain
 
-Also worth knowing: avoid naming your own functions after statement keywords (`add`, `remove`, `print`, ...) — the native compiler currently refuses such programs ("opaque" construct). A function named `square` is fine; one named `add` is not. Out-of-range list accesses are bounds-checked natively (`Error: list index out of range`, exit 1); in the Python toolchain, negative literal indices are also rejected statically at check time.
+Out-of-range list accesses are bounds-checked natively (`Error: list index out of range`, exit 1); in the Python toolchain, negative literal indices are also rejected statically at check time.
 
 New to the language? Start with **[docs/WRITING_GUIDE.md](docs/WRITING_GUIDE.md)** — a practical guide to writing Memelang in canonical voice. There is also a **[Tutorial](docs/TUTORIAL.md)** (build your first real app with modules, stdin, records, and file I/O) and a **[Cookbook](docs/COOKBOOK.md)** (copy-paste recipes, each tagged native-ready or Python-toolchain-only).
 
@@ -200,6 +196,7 @@ The `examples/` tree is the language's living idiom bank: **544 `.meme` programs
 
 ## Release history
 
+- **v0.6.0-beta (2026-12-08) — Track 1 native parity & Wave S1 systems primitives.** Closed native compiler parity across Batches C1–C3 (bounds checking, string/char builtins, `Map<K, V>`, `Set<T>` removal, list `sort`/`filter`, `match`/`when`/`otherwise`, JSON list I/O, filesystem/env/time ops, keyword-named functions), added C copy-on-write list refcounting, shipped Wave S1 process control (`run command` / `ProcessResult`, `run interactive`, cwd/env control, EOF-aware `read line or else`), and rebuilt the static self-hosted `memelang-compiler` (9-module fixed point, 114/114 oracle green). Health: 1,083/1,083 tests green (1,080 sandboxed + 20/20 `test_llm_providers.py` with CUDA libs).
 - **v0.5.1-beta (2026-12-03) — security hardening.** Hardened identifier escaping, JSON schema/bounds validation, UTF-8 indexing, and atomic `O_NOFOLLOW` file I/O across the reference compiler and all six targets; rebuilt the static self-hosted `memelang-compiler` (9-module fixed point, 27/27 oracle green); tightened path scoping, SHA-256 lock verification, depth caps, and validation across 16 tooling and ecosystem submodules. Health: 961/961 tests verified green across the full run and targeted re-runs; release gate 230 × 6 targets + `meme test`, 0 failures.
 - **v0.5.0-beta (2026-11-28) — download and go.** First release shipping the compiler as a static native binary: `memelang` driver + self-hosted `memelang-compiler`, beta-tested from a clean untar (30/30 stress loop). Health: 940 tests green; release gate 230 × 6 targets, 0 failures.
 - **v0.4.0-beta (2026-11-28) — the reflexive proof.** The Memelang-authored C transpiler transpiled its own 9 modules to C; the resulting binary emits byte-identical C to the Python-built transpiler (sha256 match, independently reproduced) and passes the 8/8 three-way oracle. No Python anywhere in the shipped toolchain.
@@ -299,7 +296,7 @@ Compiling writes `build.lock`: a SHA-256 of the source plus the fully-resolved I
 ### Release gate (for contributors)
 
 ```bash
-uv run pytest -q                                  # full suite (~960 tests)
+uv run pytest -q                                  # full suite (1083 tests)
 uv run python scripts/run_corpus.py --all-targets # 230 locked programs × 6 targets + meme test
 ```
 

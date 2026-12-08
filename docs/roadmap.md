@@ -59,7 +59,7 @@ Now that the compiler self-hosts as a single static binary with zero Python, the
 
 Design spec: [2026-11-30-post-v050-roadmap-and-batch-c1-design.md](superpowers/specs/2026-11-30-post-v050-roadmap-and-batch-c1-design.md).
 
-### v0.6 — Native Compiler Parity & Systems Primitives (Track 1)
+### v0.6 — Native Compiler Parity & Systems Primitives (Track 1) — shipped as v0.6.0-beta (2026-12-08)
 
 - [x] Native parity Batch C1: correctness fixes (list bounds checking, `check` opaque refusal, `List` `contains` static rejection), string/char builtins (`starts with`, `ends with`, `upper`, `lower`, `replace`, `is digit`, `is upper`, `is lower`, `number of`, `character of`), `integer value of` (+ `or else`), `float of`, compound assignments (`subtract`/`multiply`/`divide`) — 21/21 C oracle + 9-module reflexive proof + Python transpiler sync
 - [x] Native parity Batch C2: `Map<K, V>` end-to-end, `empty Set<T>` + `remove from set` (set literals statically refused), `read json file ... as List<T>`, `write List<Record> as json`, `sort`, `filter`, `match`/`when`/`otherwise` — C oracle + Python transpiler sync + COW lists
