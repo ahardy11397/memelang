@@ -11,6 +11,14 @@ SetType = str
 _IDENT_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
 Identifier = Annotated[str, Field(pattern=_IDENT_PATTERN)]
 
+BUILTIN_RECORDS: dict[str, tuple[tuple[str, str], ...]] = {
+    "ProcessResult": (
+        ("exit_code", "Int"),
+        ("stdout", "String"),
+        ("stderr", "String"),
+    ),
+}
+
 # Scope guard (Phase 2 Task 16): Bitwise and shift operators (`&`, `|`, `^`, `<<`, `>>`)
 # are intentionally deferred because Python's unbounded arbitrary-precision ints vs
 # 64-bit signed ints (`i64` / `long long`) in Rust and C++ make bitwise parity a trap.
@@ -436,6 +444,31 @@ class SetLengthExpr(IRNode):
     target: IRExpr
 
 
+class RunCommandExpr(IRNode):
+    expr_type: Literal["run_command"] = "run_command"
+    argv: IRExpr
+
+
+class RunInteractiveExpr(IRNode):
+    expr_type: Literal["run_interactive"] = "run_interactive"
+    argv: IRExpr
+
+
+class CurrentDirExpr(IRNode):
+    expr_type: Literal["current_dir"] = "current_dir"
+
+
+class TryChangeDirExpr(IRNode):
+    expr_type: Literal["try_change_dir"] = "try_change_dir"
+    path: IRExpr
+
+
+class ReadLineOptExpr(IRNode):
+    expr_type: Literal["read_line_opt"] = "read_line_opt"
+    prompt: str = ""
+    default_val: IRExpr | None = None
+
+
 IRExpr = Annotated[
     LiteralExpr
     | ListLiteralExpr
@@ -496,7 +529,12 @@ IRExpr = Annotated[
     | OptionalUnwrapOrDefaultExpr
     | EmptySetExpr
     | SetContainsExpr
-    | SetLengthExpr,
+    | SetLengthExpr
+    | RunCommandExpr
+    | RunInteractiveExpr
+    | CurrentDirExpr
+    | TryChangeDirExpr
+    | ReadLineOptExpr,
     Field(discriminator="expr_type"),
 ]
 
@@ -727,6 +765,14 @@ class RecordDefStmt(IRNode):
     source_line: int | None = None
 
 
+def builtin_record_stmt(name: str) -> RecordDefStmt:
+    """Construct a canonical RecordDefStmt for a built-in record in BUILTIN_RECORDS."""
+    return RecordDefStmt(
+        name=name,
+        fields=[RecordFieldDef(name=fn, field_type=ft) for fn, ft in BUILTIN_RECORDS[name]],
+    )
+
+
 class RecordSetFieldStmt(IRNode):
     op: Literal["record_set_field"] = "record_set_field"
     target: Identifier
@@ -831,6 +877,19 @@ class CallStmt(IRNode):
     source_line: int | None = None
 
 
+class ChangeDirStmt(IRNode):
+    op: Literal["change_dir"] = "change_dir"
+    path: IRExpr
+    source_line: int | None = None
+
+
+class SetEnvVarStmt(IRNode):
+    op: Literal["set_env_var"] = "set_env_var"
+    var_name: IRExpr
+    value: IRExpr
+    source_line: int | None = None
+
+
 IRStatement = Annotated[
     VarDeclStmt
     | AssignStmt
@@ -871,7 +930,9 @@ IRStatement = Annotated[
     | DeleteFileStmt
     | CreateDirectoryStmt
     | ImportStmt
-    | CallStmt,
+    | CallStmt
+    | ChangeDirStmt
+    | SetEnvVarStmt,
     Field(discriminator="op"),
 ]
 
@@ -979,6 +1040,11 @@ OptionalUnwrapOrDefaultExpr.model_rebuild()
 EmptySetExpr.model_rebuild()
 SetContainsExpr.model_rebuild()
 SetLengthExpr.model_rebuild()
+RunCommandExpr.model_rebuild()
+RunInteractiveExpr.model_rebuild()
+CurrentDirExpr.model_rebuild()
+TryChangeDirExpr.model_rebuild()
+ReadLineOptExpr.model_rebuild()
 VarDeclStmt.model_rebuild()
 AssignStmt.model_rebuild()
 CompoundAssignStmt.model_rebuild()
@@ -1019,6 +1085,8 @@ DeleteFileStmt.model_rebuild()
 CreateDirectoryStmt.model_rebuild()
 ImportStmt.model_rebuild()
 CallStmt.model_rebuild()
+ChangeDirStmt.model_rebuild()
+SetEnvVarStmt.model_rebuild()
 AmbiguityCandidate.model_rebuild()
 AmbiguityDiagnostic.model_rebuild()
 SynthesisResult.model_rebuild()

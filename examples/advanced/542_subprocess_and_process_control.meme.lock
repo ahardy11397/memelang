@@ -1,0 +1,1781 @@
+{
+  "lockfile_version": 1,
+  "entries": {
+    "examples/advanced/542_subprocess_and_process_control.meme": {
+      "source_sha256": "afff9284c39c6dad19789c79424d0ae9bb0888f7c387786b2bfa4bdb5eae265e",
+      "provider": "heuristic",
+      "resolutions": {},
+      "pending_ambiguities": [],
+      "draft_items": [
+        {
+          "op": "var_decl",
+          "name": "fallback",
+          "var_type": "ProcessResult",
+          "value": {
+            "expr_type": "record_literal",
+            "record_name": "ProcessResult",
+            "fields": [
+              {
+                "name": "exit_code",
+                "value": {
+                  "expr_type": "literal",
+                  "value": -1,
+                  "data_type": "Int"
+                }
+              },
+              {
+                "name": "stdout",
+                "value": {
+                  "expr_type": "literal",
+                  "value": "",
+                  "data_type": "String"
+                }
+              },
+              {
+                "name": "stderr",
+                "value": {
+                  "expr_type": "literal",
+                  "value": "",
+                  "data_type": "String"
+                }
+              }
+            ]
+          },
+          "source_line": 2
+        },
+        {
+          "op": "var_decl",
+          "name": "cmd_meta",
+          "var_type": "Optional<ProcessResult>",
+          "value": {
+            "expr_type": "run_command",
+            "argv": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": "printf",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": "%s",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": "hello; echo NO_SHELL $(id)",
+                  "data_type": "String"
+                }
+              ],
+              "element_type": "String"
+            }
+          },
+          "source_line": 5
+        },
+        {
+          "op": "var_decl",
+          "name": "r_meta",
+          "var_type": "ProcessResult",
+          "value": {
+            "expr_type": "optional_unwrap_or_default",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "cmd_meta"
+            },
+            "default_val": {
+              "expr_type": "var_ref",
+              "name": "fallback"
+            }
+          },
+          "source_line": 6
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "meta exit:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "r_meta"
+              },
+              "field_name": "exit_code"
+            }
+          ],
+          "source_line": 7
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "meta out:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "r_meta"
+              },
+              "field_name": "stdout"
+            }
+          ],
+          "source_line": 8
+        },
+        {
+          "op": "var_decl",
+          "name": "cmd_err",
+          "var_type": "Optional<ProcessResult>",
+          "value": {
+            "expr_type": "run_command",
+            "argv": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": "/bin/sh",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": "-c",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": "printf 'out_ok' && printf 'err_ok' >&2 && exit 7",
+                  "data_type": "String"
+                }
+              ],
+              "element_type": "String"
+            }
+          },
+          "source_line": 11
+        },
+        {
+          "op": "var_decl",
+          "name": "r_err",
+          "var_type": "ProcessResult",
+          "value": {
+            "expr_type": "optional_unwrap_or_default",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "cmd_err"
+            },
+            "default_val": {
+              "expr_type": "var_ref",
+              "name": "fallback"
+            }
+          },
+          "source_line": 12
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "err exit:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "r_err"
+              },
+              "field_name": "exit_code"
+            }
+          ],
+          "source_line": 13
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "err out:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "r_err"
+              },
+              "field_name": "stdout"
+            }
+          ],
+          "source_line": 14
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "err err:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "r_err"
+              },
+              "field_name": "stderr"
+            }
+          ],
+          "source_line": 15
+        },
+        {
+          "op": "var_decl",
+          "name": "cmd_missing",
+          "var_type": "Optional<ProcessResult>",
+          "value": {
+            "expr_type": "run_command",
+            "argv": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": "/nonexistent/meme_s1_missing_bin",
+                  "data_type": "String"
+                }
+              ],
+              "element_type": "String"
+            }
+          },
+          "source_line": 18
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "missing is nothing:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "cmd_missing"
+              },
+              "negated": false
+            }
+          ],
+          "source_line": 19
+        },
+        {
+          "op": "var_decl",
+          "name": "empty_argv",
+          "var_type": "List<String>",
+          "value": {
+            "expr_type": "list_literal",
+            "elements": [],
+            "element_type": "String"
+          },
+          "source_line": 21
+        },
+        {
+          "op": "var_decl",
+          "name": "cmd_empty",
+          "var_type": "Optional<ProcessResult>",
+          "value": {
+            "expr_type": "run_command",
+            "argv": {
+              "expr_type": "var_ref",
+              "name": "empty_argv"
+            }
+          },
+          "source_line": 22
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "empty is nothing:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "cmd_empty"
+              },
+              "negated": false
+            }
+          ],
+          "source_line": 23
+        },
+        {
+          "op": "var_decl",
+          "name": "i_true",
+          "var_type": "Optional<Int>",
+          "value": {
+            "expr_type": "run_interactive",
+            "argv": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": "true",
+                  "data_type": "String"
+                }
+              ],
+              "element_type": "String"
+            }
+          },
+          "source_line": 26
+        },
+        {
+          "op": "var_decl",
+          "name": "i_false",
+          "var_type": "Optional<Int>",
+          "value": {
+            "expr_type": "run_interactive",
+            "argv": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": "false",
+                  "data_type": "String"
+                }
+              ],
+              "element_type": "String"
+            }
+          },
+          "source_line": 27
+        },
+        {
+          "op": "var_decl",
+          "name": "i_missing",
+          "var_type": "Optional<Int>",
+          "value": {
+            "expr_type": "run_interactive",
+            "argv": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": "/nonexistent/meme_s1_missing_bin",
+                  "data_type": "String"
+                }
+              ],
+              "element_type": "String"
+            }
+          },
+          "source_line": 28
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "interactive:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "optional_unwrap_or_default",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "i_true"
+              },
+              "default_val": {
+                "expr_type": "literal",
+                "value": -1,
+                "data_type": "Int"
+              }
+            },
+            {
+              "expr_type": "optional_unwrap_or_default",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "i_false"
+              },
+              "default_val": {
+                "expr_type": "literal",
+                "value": -1,
+                "data_type": "Int"
+              }
+            },
+            {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "i_missing"
+              },
+              "negated": false
+            }
+          ],
+          "source_line": 29
+        },
+        {
+          "op": "var_decl",
+          "name": "orig_dir",
+          "var_type": "String",
+          "value": {
+            "expr_type": "current_dir"
+          },
+          "source_line": 32
+        },
+        {
+          "op": "var_decl",
+          "name": "bad_cd",
+          "var_type": "Bool",
+          "value": {
+            "expr_type": "try_change_dir",
+            "path": {
+              "expr_type": "literal",
+              "value": "/nonexistent/meme_s1_missing_dir",
+              "data_type": "String"
+            }
+          },
+          "source_line": 33
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "bad cd:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "bad_cd"
+            }
+          ],
+          "source_line": 34
+        },
+        {
+          "op": "var_decl",
+          "name": "epoch_now",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "current_epoch"
+          },
+          "source_line": 36
+        },
+        {
+          "op": "var_decl",
+          "name": "tmp_tag",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "literal",
+              "value": "meme_s1_demo_542_",
+              "data_type": "String"
+            },
+            "right": {
+              "expr_type": "format_int",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "epoch_now"
+              }
+            }
+          },
+          "source_line": 37
+        },
+        {
+          "op": "var_decl",
+          "name": "tmp_dir",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "literal",
+              "value": "/tmp/",
+              "data_type": "String"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "tmp_tag"
+            }
+          },
+          "source_line": 38
+        },
+        {
+          "op": "var_decl",
+          "name": "tmp_suffix",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "literal",
+              "value": "/",
+              "data_type": "String"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "tmp_tag"
+            }
+          },
+          "source_line": 39
+        },
+        {
+          "op": "create_directory",
+          "path": {
+            "expr_type": "var_ref",
+            "name": "tmp_dir"
+          },
+          "source_line": 40
+        },
+        {
+          "op": "var_decl",
+          "name": "good_cd",
+          "var_type": "Bool",
+          "value": {
+            "expr_type": "try_change_dir",
+            "path": {
+              "expr_type": "var_ref",
+              "name": "tmp_dir"
+            }
+          },
+          "source_line": 41
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "good cd:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "good_cd"
+            }
+          ],
+          "source_line": 42
+        },
+        {
+          "op": "var_decl",
+          "name": "sub_dir",
+          "var_type": "String",
+          "value": {
+            "expr_type": "current_dir"
+          },
+          "source_line": 43
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "!=",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "sub_dir"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "orig_dir"
+            }
+          },
+          "source_line": 44,
+          "source_text": "sub_dir != orig_dir"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "str_ends_with",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "sub_dir"
+            },
+            "suffix": {
+              "expr_type": "var_ref",
+              "name": "tmp_suffix"
+            }
+          },
+          "source_line": 45,
+          "source_text": "sub_dir ends with tmp_suffix"
+        },
+        {
+          "op": "change_dir",
+          "path": {
+            "expr_type": "var_ref",
+            "name": "orig_dir"
+          },
+          "source_line": 47
+        },
+        {
+          "op": "var_decl",
+          "name": "restored_dir",
+          "var_type": "String",
+          "value": {
+            "expr_type": "current_dir"
+          },
+          "source_line": 48
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "restored_dir"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "orig_dir"
+            }
+          },
+          "source_line": 49,
+          "source_text": "restored_dir == orig_dir"
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "cwd restored:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "restored_dir"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "orig_dir"
+              }
+            }
+          ],
+          "source_line": 50
+        },
+        {
+          "op": "set_env_var",
+          "var_name": {
+            "expr_type": "literal",
+            "value": "MEME_S1_DEMO",
+            "data_type": "String"
+          },
+          "value": {
+            "expr_type": "literal",
+            "value": "wave_s1_ok",
+            "data_type": "String"
+          },
+          "source_line": 53
+        },
+        {
+          "op": "var_decl",
+          "name": "env_val",
+          "var_type": "String",
+          "value": {
+            "expr_type": "env_var",
+            "var_name": {
+              "expr_type": "literal",
+              "value": "MEME_S1_DEMO",
+              "data_type": "String"
+            },
+            "default_val": {
+              "expr_type": "literal",
+              "value": "unset",
+              "data_type": "String"
+            }
+          },
+          "source_line": 54
+        },
+        {
+          "op": "var_decl",
+          "name": "env_child_opt",
+          "var_type": "Optional<ProcessResult>",
+          "value": {
+            "expr_type": "run_command",
+            "argv": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": "/bin/sh",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": "-c",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": "printf '%s' \"$MEME_S1_DEMO\"",
+                  "data_type": "String"
+                }
+              ],
+              "element_type": "String"
+            }
+          },
+          "source_line": 55
+        },
+        {
+          "op": "var_decl",
+          "name": "env_child",
+          "var_type": "ProcessResult",
+          "value": {
+            "expr_type": "optional_unwrap_or_default",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "env_child_opt"
+            },
+            "default_val": {
+              "expr_type": "var_ref",
+              "name": "fallback"
+            }
+          },
+          "source_line": 56
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "env:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "env_val"
+            },
+            {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "env_child"
+              },
+              "field_name": "stdout"
+            }
+          ],
+          "source_line": 57
+        },
+        {
+          "op": "var_decl",
+          "name": "line_opt",
+          "var_type": "Optional<String>",
+          "value": {
+            "expr_type": "read_line_opt",
+            "prompt": "",
+            "default_val": {
+              "expr_type": "optional_none"
+            }
+          },
+          "source_line": 60
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "eof is nothing:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "line_opt"
+              },
+              "negated": false
+            }
+          ],
+          "source_line": 61
+        },
+        {
+          "op": "var_decl",
+          "name": "line_fb",
+          "var_type": "String",
+          "value": {
+            "expr_type": "read_line_opt",
+            "prompt": "",
+            "default_val": {
+              "expr_type": "literal",
+              "value": "eof-default",
+              "data_type": "String"
+            }
+          },
+          "source_line": 62
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "eof fallback:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "line_fb"
+            }
+          ],
+          "source_line": 63
+        },
+        {
+          "op": "var_decl",
+          "name": "rm_opt",
+          "var_type": "Optional<ProcessResult>",
+          "value": {
+            "expr_type": "run_command",
+            "argv": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": "rmdir",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "var_ref",
+                  "name": "sub_dir"
+                }
+              ],
+              "element_type": "String"
+            }
+          },
+          "source_line": 66
+        },
+        {
+          "op": "var_decl",
+          "name": "rm_res",
+          "var_type": "ProcessResult",
+          "value": {
+            "expr_type": "optional_unwrap_or_default",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "rm_opt"
+            },
+            "default_val": {
+              "expr_type": "var_ref",
+              "name": "fallback"
+            }
+          },
+          "source_line": 67
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "rm_res"
+              },
+              "field_name": "exit_code"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 68,
+          "source_text": "rm_res.exit_code == 0"
+        }
+      ],
+      "canonical_meme": "define fallback: ProcessResult as ProcessResult(exit_code=-1, stdout=\"\", stderr=\"\")\ndefine cmd_meta: Optional<ProcessResult> as run command [\"printf\", \"%s\", \"hello; echo NO_SHELL $(id)\"]\ndefine r_meta: ProcessResult as value of cmd_meta or else fallback\nprint \"meta exit:\", r_meta.exit_code\nprint \"meta out:\", r_meta.stdout\ndefine cmd_err: Optional<ProcessResult> as run command [\"/bin/sh\", \"-c\", \"printf 'out_ok' && printf 'err_ok' >&2 && exit 7\"]\ndefine r_err: ProcessResult as value of cmd_err or else fallback\nprint \"err exit:\", r_err.exit_code\nprint \"err out:\", r_err.stdout\nprint \"err err:\", r_err.stderr\ndefine cmd_missing: Optional<ProcessResult> as run command [\"/nonexistent/meme_s1_missing_bin\"]\nprint \"missing is nothing:\", cmd_missing is nothing\ndefine list empty_argv as empty List<String>\ndefine cmd_empty: Optional<ProcessResult> as run command empty_argv\nprint \"empty is nothing:\", cmd_empty is nothing\ndefine i_true: Optional<Int> as run interactive [\"true\"]\ndefine i_false: Optional<Int> as run interactive [\"false\"]\ndefine i_missing: Optional<Int> as run interactive [\"/nonexistent/meme_s1_missing_bin\"]\nprint \"interactive:\", value of i_true or else -1, value of i_false or else -1, i_missing is nothing\ndefine orig_dir: String as current directory\ndefine bad_cd: Bool as try change directory \"/nonexistent/meme_s1_missing_dir\"\nprint \"bad cd:\", bad_cd\ndefine epoch_now: Int as current epoch seconds\ndefine tmp_tag: String as \"meme_s1_demo_542_\" + text of epoch_now\ndefine tmp_dir: String as \"/tmp/\" + tmp_tag\ndefine tmp_suffix: String as \"/\" + tmp_tag\ncreate directory tmp_dir\ndefine good_cd: Bool as try change directory tmp_dir\nprint \"good cd:\", good_cd\ndefine sub_dir: String as current directory\nassert sub_dir != orig_dir\nassert sub_dir ends with tmp_suffix\nchange directory orig_dir\ndefine restored_dir: String as current directory\nassert restored_dir == orig_dir\nprint \"cwd restored:\", restored_dir == orig_dir\nset environment variable \"MEME_S1_DEMO\" to \"wave_s1_ok\"\ndefine env_val: String as environment variable \"MEME_S1_DEMO\" or else \"unset\"\ndefine env_child_opt: Optional<ProcessResult> as run command [\"/bin/sh\", \"-c\", \"printf '%s' \\\"$MEME_S1_DEMO\\\"\"]\ndefine env_child: ProcessResult as value of env_child_opt or else fallback\nprint \"env:\", env_val, env_child.stdout\ndefine line_opt: Optional<String> as read line or else nothing\nprint \"eof is nothing:\", line_opt is nothing\ndefine line_fb: String as read line or else \"eof-default\"\nprint \"eof fallback:\", line_fb\ndefine rm_opt: Optional<ProcessResult> as run command [\"rmdir\", sub_dir]\ndefine rm_res: ProcessResult as value of rm_opt or else fallback\nassert rm_res.exit_code == 0",
+      "ir": {
+        "statements": [
+          {
+            "op": "var_decl",
+            "name": "fallback",
+            "var_type": "ProcessResult",
+            "value": {
+              "expr_type": "record_literal",
+              "record_name": "ProcessResult",
+              "fields": [
+                {
+                  "name": "exit_code",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": -1,
+                    "data_type": "Int"
+                  }
+                },
+                {
+                  "name": "stdout",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": "",
+                    "data_type": "String"
+                  }
+                },
+                {
+                  "name": "stderr",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": "",
+                    "data_type": "String"
+                  }
+                }
+              ]
+            },
+            "source_line": 2
+          },
+          {
+            "op": "var_decl",
+            "name": "cmd_meta",
+            "var_type": "Optional<ProcessResult>",
+            "value": {
+              "expr_type": "run_command",
+              "argv": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": "printf",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": "%s",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": "hello; echo NO_SHELL $(id)",
+                    "data_type": "String"
+                  }
+                ],
+                "element_type": "String"
+              }
+            },
+            "source_line": 5
+          },
+          {
+            "op": "var_decl",
+            "name": "r_meta",
+            "var_type": "ProcessResult",
+            "value": {
+              "expr_type": "optional_unwrap_or_default",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "cmd_meta"
+              },
+              "default_val": {
+                "expr_type": "var_ref",
+                "name": "fallback"
+              }
+            },
+            "source_line": 6
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "meta exit:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "r_meta"
+                },
+                "field_name": "exit_code"
+              }
+            ],
+            "source_line": 7
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "meta out:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "r_meta"
+                },
+                "field_name": "stdout"
+              }
+            ],
+            "source_line": 8
+          },
+          {
+            "op": "var_decl",
+            "name": "cmd_err",
+            "var_type": "Optional<ProcessResult>",
+            "value": {
+              "expr_type": "run_command",
+              "argv": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": "/bin/sh",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": "-c",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": "printf 'out_ok' && printf 'err_ok' >&2 && exit 7",
+                    "data_type": "String"
+                  }
+                ],
+                "element_type": "String"
+              }
+            },
+            "source_line": 11
+          },
+          {
+            "op": "var_decl",
+            "name": "r_err",
+            "var_type": "ProcessResult",
+            "value": {
+              "expr_type": "optional_unwrap_or_default",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "cmd_err"
+              },
+              "default_val": {
+                "expr_type": "var_ref",
+                "name": "fallback"
+              }
+            },
+            "source_line": 12
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "err exit:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "r_err"
+                },
+                "field_name": "exit_code"
+              }
+            ],
+            "source_line": 13
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "err out:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "r_err"
+                },
+                "field_name": "stdout"
+              }
+            ],
+            "source_line": 14
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "err err:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "r_err"
+                },
+                "field_name": "stderr"
+              }
+            ],
+            "source_line": 15
+          },
+          {
+            "op": "var_decl",
+            "name": "cmd_missing",
+            "var_type": "Optional<ProcessResult>",
+            "value": {
+              "expr_type": "run_command",
+              "argv": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": "/nonexistent/meme_s1_missing_bin",
+                    "data_type": "String"
+                  }
+                ],
+                "element_type": "String"
+              }
+            },
+            "source_line": 18
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "missing is nothing:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "optional_is_nothing",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "cmd_missing"
+                },
+                "negated": false
+              }
+            ],
+            "source_line": 19
+          },
+          {
+            "op": "var_decl",
+            "name": "empty_argv",
+            "var_type": "List<String>",
+            "value": {
+              "expr_type": "list_literal",
+              "elements": [],
+              "element_type": "String"
+            },
+            "source_line": 21
+          },
+          {
+            "op": "var_decl",
+            "name": "cmd_empty",
+            "var_type": "Optional<ProcessResult>",
+            "value": {
+              "expr_type": "run_command",
+              "argv": {
+                "expr_type": "var_ref",
+                "name": "empty_argv"
+              }
+            },
+            "source_line": 22
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "empty is nothing:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "optional_is_nothing",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "cmd_empty"
+                },
+                "negated": false
+              }
+            ],
+            "source_line": 23
+          },
+          {
+            "op": "var_decl",
+            "name": "i_true",
+            "var_type": "Optional<Int>",
+            "value": {
+              "expr_type": "run_interactive",
+              "argv": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": "true",
+                    "data_type": "String"
+                  }
+                ],
+                "element_type": "String"
+              }
+            },
+            "source_line": 26
+          },
+          {
+            "op": "var_decl",
+            "name": "i_false",
+            "var_type": "Optional<Int>",
+            "value": {
+              "expr_type": "run_interactive",
+              "argv": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": "false",
+                    "data_type": "String"
+                  }
+                ],
+                "element_type": "String"
+              }
+            },
+            "source_line": 27
+          },
+          {
+            "op": "var_decl",
+            "name": "i_missing",
+            "var_type": "Optional<Int>",
+            "value": {
+              "expr_type": "run_interactive",
+              "argv": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": "/nonexistent/meme_s1_missing_bin",
+                    "data_type": "String"
+                  }
+                ],
+                "element_type": "String"
+              }
+            },
+            "source_line": 28
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "interactive:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "optional_unwrap_or_default",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "i_true"
+                },
+                "default_val": {
+                  "expr_type": "literal",
+                  "value": -1,
+                  "data_type": "Int"
+                }
+              },
+              {
+                "expr_type": "optional_unwrap_or_default",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "i_false"
+                },
+                "default_val": {
+                  "expr_type": "literal",
+                  "value": -1,
+                  "data_type": "Int"
+                }
+              },
+              {
+                "expr_type": "optional_is_nothing",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "i_missing"
+                },
+                "negated": false
+              }
+            ],
+            "source_line": 29
+          },
+          {
+            "op": "var_decl",
+            "name": "orig_dir",
+            "var_type": "String",
+            "value": {
+              "expr_type": "current_dir"
+            },
+            "source_line": 32
+          },
+          {
+            "op": "var_decl",
+            "name": "bad_cd",
+            "var_type": "Bool",
+            "value": {
+              "expr_type": "try_change_dir",
+              "path": {
+                "expr_type": "literal",
+                "value": "/nonexistent/meme_s1_missing_dir",
+                "data_type": "String"
+              }
+            },
+            "source_line": 33
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "bad cd:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "bad_cd"
+              }
+            ],
+            "source_line": 34
+          },
+          {
+            "op": "var_decl",
+            "name": "epoch_now",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "current_epoch"
+            },
+            "source_line": 36
+          },
+          {
+            "op": "var_decl",
+            "name": "tmp_tag",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "literal",
+                "value": "meme_s1_demo_542_",
+                "data_type": "String"
+              },
+              "right": {
+                "expr_type": "format_int",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "epoch_now"
+                }
+              }
+            },
+            "source_line": 37
+          },
+          {
+            "op": "var_decl",
+            "name": "tmp_dir",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "literal",
+                "value": "/tmp/",
+                "data_type": "String"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "tmp_tag"
+              }
+            },
+            "source_line": 38
+          },
+          {
+            "op": "var_decl",
+            "name": "tmp_suffix",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "literal",
+                "value": "/",
+                "data_type": "String"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "tmp_tag"
+              }
+            },
+            "source_line": 39
+          },
+          {
+            "op": "create_directory",
+            "path": {
+              "expr_type": "var_ref",
+              "name": "tmp_dir"
+            },
+            "source_line": 40
+          },
+          {
+            "op": "var_decl",
+            "name": "good_cd",
+            "var_type": "Bool",
+            "value": {
+              "expr_type": "try_change_dir",
+              "path": {
+                "expr_type": "var_ref",
+                "name": "tmp_dir"
+              }
+            },
+            "source_line": 41
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "good cd:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "good_cd"
+              }
+            ],
+            "source_line": 42
+          },
+          {
+            "op": "var_decl",
+            "name": "sub_dir",
+            "var_type": "String",
+            "value": {
+              "expr_type": "current_dir"
+            },
+            "source_line": 43
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "!=",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "sub_dir"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "orig_dir"
+              }
+            },
+            "source_line": 44,
+            "source_text": "sub_dir != orig_dir"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "str_ends_with",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "sub_dir"
+              },
+              "suffix": {
+                "expr_type": "var_ref",
+                "name": "tmp_suffix"
+              }
+            },
+            "source_line": 45,
+            "source_text": "sub_dir ends with tmp_suffix"
+          },
+          {
+            "op": "change_dir",
+            "path": {
+              "expr_type": "var_ref",
+              "name": "orig_dir"
+            },
+            "source_line": 47
+          },
+          {
+            "op": "var_decl",
+            "name": "restored_dir",
+            "var_type": "String",
+            "value": {
+              "expr_type": "current_dir"
+            },
+            "source_line": 48
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "restored_dir"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "orig_dir"
+              }
+            },
+            "source_line": 49,
+            "source_text": "restored_dir == orig_dir"
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "cwd restored:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "var_ref",
+                  "name": "restored_dir"
+                },
+                "right": {
+                  "expr_type": "var_ref",
+                  "name": "orig_dir"
+                }
+              }
+            ],
+            "source_line": 50
+          },
+          {
+            "op": "set_env_var",
+            "var_name": {
+              "expr_type": "literal",
+              "value": "MEME_S1_DEMO",
+              "data_type": "String"
+            },
+            "value": {
+              "expr_type": "literal",
+              "value": "wave_s1_ok",
+              "data_type": "String"
+            },
+            "source_line": 53
+          },
+          {
+            "op": "var_decl",
+            "name": "env_val",
+            "var_type": "String",
+            "value": {
+              "expr_type": "env_var",
+              "var_name": {
+                "expr_type": "literal",
+                "value": "MEME_S1_DEMO",
+                "data_type": "String"
+              },
+              "default_val": {
+                "expr_type": "literal",
+                "value": "unset",
+                "data_type": "String"
+              }
+            },
+            "source_line": 54
+          },
+          {
+            "op": "var_decl",
+            "name": "env_child_opt",
+            "var_type": "Optional<ProcessResult>",
+            "value": {
+              "expr_type": "run_command",
+              "argv": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": "/bin/sh",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": "-c",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": "printf '%s' \"$MEME_S1_DEMO\"",
+                    "data_type": "String"
+                  }
+                ],
+                "element_type": "String"
+              }
+            },
+            "source_line": 55
+          },
+          {
+            "op": "var_decl",
+            "name": "env_child",
+            "var_type": "ProcessResult",
+            "value": {
+              "expr_type": "optional_unwrap_or_default",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "env_child_opt"
+              },
+              "default_val": {
+                "expr_type": "var_ref",
+                "name": "fallback"
+              }
+            },
+            "source_line": 56
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "env:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "env_val"
+              },
+              {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "env_child"
+                },
+                "field_name": "stdout"
+              }
+            ],
+            "source_line": 57
+          },
+          {
+            "op": "var_decl",
+            "name": "line_opt",
+            "var_type": "Optional<String>",
+            "value": {
+              "expr_type": "read_line_opt",
+              "prompt": "",
+              "default_val": {
+                "expr_type": "optional_none"
+              }
+            },
+            "source_line": 60
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "eof is nothing:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "optional_is_nothing",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "line_opt"
+                },
+                "negated": false
+              }
+            ],
+            "source_line": 61
+          },
+          {
+            "op": "var_decl",
+            "name": "line_fb",
+            "var_type": "String",
+            "value": {
+              "expr_type": "read_line_opt",
+              "prompt": "",
+              "default_val": {
+                "expr_type": "literal",
+                "value": "eof-default",
+                "data_type": "String"
+              }
+            },
+            "source_line": 62
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "eof fallback:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "line_fb"
+              }
+            ],
+            "source_line": 63
+          },
+          {
+            "op": "var_decl",
+            "name": "rm_opt",
+            "var_type": "Optional<ProcessResult>",
+            "value": {
+              "expr_type": "run_command",
+              "argv": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": "rmdir",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "var_ref",
+                    "name": "sub_dir"
+                  }
+                ],
+                "element_type": "String"
+              }
+            },
+            "source_line": 66
+          },
+          {
+            "op": "var_decl",
+            "name": "rm_res",
+            "var_type": "ProcessResult",
+            "value": {
+              "expr_type": "optional_unwrap_or_default",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "rm_opt"
+              },
+              "default_val": {
+                "expr_type": "var_ref",
+                "name": "fallback"
+              }
+            },
+            "source_line": 67
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "rm_res"
+                },
+                "field_name": "exit_code"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 68,
+            "source_text": "rm_res.exit_code == 0"
+          }
+        ],
+        "imported_definitions": [],
+        "module_files": {}
+      },
+      "module_files": {}
+    }
+  }
+}

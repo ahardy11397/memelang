@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import json
 
-from memelang.codegen.base import BaseGen, _get_transitive_json_records, _map_types_of, _set_type_of, escape_str, validate_ident
+from memelang.codegen.base import (
+    BaseGen,
+    _get_transitive_json_records,
+    _map_types_of,
+    _set_type_of,
+    escape_str,
+    used_builtin_records,
+    validate_ident,
+)
 from memelang.ir.canonical import format_expr
 from memelang.ir.schema import (
     AppendFileStmt,
@@ -16,12 +24,14 @@ from memelang.ir.schema import (
     BreakStmt,
     CallExpr,
     CallStmt,
+    ChangeDirStmt,
     CharacterOfExpr,
     ClampCollectionStmt,
     CompoundAssignStmt,
     ContinueStmt,
     CopyFileStmt,
     CreateDirectoryStmt,
+    CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptySetExpr,
@@ -79,6 +89,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldDef,
@@ -87,8 +98,11 @@ from memelang.ir.schema import (
     RecordLiteralExpr,
     RecordSetFieldStmt,
     ReturnStmt,
+    RunCommandExpr,
+    RunInteractiveExpr,
     SetAddStmt,
     SetContainsExpr,
+    SetEnvVarStmt,
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
@@ -109,6 +123,7 @@ from memelang.ir.schema import (
     SwitchCase,
     SwitchStmt,
     TestBlockStmt,
+    TryChangeDirExpr,
     UnaryOpExpr,
     VarDeclStmt,
     VarRefExpr,
@@ -132,6 +147,7 @@ _CPP_KEYWORDS = {
     "template", "this", "thread_local", "throw", "true", "try", "typedef",
     "typeid", "typename", "union", "unsigned", "using", "virtual", "void",
     "volatile", "wchar_t", "while", "xor", "xor_eq", "main",
+    "stdin", "stdout", "stderr",
 }
 
 
@@ -193,11 +209,16 @@ class _CppGen(BaseGen):
         self.uses_format_float = False
         self.uses_sha256 = False
         self.uses_argv = False
-        self.uses_file_io_opt = False
         self.uses_json_list_opt = False
         self.uses_optional_helpers = False
         self.uses_json_records = False
         self.uses_json_write = False
+        self.uses_run_command = False
+        self.uses_run_interactive = False
+        self.uses_current_dir = False
+        self.uses_change_dir = False
+        self.uses_set_env_var = False
+        self.uses_read_line_opt = False
         self.json_records_read: set[str] = set()
         self.json_record_lists_read: set[str] = set()
         self.json_records_write: set[str] = set()
@@ -217,7 +238,11 @@ class _CppGen(BaseGen):
                     s += ".0"
                 return s
             if expr.data_type == "String":
-                return f"std::string({_escape_cpp_str(str(expr.value))})"
+                s_val = str(expr.value)
+                if "\x00" in s_val:
+                    byte_len = len(s_val.encode("utf-8"))
+                    return f"std::string({_escape_cpp_str(s_val)}, {byte_len})"
+                return f"std::string({_escape_cpp_str(s_val)})"
 
         if isinstance(expr, ListLiteralExpr):
             el_cpp = _cpp_type(expr.element_type)
@@ -400,6 +425,8 @@ class _CppGen(BaseGen):
             return f"([&]() -> std::optional<std::string> {{ const char* _ev = std::getenv(({v}).c_str()); return _ev != nullptr ? std::optional<std::string>(std::string(_ev)) : std::nullopt; }})()"
 
         if isinstance(expr, ReadJsonListExpr):
+            if expr.element_type not in ("Int", "Float", "String", "Bool"):
+                raise ValueError(f"Unsupported ReadJsonList element type: {expr.element_type!r}")
             self.uses_str_helpers = True
             self.uses_json_io = True
             if expr.default_val is not None:
@@ -442,7 +469,6 @@ class _CppGen(BaseGen):
             self.uses_str_helpers = True
             self.uses_file_io = True
             if expr.default_val is not None:
-                self.uses_file_io_opt = True
                 call = f"_meme_read_file_string_opt({self.gen_expr(expr.filepath, scope)})"
                 if not isinstance(expr.default_val, OptionalNoneExpr):
                     d = self.gen_expr(expr.default_val, scope)
@@ -454,7 +480,6 @@ class _CppGen(BaseGen):
             self.uses_str_helpers = True
             self.uses_file_io = True
             if expr.default_val is not None:
-                self.uses_file_io_opt = True
                 call = f"_meme_read_file_lines_opt({self.gen_expr(expr.filepath, scope)})"
                 if not isinstance(expr.default_val, OptionalNoneExpr):
                     d = self.gen_expr(expr.default_val, scope)
@@ -548,6 +573,32 @@ class _CppGen(BaseGen):
 
         if isinstance(expr, SetLengthExpr):
             return f"(static_cast<long long>(({self.gen_expr(expr.target, scope)}).read().size()))"
+
+        if isinstance(expr, RunCommandExpr):
+            self.uses_run_command = True
+            return f"_meme_run_command({self.gen_expr(expr.argv, scope)})"
+
+        if isinstance(expr, RunInteractiveExpr):
+            self.uses_run_interactive = True
+            return f"_meme_run_interactive({self.gen_expr(expr.argv, scope)})"
+
+        if isinstance(expr, CurrentDirExpr):
+            self.uses_current_dir = True
+            return "_meme_current_dir()"
+
+        if isinstance(expr, TryChangeDirExpr):
+            self.uses_str_helpers = True
+            self.uses_change_dir = True
+            return f"_meme_try_change_dir({self.gen_expr(expr.path, scope)})"
+
+        if isinstance(expr, ReadLineOptExpr):
+            self.uses_read_line_opt = True
+            call = f"_meme_read_line_opt({_escape_cpp_str(expr.prompt)})"
+            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
+                self.uses_optional_helpers = True
+                d = self.gen_expr(expr.default_val, scope)
+                return f"_meme_unwrap_or_else({call}, [&]() {{ return {d}; }})"
+            return call
 
         raise TypeError(f"Unsupported IRExpr: {type(expr)!r}")
 
@@ -668,7 +719,7 @@ class _CppGen(BaseGen):
             cond = self.gen_expr(stmt.condition, scope)
             line = stmt.source_line if stmt.source_line is not None else 1
             src_text = stmt.source_text if getattr(stmt, "source_text", None) else format_expr(stmt.condition)
-            escaped_src = json.dumps(src_text)
+            escaped_src = _escape_cpp_str(src_text)
             return [
                 f"{pad}if (!({cond})) {{",
                 f"{pad}    std::cerr << \"ASSERT FAILED line \" << {line} << \": \" << {escaped_src} << \"\\n\";",
@@ -978,6 +1029,19 @@ class _CppGen(BaseGen):
                 f"{pad}_meme_create_directory({self.gen_expr(stmt.path, scope)});"
             ]
 
+        if isinstance(stmt, ChangeDirStmt):
+            self.uses_str_helpers = True
+            self.uses_change_dir = True
+            return [
+                f"{pad}_meme_change_dir({self.gen_expr(stmt.path, scope)});"
+            ]
+
+        if isinstance(stmt, SetEnvVarStmt):
+            self.uses_set_env_var = True
+            return [
+                f"{pad}_meme_set_env_var({self.gen_expr(stmt.var_name, scope)}, {self.gen_expr(stmt.value, scope)});"
+            ]
+
         if isinstance(stmt, ImportStmt):
             return []
 
@@ -1168,11 +1232,8 @@ _CPP_JSON_PARSER_HELPERS = [
     "}",
     "",
     "inline std::optional<_MemeJV> _meme_read_json_file(const std::string& path) {",
-    "    std::ifstream ifs(_meme_resolve_path(path), std::ios::binary);",
-    "    if (!ifs) return std::nullopt;",
-    "    std::ostringstream ss;",
-    "    ss << ifs.rdbuf();",
-    "    std::string raw = ss.str();",
+    "    std::string raw;",
+    "    if (!_meme_try_read_file_raw(_meme_resolve_path(path), raw)) return std::nullopt;",
     "    size_t i = 0;",
     "    _MemeJV root;",
     "    if (!_meme_parse_jv(raw, i, root)) return std::nullopt;",
@@ -1337,6 +1398,7 @@ def _emit_cpp_json_record_reader(r_name: str, fields: dict[str, MemeType]) -> li
         f"    {ident} _rec;",
     ]
     for fname, ftype in fields.items():
+        validate_ident(fname)
         fn_str = json.dumps(fname)
         f_ident = _cpp_ident(fname)
         lines.append(f"    const _MemeJV* _f_{fname} = _meme_find_field(_jv, {fn_str});")
@@ -1427,7 +1489,7 @@ def generate_cpp(ir: ProgramIR) -> str:
     funcs: list[FuncDefStmt] = []
     test_blocks: list[TestBlockStmt] = []
     main_stmts: list[IRStatement] = []
-    for stmt in [*ir.imported_definitions, *ir.statements]:
+    for stmt in [*used_builtin_records(ir), *ir.imported_definitions, *ir.statements]:
         if isinstance(stmt, RecordDefStmt):
             gen.records[stmt.name] = {f.name: f.field_type for f in stmt.fields}
             records.append(stmt)
@@ -1520,10 +1582,11 @@ def generate_cpp(ir: ProgramIR) -> str:
         "#include <cerrno>",
         "#include <chrono>",
         "#include <cmath>",
+        "#include <cstdint>",
+        "#include <cstdio>",
         "#include <cstdlib>",
         "#include <fcntl.h>",
         "#include <filesystem>",
-        "#include <fstream>",
         "#include <iomanip>",
         "#include <iostream>",
         "#include <memory>",
@@ -1531,14 +1594,18 @@ def generate_cpp(ir: ProgramIR) -> str:
         "#include <set>",
         "#include <sstream>",
         "#include <string>",
+        "#include <sys/stat.h>",
         "#include <unistd.h>",
         "#include <unordered_map>",
         "#include <utility>",
         "#include <vector>",
-        "#include <cstdint>",
     ]
     if gen.uses_random:
         headers.append("#include <random>")
+    if gen.uses_run_command:
+        headers.extend(["#include <csignal>", "#include <new>", "#include <poll.h>"])
+    if gen.uses_run_command or gen.uses_run_interactive:
+        headers.append("#include <sys/wait.h>")
     headers.append("")
 
     helpers: list[str] = [
@@ -2001,22 +2068,52 @@ def generate_cpp(ir: ProgramIR) -> str:
             ]
         )
 
+    if gen.uses_read_line_opt or gen.uses_input:
+        helpers.extend(
+            [
+                "inline std::optional<std::string> _meme_read_line_opt(const std::string& prompt) {",
+                "    const char* q = std::getenv(\"MEME_QUIET_PROMPTS\");",
+                "    bool quiet = false;",
+                "    if (q) {",
+                "        std::string raw_q(q);",
+                "        std::size_t qa = 0;",
+                "        while (qa < raw_q.size() && std::isspace(static_cast<unsigned char>(raw_q[qa]))) ++qa;",
+                "        std::size_t qb = raw_q.size();",
+                "        while (qb > qa && std::isspace(static_cast<unsigned char>(raw_q[qb - 1]))) --qb;",
+                "        std::string qs = raw_q.substr(qa, qb - qa);",
+                "        for (char& c : qs) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));",
+                "        quiet = (qs == \"1\" || qs == \"true\" || qs == \"yes\");",
+                "    }",
+                "    if (!prompt.empty() && !quiet) {",
+                "        std::cout << prompt << std::flush;",
+                "    }",
+                "    std::string buf;",
+                "    for (;;) {",
+                "        char ch = '\\0';",
+                "        ssize_t n = ::read(STDIN_FILENO, &ch, 1);",
+                "        if (n < 0) {",
+                "            if (errno == EINTR) continue;",
+                "            break;",
+                "        }",
+                "        if (n == 0) break;",
+                "        buf.push_back(ch);",
+                "        if (ch == '\\n') break;",
+                "    }",
+                "    if (buf.empty()) return std::nullopt;",
+                "    if (!buf.empty() && buf.back() == '\\n') buf.pop_back();",
+                "    if (!buf.empty() && buf.back() == '\\r') buf.pop_back();",
+                "    return std::make_optional(std::move(buf));",
+                "}",
+                "",
+            ]
+        )
+
     if gen.uses_input:
         helpers.extend(
             [
                 "inline std::string _meme_read_line(const std::string& prompt) {",
-                "    const char* q = std::getenv(\"MEME_QUIET_PROMPTS\");",
-                "    bool quiet = false;",
-                "    if (q) {",
-                "        std::string qs(q);",
-                "        for (char& c : qs) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));",
-                "        quiet = (qs == \"1\" || qs == \"true\" || qs == \"yes\");",
-                "    }",
-                "    if (!prompt.empty() && !quiet) { std::cout << prompt << std::flush; }",
-                "    std::string line;",
-                "    std::getline(std::cin, line);",
-                "    if (!line.empty() && line.back() == '\\r') line.pop_back();",
-                "    return line;",
+                "    auto opt = _meme_read_line_opt(prompt);",
+                "    return opt.has_value() ? std::move(*opt) : std::string();",
                 "}",
                 "inline long long _meme_parse_int(const std::string& s) {",
                 "    std::size_t a = 0;",
@@ -2261,16 +2358,51 @@ def generate_cpp(ir: ProgramIR) -> str:
         helpers.extend(
             [
                 "inline std::filesystem::path _meme_resolve_path(const std::string& path) {",
-                "    std::filesystem::path p(_meme_trim(path));",
-                "    if (std::filesystem::exists(p) || p.is_absolute()) return p;",
+                "    std::string p_str = _meme_trim(path);",
+                "    if (p_str.find('\\0') != std::string::npos) {",
+                "        return std::filesystem::path(p_str);",
+                "    }",
+                "    std::filesystem::path p(p_str);",
+                "    std::error_code ec;",
+                "    if (std::filesystem::exists(p, ec) || p.is_absolute()) return p;",
                 "    if (const char* sd = std::getenv(\"MEME_SOURCE_DIR\")) {",
                 "        std::string sds = _meme_trim(sd);",
-                "        if (!sds.empty()) {",
+                "        if (!sds.empty() && sds.find('\\0') == std::string::npos) {",
                 "            std::filesystem::path cand = std::filesystem::path(sds) / p;",
-                "            if (std::filesystem::exists(cand)) return cand;",
+                "            if (std::filesystem::exists(cand, ec)) return cand;",
                 "        }",
                 "    }",
                 "    return p;",
+                "}",
+                "inline bool _meme_try_read_file_raw(const std::filesystem::path& rp, std::string& out) {",
+                "    if (rp.native().find('\\0') != std::string::npos) return false;",
+                "    int fd = ::open(rp.c_str(), O_RDONLY | O_NONBLOCK);",
+                "    if (fd < 0) return false;",
+                "    struct stat st{};",
+                "    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {",
+                "        ::close(fd);",
+                "        return false;",
+                "    }",
+                "    int fl = ::fcntl(fd, F_GETFL, 0);",
+                "    if (fl >= 0) ::fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);",
+                "    out.clear();",
+                "    if (st.st_size > 0) {",
+                "        out.reserve(static_cast<std::size_t>(st.st_size));",
+                "    }",
+                "    char buf[8192];",
+                "    for (;;) {",
+                "        ssize_t n = ::read(fd, buf, sizeof(buf));",
+                "        if (n < 0) {",
+                "            if (errno == EINTR) continue;",
+                "            ::close(fd);",
+                "            out.clear();",
+                "            return false;",
+                "        }",
+                "        if (n == 0) break;",
+                "        out.append(buf, static_cast<std::size_t>(n));",
+                "    }",
+                "    ::close(fd);",
+                "    return true;",
                 "}",
             ]
         )
@@ -2281,25 +2413,32 @@ def generate_cpp(ir: ProgramIR) -> str:
     if gen.uses_file_io:
         helpers.extend(
             [
+                "inline bool _meme_has_symlink_ancestor(const std::string& p) {",
+                "    if (p.empty()) return false;",
+                "    for (std::size_t i = 1; i < p.size(); ++i) {",
+                "        if (p[i] == '/' && p[i - 1] != '/') {",
+                "            std::string prefix = p.substr(0, i);",
+                "            struct stat lst{};",
+                "            if (::lstat(prefix.c_str(), &lst) == 0 && S_ISLNK(lst.st_mode)) {",
+                "                return true;",
+                "            }",
+                "        }",
+                "    }",
+                "    return false;",
+                "}",
                 "inline bool _meme_file_exists(const std::string& path) {",
-                "    std::error_code ec;",
-                "    return std::filesystem::is_regular_file(_meme_resolve_path(path), ec);",
+                "    std::filesystem::path rp = _meme_resolve_path(path);",
+                "    if (rp.native().find('\\0') != std::string::npos) return false;",
+                "    struct stat st{};",
+                "    return ::stat(rp.c_str(), &st) == 0 && S_ISREG(st.st_mode);",
                 "}",
                 "inline std::string _meme_read_file_string(const std::string& path) {",
-                "    std::error_code ec;",
-                "    std::filesystem::path rp = _meme_resolve_path(path);",
-                "    if (!std::filesystem::is_regular_file(rp, ec)) {",
+                "    std::string out;",
+                "    if (!_meme_try_read_file_raw(_meme_resolve_path(path), out)) {",
                 "        std::cout << \"Error reading file: \" << path << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
-                "    std::ifstream ifs(rp, std::ios::binary);",
-                "    if (!ifs) {",
-                "        std::cout << \"Error reading file: \" << path << \"\\n\";",
-                "        std::exit(1);",
-                "    }",
-                "    std::ostringstream ss;",
-                "    ss << ifs.rdbuf();",
-                "    return ss.str();",
+                "    return out;",
                 "}",
                 "inline _MemeCow<std::vector<std::string>> _meme_read_file_lines(const std::string& path) {",
                 "    std::string raw = _meme_read_file_string(path);",
@@ -2323,18 +2462,11 @@ def generate_cpp(ir: ProgramIR) -> str:
                 "    return _MemeCow<std::vector<std::string>>(std::move(res));",
                 "}",
                 "inline std::optional<std::string> _meme_read_file_string_opt(const std::string& path) {",
-                "    std::error_code ec;",
-                "    std::filesystem::path rp = _meme_resolve_path(path);",
-                "    if (!std::filesystem::is_regular_file(rp, ec)) {",
+                "    std::string out;",
+                "    if (!_meme_try_read_file_raw(_meme_resolve_path(path), out)) {",
                 "        return std::nullopt;",
                 "    }",
-                "    std::ifstream ifs(rp, std::ios::binary);",
-                "    if (!ifs) {",
-                "        return std::nullopt;",
-                "    }",
-                "    std::ostringstream ss;",
-                "    ss << ifs.rdbuf();",
-                "    return ss.str();",
+                "    return std::make_optional(std::move(out));",
                 "}",
                 "inline std::optional<_MemeCow<std::vector<std::string>>> _meme_read_file_lines_opt(const std::string& path) {",
                 "    auto raw_opt = _meme_read_file_string_opt(path);",
@@ -2362,22 +2494,26 @@ def generate_cpp(ir: ProgramIR) -> str:
                 "    return std::make_optional(_MemeCow<std::vector<std::string>>(std::move(res)));",
                 "}",
                 "inline void _meme_write_file(const std::string& path, const std::string& content) {",
-                "    static unsigned long long _meme_tmp_seq = 0;",
                 "    std::string p = _meme_trim(path);",
-                "    std::error_code ec;",
-                "    if (p.empty() || std::filesystem::is_symlink(p, ec) || (std::filesystem::exists(p, ec) && !std::filesystem::is_regular_file(p, ec))) {",
+                "    if (p.empty() || p.back() == '/' || p.find('\\0') != std::string::npos || _meme_has_symlink_ancestor(p)) {",
                 "        std::cout << \"Error writing file: \" << path << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
-                "    std::filesystem::path tp(p);",
-                "    std::filesystem::path dir = tp.has_parent_path() ? tp.parent_path() : std::filesystem::path(\".\");",
-                "    std::string tmp_path;",
-                "    int fd = -1;",
-                "    for (int attempt = 0; attempt < 32; ++attempt) {",
-                "        ++_meme_tmp_seq;",
-                "        tmp_path = (dir / (\".meme_tmp_\" + std::to_string(static_cast<long>(::getpid())) + \"_\" + std::to_string(_meme_tmp_seq))).string();",
-                "        fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);",
-                "        if (fd >= 0 || errno != EEXIST) break;",
+                "    struct stat lst{};",
+                "    if (::lstat(p.c_str(), &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) {",
+                "        std::cout << \"Error writing file: \" << path << \"\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    std::size_t slash = p.rfind('/');",
+                "    std::string dir_prefix = (slash != std::string::npos) ? p.substr(0, slash + 1) : std::string();",
+                "    std::string tmpl = dir_prefix + \".meme_tmp_XXXXXX\";",
+                "    std::vector<char> tmp_buf(tmpl.begin(), tmpl.end());",
+                "    tmp_buf.push_back('\\0');",
+                "    int fd = ::mkstemp(tmp_buf.data());",
+                "    if (fd >= 0 && ::fchmod(fd, 0644) != 0) {",
+                "        ::close(fd);",
+                "        ::unlink(tmp_buf.data());",
+                "        fd = -1;",
                 "    }",
                 "    if (fd < 0) {",
                 "        std::cout << \"Error writing file: \" << path << \"\\n\";",
@@ -2389,35 +2525,47 @@ def generate_cpp(ir: ProgramIR) -> str:
                 "        if (w <= 0) {",
                 "            if (w < 0 && errno == EINTR) continue;",
                 "            ::close(fd);",
-                "            ::unlink(tmp_path.c_str());",
+                "            ::unlink(tmp_buf.data());",
                 "            std::cout << \"Error writing file: \" << path << \"\\n\";",
                 "            std::exit(1);",
                 "        }",
                 "        off += static_cast<std::size_t>(w);",
                 "    }",
                 "    if (::close(fd) != 0) {",
-                "        ::unlink(tmp_path.c_str());",
+                "        ::unlink(tmp_buf.data());",
                 "        std::cout << \"Error writing file: \" << path << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
-                "    if (std::filesystem::is_symlink(p, ec) || (std::filesystem::exists(p, ec) && !std::filesystem::is_regular_file(p, ec)) || ::rename(tmp_path.c_str(), p.c_str()) != 0) {",
-                "        ::unlink(tmp_path.c_str());",
+                "    if ((::lstat(p.c_str(), &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) || ::rename(tmp_buf.data(), p.c_str()) != 0) {",
+                "        ::unlink(tmp_buf.data());",
                 "        std::cout << \"Error writing file: \" << path << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
                 "}",
                 "inline void _meme_append_file(const std::string& path, const std::string& content) {",
                 "    std::string p = _meme_trim(path);",
-                "    std::error_code ec;",
-                "    if (p.empty() || std::filesystem::is_symlink(p, ec) || (std::filesystem::exists(p, ec) && !std::filesystem::is_regular_file(p, ec))) {",
+                "    if (p.empty() || p.back() == '/' || p.find('\\0') != std::string::npos || _meme_has_symlink_ancestor(p)) {",
                 "        std::cout << \"Error writing file: \" << path << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
-                "    int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0644);",
+                "    struct stat lst{};",
+                "    if (::lstat(p.c_str(), &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) {",
+                "        std::cout << \"Error writing file: \" << path << \"\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK, 0644);",
                 "    if (fd < 0) {",
                 "        std::cout << \"Error writing file: \" << path << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
+                "    struct stat fst{};",
+                "    if (::fstat(fd, &fst) != 0 || !S_ISREG(fst.st_mode)) {",
+                "        ::close(fd);",
+                "        std::cout << \"Error writing file: \" << path << \"\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    int fl = ::fcntl(fd, F_GETFL, 0);",
+                "    if (fl >= 0) ::fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);",
                 "    std::size_t off = 0;",
                 "    while (off < content.size()) {",
                 "        ssize_t w = ::write(fd, content.data() + off, content.size() - off);",
@@ -2435,121 +2583,175 @@ def generate_cpp(ir: ProgramIR) -> str:
                 "    }",
                 "}",
                 "inline bool _meme_safe_copy_bytes(const std::string& rsrc, const std::string& dst_raw) {",
-                "    static unsigned long long _meme_copy_seq = 0;",
+                "    if (rsrc.find('\\0') != std::string::npos) return false;",
                 "    std::string p = _meme_trim(dst_raw);",
-                "    std::error_code ec;",
-                "    if (p.empty() || std::filesystem::is_symlink(p, ec) || (std::filesystem::exists(p, ec) && !std::filesystem::is_regular_file(p, ec))) {",
+                "    if (p.empty() || p.back() == '/' || p.find('\\0') != std::string::npos || _meme_has_symlink_ancestor(p)) {",
                 "        return false;",
                 "    }",
-                "    std::ifstream fin(rsrc, std::ios::binary);",
-                "    if (!fin.is_open()) return false;",
-                "    std::filesystem::path tp(p);",
-                "    std::filesystem::path dir = tp.has_parent_path() ? tp.parent_path() : std::filesystem::path(\".\");",
-                "    std::string tmp_path;",
-                "    int fd = -1;",
-                "    for (int attempt = 0; attempt < 32; ++attempt) {",
-                "        ++_meme_copy_seq;",
-                "        tmp_path = (dir / (\".meme_tmp_\" + std::to_string(static_cast<long>(::getpid())) + \"_\" + std::to_string(_meme_copy_seq))).string();",
-                "        fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);",
-                "        if (fd >= 0 || errno != EEXIST) break;",
+                "    struct stat lst{};",
+                "    if (::lstat(p.c_str(), &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) {",
+                "        return false;",
                 "    }",
-                "    if (fd < 0) return false;",
+                "    int fin_fd = ::open(rsrc.c_str(), O_RDONLY | O_NONBLOCK);",
+                "    if (fin_fd < 0) return false;",
+                "    struct stat st{};",
+                "    if (::fstat(fin_fd, &st) != 0 || !S_ISREG(st.st_mode)) {",
+                "        ::close(fin_fd);",
+                "        return false;",
+                "    }",
+                "    int fl = ::fcntl(fin_fd, F_GETFL, 0);",
+                "    if (fl >= 0) ::fcntl(fin_fd, F_SETFL, fl & ~O_NONBLOCK);",
+                "    std::size_t slash = p.rfind('/');",
+                "    std::string dir_prefix = (slash != std::string::npos) ? p.substr(0, slash + 1) : std::string();",
+                "    std::string tmpl = dir_prefix + \".meme_tmp_XXXXXX\";",
+                "    std::vector<char> tmp_buf(tmpl.begin(), tmpl.end());",
+                "    tmp_buf.push_back('\\0');",
+                "    int fd = ::mkstemp(tmp_buf.data());",
+                "    if (fd >= 0 && ::fchmod(fd, 0644) != 0) {",
+                "        ::close(fd);",
+                "        ::unlink(tmp_buf.data());",
+                "        fd = -1;",
+                "    }",
+                "    if (fd < 0) {",
+                "        ::close(fin_fd);",
+                "        return false;",
+                "    }",
                 "    char buf[8192];",
-                "    while (fin.read(buf, sizeof(buf)) || fin.gcount() > 0) {",
-                "        std::size_t chunk = static_cast<std::size_t>(fin.gcount());",
+                "    bool read_err = false;",
+                "    for (;;) {",
+                "        ssize_t nr = ::read(fin_fd, buf, sizeof(buf));",
+                "        if (nr < 0) {",
+                "            if (errno == EINTR) continue;",
+                "            read_err = true;",
+                "            break;",
+                "        }",
+                "        if (nr == 0) break;",
+                "        std::size_t chunk = static_cast<std::size_t>(nr);",
                 "        std::size_t off = 0;",
                 "        while (off < chunk) {",
                 "            ssize_t w = ::write(fd, buf + off, chunk - off);",
                 "            if (w <= 0) {",
                 "                if (w < 0 && errno == EINTR) continue;",
+                "                ::close(fin_fd);",
                 "                ::close(fd);",
-                "                ::unlink(tmp_path.c_str());",
+                "                ::unlink(tmp_buf.data());",
                 "                return false;",
                 "            }",
                 "            off += static_cast<std::size_t>(w);",
                 "        }",
-                "        if (fin.eof()) break;",
                 "    }",
-                "    if (fin.bad() || ::close(fd) != 0) {",
-                "        ::unlink(tmp_path.c_str());",
+                "    ::close(fin_fd);",
+                "    if (read_err || ::close(fd) != 0) {",
+                "        ::unlink(tmp_buf.data());",
                 "        return false;",
                 "    }",
-                "    if (std::filesystem::is_symlink(p, ec) || (std::filesystem::exists(p, ec) && !std::filesystem::is_regular_file(p, ec)) || ::rename(tmp_path.c_str(), p.c_str()) != 0) {",
-                "        ::unlink(tmp_path.c_str());",
+                "    if ((::lstat(p.c_str(), &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) || ::rename(tmp_buf.data(), p.c_str()) != 0) {",
+                "        ::unlink(tmp_buf.data());",
                 "        return false;",
                 "    }",
                 "    return true;",
                 "}",
                 "inline void _meme_copy_file(const std::string& src, const std::string& dst) {",
                 "    std::string rsrc = _meme_resolve_path(src).string();",
-                "    std::error_code ec;",
-                "    if (!std::filesystem::is_regular_file(rsrc, ec) || !_meme_safe_copy_bytes(rsrc, dst)) {",
+                "    if (!_meme_safe_copy_bytes(rsrc, dst)) {",
                 "        std::cout << \"Error copying file: \" << src << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
                 "}",
                 "inline void _meme_move_file(const std::string& src, const std::string& dst) {",
                 "    std::string rsrc = _meme_trim(src);",
-                "    std::error_code ec;",
-                "    if (!std::filesystem::is_regular_file(rsrc, ec)) {",
+                "    if (rsrc.empty() || rsrc.back() == '/' || rsrc.find('\\0') != std::string::npos || _meme_has_symlink_ancestor(rsrc)) {",
+                "        std::cout << \"Error moving file: \" << src << \"\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    struct stat st{};",
+                "    if (::stat(rsrc.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {",
                 "        std::cout << \"Error moving file: \" << src << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
                 "    std::string target = _meme_trim(dst);",
-                "    if (target.empty() || std::filesystem::is_symlink(target, ec) || (std::filesystem::exists(target, ec) && !std::filesystem::is_regular_file(target, ec))) {",
+                "    struct stat lst{};",
+                "    if (target.empty() || target.back() == '/' || target.find('\\0') != std::string::npos || _meme_has_symlink_ancestor(target) || (::lstat(target.c_str(), &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode)))) {",
                 "        std::cout << \"Error moving file: \" << src << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
-                "    std::filesystem::rename(rsrc, target, ec);",
-                "    if (ec) {",
-                "        std::error_code ec3;",
-                "        if (!_meme_safe_copy_bytes(rsrc, target) || !std::filesystem::remove(rsrc, ec3)) {",
+                "    if (::rename(rsrc.c_str(), target.c_str()) != 0) {",
+                "        if (errno != EXDEV || !_meme_safe_copy_bytes(rsrc, target) || ::unlink(rsrc.c_str()) != 0) {",
                 "            std::cout << \"Error moving file: \" << src << \"\\n\";",
                 "            std::exit(1);",
                 "        }",
                 "    }",
                 "}",
                 "inline void _meme_rename_file(const std::string& path, const std::string& new_name) {",
-                "    std::string rsrc = _meme_trim(path);",
-                "    std::error_code ec;",
-                "    if (!std::filesystem::is_regular_file(rsrc, ec)) {",
+                "    std::string p = _meme_trim(path);",
+                "    if (p.empty() || p.back() == '/' || p.find('\\0') != std::string::npos || _meme_has_symlink_ancestor(p)) {",
                 "        std::cout << \"Error renaming file: \" << path << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
-                "    std::filesystem::path p(rsrc);",
-                "    std::filesystem::path parent = p.parent_path();",
-                "    std::filesystem::path nn = std::filesystem::path(_meme_trim(new_name)).filename();",
-                "    std::filesystem::path target = parent.empty() ? nn : (parent / nn);",
-                "    std::string ts = target.string();",
-                "    if (ts.empty() || std::filesystem::is_symlink(target, ec) || (std::filesystem::exists(target, ec) && !std::filesystem::is_regular_file(target, ec))) {",
+                "    struct stat st{};",
+                "    if (::stat(p.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {",
                 "        std::cout << \"Error renaming file: \" << path << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
-                "    std::filesystem::rename(rsrc, target, ec);",
-                "    if (ec) {",
-                "        std::error_code ec3;",
-                "        if (!_meme_safe_copy_bytes(rsrc, ts) || !std::filesystem::remove(rsrc, ec3)) {",
+                "    std::string nn = _meme_trim(new_name);",
+                "    if (nn.empty() || nn == \".\" || nn == \"..\" || nn.find('/') != std::string::npos || nn.find('\\\\') != std::string::npos || nn.find('\\0') != std::string::npos) {",
+                "        std::cout << \"Error renaming file: \" << path << \"\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    std::size_t slash = p.rfind('/');",
+                "    std::string target = (slash != std::string::npos) ? (p.substr(0, slash + 1) + nn) : nn;",
+                "    struct stat lst{};",
+                "    if (target.empty() || (::lstat(target.c_str(), &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode)))) {",
+                "        std::cout << \"Error renaming file: \" << path << \"\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    if (::rename(p.c_str(), target.c_str()) != 0) {",
+                "        if (errno != EXDEV || !_meme_safe_copy_bytes(p, target) || ::unlink(p.c_str()) != 0) {",
                 "            std::cout << \"Error renaming file: \" << path << \"\\n\";",
                 "            std::exit(1);",
                 "        }",
                 "    }",
                 "}",
                 "inline void _meme_delete_file(const std::string& path) {",
-                "    std::string rsrc = _meme_trim(path);",
-                "    std::error_code ec;",
-                "    if (!std::filesystem::is_regular_file(rsrc, ec)) {",
+                "    std::string p = _meme_trim(path);",
+                "    if (p.empty() || p.back() == '/' || p.find('\\0') != std::string::npos || _meme_has_symlink_ancestor(p)) {",
                 "        std::cout << \"Error deleting file: \" << path << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
-                "    if (!std::filesystem::remove(rsrc, ec) || ec) {",
+                "    struct stat lst{};",
+                "    if (::lstat(p.c_str(), &lst) != 0 || !S_ISREG(lst.st_mode)) {",
+                "        std::cout << \"Error deleting file: \" << path << \"\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    if (::unlink(p.c_str()) != 0) {",
                 "        std::cout << \"Error deleting file: \" << path << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
                 "}",
+                "inline bool _meme_ensure_dir_seg(const std::string& seg) {",
+                "    if (::mkdir(seg.c_str(), 0755) == 0) return true;",
+                "    struct stat lst{};",
+                "    return errno == EEXIST && ::lstat(seg.c_str(), &lst) == 0 && S_ISDIR(lst.st_mode);",
+                "}",
                 "inline void _meme_create_directory(const std::string& path) {",
-                "    std::error_code ec;",
-                "    std::filesystem::create_directories(_meme_trim(path), ec);",
-                "    if (ec) {",
+                "    std::string p = _meme_trim(path);",
+                "    if (p.empty()) return;",
+                "    if (p.find('\\0') != std::string::npos || _meme_has_symlink_ancestor(p)) {",
+                "        std::cout << \"Error creating directory: \" << path << \"\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    while (p.size() > 1 && p.back() == '/') {",
+                "        p.pop_back();",
+                "    }",
+                "    for (std::size_t i = 1; i < p.size(); ++i) {",
+                "        if (p[i] == '/' && p[i - 1] != '/') {",
+                "            if (!_meme_ensure_dir_seg(p.substr(0, i))) {",
+                "                std::cout << \"Error creating directory: \" << path << \"\\n\";",
+                "                std::exit(1);",
+                "            }",
+                "        }",
+                "    }",
+                "    if (!_meme_ensure_dir_seg(p)) {",
                 "        std::cout << \"Error creating directory: \" << path << \"\\n\";",
                 "        std::exit(1);",
                 "    }",
@@ -2607,11 +2809,10 @@ def generate_cpp(ir: ProgramIR) -> str:
                 "    }",
                 "}",
                 "inline std::vector<_MemeJsonTok> _meme_parse_json_tokens(const std::string& path) {",
-                "    std::ifstream ifs(_meme_resolve_path(path), std::ios::binary);",
-                "    if (!ifs) _meme_json_fail(\"cannot open \" + path);",
-                "    std::ostringstream ss;",
-                "    ss << ifs.rdbuf();",
-                "    std::string raw = ss.str();",
+                "    std::string raw;",
+                "    if (!_meme_try_read_file_raw(_meme_resolve_path(path), raw)) {",
+                "        _meme_json_fail(\"cannot open \" + path);",
+                "    }",
                 "    std::size_t n = raw.size();",
                 "    std::size_t i = 0;",
                 "    auto is_ws = [&](std::size_t k) { return std::isspace(static_cast<unsigned char>(raw[k])) != 0; };",
@@ -2857,6 +3058,290 @@ def generate_cpp(ir: ProgramIR) -> str:
             r_fields = gen.records.get(r_name, {})
             writer_record_blocks.extend(_emit_cpp_json_record_writer(r_name, r_fields))
 
+    process_helpers: list[str] = []
+    if gen.uses_run_command or gen.uses_run_interactive:
+        process_helpers.extend([
+            "inline bool _meme_prepare_c_argv(",
+            "    const _MemeCow<std::vector<std::string>>& argv,",
+            "    std::vector<std::string>& storage,",
+            "    std::vector<char*>& c_argv",
+            ") {",
+            "    const auto& vec = argv.read();",
+            "    if (vec.empty() || vec[0].empty()) return false;",
+            "    for (const auto& s : vec) {",
+            "        if (s.find('\\0') != std::string::npos) return false;",
+            "    }",
+            "    storage = vec;",
+            "    c_argv.clear();",
+            "    c_argv.reserve(storage.size() + 1);",
+            "    for (auto& s : storage) {",
+            "        c_argv.push_back(s.data());",
+            "    }",
+            "    c_argv.push_back(nullptr);",
+            "    return true;",
+            "}",
+            "",
+            "inline int _meme_dup_above_stdio(int fd, bool cloexec) {",
+            "    if (fd > STDERR_FILENO) return fd;",
+            "    int nfd = ::fcntl(fd, F_DUPFD, 3);",
+            "    if (nfd < 0) ::_exit(127);",
+            "    if (cloexec && ::fcntl(nfd, F_SETFD, FD_CLOEXEC) != 0) ::_exit(127);",
+            "    ::close(fd);",
+            "    return nfd;",
+            "}",
+            "",
+            "inline bool _meme_spawn_exec(",
+            "    const _MemeCow<std::vector<std::string>>& argv,",
+            "    bool capture_stdio,",
+            "    int* out_pipe,",
+            "    int* err_pipe,",
+            "    int* exec_pipe,",
+            "    pid_t& out_pid",
+            ") {",
+            "    std::vector<std::string> storage;",
+            "    std::vector<char*> c_argv;",
+            "    if (!_meme_prepare_c_argv(argv, storage, c_argv)) return false;",
+            "    if (capture_stdio) {",
+            "        if (::pipe(out_pipe) != 0) return false;",
+            "        if (::pipe(err_pipe) != 0) {",
+            "            ::close(out_pipe[0]); ::close(out_pipe[1]);",
+            "            return false;",
+            "        }",
+            "    }",
+            "    if (::pipe(exec_pipe) != 0) {",
+            "        if (capture_stdio) {",
+            "            ::close(out_pipe[0]); ::close(out_pipe[1]);",
+            "            ::close(err_pipe[0]); ::close(err_pipe[1]);",
+            "        }",
+            "        return false;",
+            "    }",
+            "    if (::fcntl(exec_pipe[1], F_SETFD, FD_CLOEXEC) != 0) {",
+            "        if (capture_stdio) {",
+            "            ::close(out_pipe[0]); ::close(out_pipe[1]);",
+            "            ::close(err_pipe[0]); ::close(err_pipe[1]);",
+            "        }",
+            "        ::close(exec_pipe[0]); ::close(exec_pipe[1]);",
+            "        return false;",
+            "    }",
+            "    std::cout.flush();",
+            "    std::cerr.flush();",
+            "    std::fflush(nullptr);",
+            "    pid_t pid = ::fork();",
+            "    if (pid < 0) {",
+            "        if (capture_stdio) {",
+            "            ::close(out_pipe[0]); ::close(out_pipe[1]);",
+            "            ::close(err_pipe[0]); ::close(err_pipe[1]);",
+            "        }",
+            "        ::close(exec_pipe[0]); ::close(exec_pipe[1]);",
+            "        return false;",
+            "    }",
+            "    if (pid == 0) {",
+            "        ::close(exec_pipe[0]);",
+            "        if (capture_stdio) {",
+            "            ::close(out_pipe[0]);",
+            "            ::close(err_pipe[0]);",
+            "            out_pipe[1] = _meme_dup_above_stdio(out_pipe[1], false);",
+            "            err_pipe[1] = _meme_dup_above_stdio(err_pipe[1], false);",
+            "            exec_pipe[1] = _meme_dup_above_stdio(exec_pipe[1], true);",
+            "            int devnull = ::open(\"/dev/null\", O_RDONLY);",
+            "            if (devnull >= 0) {",
+            "                if (devnull != STDIN_FILENO) {",
+            "                    while (::dup2(devnull, STDIN_FILENO) < 0) {",
+            "                        if (errno == EINTR) continue;",
+            "                        ::_exit(127);",
+            "                    }",
+            "                    ::close(devnull);",
+            "                }",
+            "            } else {",
+            "                ::close(STDIN_FILENO);",
+            "            }",
+            "            while (::dup2(out_pipe[1], STDOUT_FILENO) < 0) {",
+            "                if (errno == EINTR) continue;",
+            "                ::_exit(127);",
+            "            }",
+            "            while (::dup2(err_pipe[1], STDERR_FILENO) < 0) {",
+            "                if (errno == EINTR) continue;",
+            "                ::_exit(127);",
+            "            }",
+            "            if (out_pipe[1] > STDERR_FILENO) ::close(out_pipe[1]);",
+            "            if (err_pipe[1] > STDERR_FILENO && err_pipe[1] != out_pipe[1]) ::close(err_pipe[1]);",
+            "        }",
+            "        ::execvp(c_argv[0], c_argv.data());",
+            "        int exec_err = errno;",
+            "        std::size_t woff = 0;",
+            "        const char* ep = reinterpret_cast<const char*>(&exec_err);",
+            "        while (woff < sizeof(exec_err)) {",
+            "            ssize_t w = ::write(exec_pipe[1], ep + woff, sizeof(exec_err) - woff);",
+            "            if (w < 0) { if (errno == EINTR) continue; break; }",
+            "            if (w == 0) break;",
+            "            woff += static_cast<std::size_t>(w);",
+            "        }",
+            "        ::close(exec_pipe[1]);",
+            "        ::_exit(127);",
+            "    }",
+            "    if (capture_stdio) {",
+            "        ::close(out_pipe[1]);",
+            "        ::close(err_pipe[1]);",
+            "    }",
+            "    ::close(exec_pipe[1]);",
+            "    out_pid = pid;",
+            "    return true;",
+            "}",
+            "",
+            "inline bool _meme_finish_exec(pid_t pid, int exec_read_fd, long long& out_exit_code) {",
+            "    int child_exec_errno = 0;",
+            "    std::size_t exec_bytes = 0;",
+            "    char* ep_dst = reinterpret_cast<char*>(&child_exec_errno);",
+            "    while (exec_bytes < sizeof(child_exec_errno)) {",
+            "        ssize_t er = ::read(exec_read_fd, ep_dst + exec_bytes, sizeof(child_exec_errno) - exec_bytes);",
+            "        if (er < 0) { if (errno == EINTR) continue; break; }",
+            "        if (er == 0) break;",
+            "        exec_bytes += static_cast<std::size_t>(er);",
+            "    }",
+            "    ::close(exec_read_fd);",
+            "    int status = 0;",
+            "    pid_t wp;",
+            "    do { wp = ::waitpid(pid, &status, 0); } while (wp < 0 && errno == EINTR);",
+            "    if (exec_bytes > 0 || wp < 0) return false;",
+            "    long long exit_code = 1;",
+            "    if (WIFEXITED(status)) exit_code = static_cast<long long>(WEXITSTATUS(status));",
+            "    else if (WIFSIGNALED(status)) exit_code = 128LL + static_cast<long long>(WTERMSIG(status));",
+            "    out_exit_code = exit_code;",
+            "    return true;",
+            "}",
+            "",
+        ])
+
+    if gen.uses_run_command:
+        pr_ec = _cpp_ident("exit_code")
+        pr_out = _cpp_ident("stdout")
+        pr_err = _cpp_ident("stderr")
+        process_helpers.extend([
+            "inline std::optional<ProcessResult> _meme_run_command(const _MemeCow<std::vector<std::string>>& argv) {",
+            "    int out_pipe[2], err_pipe[2], exec_pipe[2];",
+            "    pid_t pid = 0;",
+            "    if (!_meme_spawn_exec(argv, true, out_pipe, err_pipe, exec_pipe, pid)) {",
+            "        return std::nullopt;",
+            "    }",
+            "    std::string out_str;",
+            "    std::string err_str;",
+            "    struct pollfd pfds[2] = {};",
+            "    pfds[0].fd = out_pipe[0]; pfds[0].events = POLLIN;",
+            "    pfds[1].fd = err_pipe[0]; pfds[1].events = POLLIN;",
+            "    int open_count = 2;",
+            "    try {",
+            "        while (open_count > 0) {",
+            "            int pr = ::poll(pfds, 2, -1);",
+            "            if (pr < 0) {",
+            "                if (errno == EINTR) continue;",
+            "                break;",
+            "            }",
+            "            for (int k = 0; k < 2; ++k) {",
+            "                if (pfds[k].fd < 0) continue;",
+            "                if (pfds[k].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) {",
+            "                    char tmp[8192];",
+            "                    ssize_t nr;",
+            "                    do { nr = ::read(pfds[k].fd, tmp, sizeof(tmp)); } while (nr < 0 && errno == EINTR);",
+            "                    if (nr > 0) {",
+            "                        if (k == 0) out_str.append(tmp, static_cast<std::size_t>(nr));",
+            "                        else err_str.append(tmp, static_cast<std::size_t>(nr));",
+            "                    } else {",
+            "                        ::close(pfds[k].fd);",
+            "                        pfds[k].fd = -1;",
+            "                        --open_count;",
+            "                    }",
+            "                }",
+            "            }",
+            "        }",
+            "    } catch (const std::bad_alloc&) {",
+            "        if (pfds[0].fd >= 0) ::close(pfds[0].fd);",
+            "        if (pfds[1].fd >= 0) ::close(pfds[1].fd);",
+            "        ::close(exec_pipe[0]);",
+            "        ::kill(pid, SIGKILL);",
+            "        int st_oom = 0;",
+            "        while (::waitpid(pid, &st_oom, 0) < 0 && errno == EINTR) {}",
+            "        std::cout << \"Error: out of memory\\n\";",
+            "        std::exit(1);",
+            "    }",
+            "    if (pfds[0].fd >= 0) ::close(pfds[0].fd);",
+            "    if (pfds[1].fd >= 0) ::close(pfds[1].fd);",
+            "    long long exit_code = 1;",
+            "    if (!_meme_finish_exec(pid, exec_pipe[0], exit_code)) {",
+            "        return std::nullopt;",
+            "    }",
+            "    ProcessResult pr{};",
+            f"    pr.{pr_ec} = exit_code;",
+            f"    pr.{pr_out} = std::move(out_str);",
+            f"    pr.{pr_err} = std::move(err_str);",
+            "    return std::make_optional(std::move(pr));",
+            "}",
+            "",
+        ])
+
+    if gen.uses_run_interactive:
+        process_helpers.extend([
+            "inline std::optional<long long> _meme_run_interactive(const _MemeCow<std::vector<std::string>>& argv) {",
+            "    int exec_pipe[2];",
+            "    pid_t pid = 0;",
+            "    if (!_meme_spawn_exec(argv, false, nullptr, nullptr, exec_pipe, pid)) {",
+            "        return std::nullopt;",
+            "    }",
+            "    long long exit_code = 1;",
+            "    if (!_meme_finish_exec(pid, exec_pipe[0], exit_code)) {",
+            "        return std::nullopt;",
+            "    }",
+            "    return std::make_optional(exit_code);",
+            "}",
+            "",
+        ])
+
+    if gen.uses_current_dir:
+        process_helpers.extend([
+            "inline std::string _meme_current_dir() {",
+            "    std::error_code ec;",
+            "    auto p = std::filesystem::current_path(ec);",
+            "    if (ec) {",
+            "        std::cout << \"Error getting current directory\\n\";",
+            "        std::exit(1);",
+            "    }",
+            "    return p.string();",
+            "}",
+            "",
+        ])
+
+    if gen.uses_change_dir:
+        process_helpers.extend([
+            "inline bool _meme_try_change_dir(const std::string& path) {",
+            "    std::string p = _meme_trim(path);",
+            "    if (p.empty() || p.find('\\0') != std::string::npos) return false;",
+            "    return ::chdir(p.c_str()) == 0;",
+            "}",
+            "",
+            "inline void _meme_change_dir(const std::string& path) {",
+            "    if (!_meme_try_change_dir(path)) {",
+            "        std::cout << \"Error changing directory: \" << path << \"\\n\";",
+            "        std::exit(1);",
+            "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_set_env_var:
+        process_helpers.extend([
+            "inline void _meme_set_env_var(const std::string& name, const std::string& val) {",
+            "    if (name.empty() || name.find('=') != std::string::npos ||",
+            "        name.find('\\0') != std::string::npos || val.find('\\0') != std::string::npos) {",
+            "        std::cout << \"Error setting environment variable: \" << name << \"\\n\";",
+            "        std::exit(1);",
+            "    }",
+            "    if (::setenv(name.c_str(), val.c_str(), 1) != 0) {",
+            "        std::cout << \"Error setting environment variable: \" << name << \"\\n\";",
+            "        std::exit(1);",
+            "    }",
+            "}",
+            "",
+        ])
+
     main_header = (
         ["int main(int meme_argc, char** meme_argv) {", "    _meme_argv().assign(meme_argv, meme_argv + meme_argc);"]
         if gen.uses_argv or test_blocks
@@ -2869,6 +3354,7 @@ def generate_cpp(ir: ProgramIR) -> str:
         + record_blocks
         + reader_record_blocks
         + writer_record_blocks
+        + process_helpers
         + fn_fwd_decls
         + fn_blocks
         + main_header

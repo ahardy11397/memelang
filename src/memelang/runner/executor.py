@@ -16,6 +16,8 @@ from memelang.ir.schema import (
     IRStatement,
     ProgramIR,
     ReadInputExpr,
+    ReadLineOptExpr,
+    RunInteractiveExpr,
     TestBlockStmt,
 )
 from memelang.ir.walk import iter_child_exprs, iter_stmt_bodies
@@ -30,8 +32,8 @@ class ExecutionResult:
 
 
 def _expr_uses_input(expr: IRExpr) -> bool:
-    """Whether evaluating `expr` can consume stdin (`read input`)."""
-    if isinstance(expr, ReadInputExpr):
+    """Whether evaluating `expr` can consume stdin (`read input`, `read line or else`, `run interactive`)."""
+    if isinstance(expr, (ReadInputExpr, ReadLineOptExpr, RunInteractiveExpr)):
         return True
     return any(_expr_uses_input(child) for child in iter_child_exprs(expr))
 
@@ -46,7 +48,7 @@ def _stmts_use_input(stmts: list[IRStatement]) -> bool:
 
 
 def program_uses_input(ir: ProgramIR) -> bool:
-    return _stmts_use_input(ir.statements)
+    return _stmts_use_input([*ir.imported_definitions, *ir.statements])
 
 
 def _run_target_cmd(

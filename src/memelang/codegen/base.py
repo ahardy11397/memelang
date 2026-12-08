@@ -14,9 +14,11 @@ import re
 from memelang.ir.schema import (
     ArgAtExpr,
     ArgCountExpr,
+    BUILTIN_RECORDS,
     BinaryOpExpr,
     CallExpr,
     CharacterOfExpr,
+    CurrentDirExpr,
     CurrentEpochExpr,
     EmptySetExpr,
     EnvVarExpr,
@@ -24,7 +26,9 @@ from memelang.ir.schema import (
     FloatOfExpr,
     FormatFloatExpr,
     FormatIntExpr,
+    FuncDefStmt,
     IRExpr,
+    IRStatement,
     IsDigitExpr,
     IsLetterExpr,
     IsLowerExpr,
@@ -46,6 +50,7 @@ from memelang.ir.schema import (
     OptionalWrapExpr,
     ParseIntExpr,
     ParseIntOrDefaultExpr,
+    ProgramIR,
     RandomIntExpr,
     RandomListExpr,
     ReadFileLinesExpr,
@@ -54,8 +59,12 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadLineOptExpr,
+    RecordDefStmt,
     RecordFieldExpr,
     RecordLiteralExpr,
+    RunCommandExpr,
+    RunInteractiveExpr,
     SetContainsExpr,
     SetLengthExpr,
     Sha256Expr,
@@ -72,9 +81,13 @@ from memelang.ir.schema import (
     StringSplitExpr,
     StringTrimExpr,
     StringUpperExpr,
+    TryChangeDirExpr,
     UnaryOpExpr,
+    VarDeclStmt,
     VarRefExpr,
+    builtin_record_stmt,
 )
+from memelang.ir.walk import iter_child_exprs, iter_stmt_bodies
 
 
 def _map_types_of(map_type: str) -> tuple[str, str] | None:
@@ -127,17 +140,23 @@ def escape_str(val: str, ctrl_mode: str) -> str:
     - any other value: leave the character as-is
     """
     out: list[str] = ['"']
+    prev_q = False
     for ch in val:
         if ch == "\\":
             out.append("\\\\")
+            prev_q = False
         elif ch == '"':
             out.append('\\"')
+            prev_q = False
         elif ch == "\n":
             out.append("\\n")
+            prev_q = False
         elif ch == "\r":
             out.append("\\r")
+            prev_q = False
         elif ch == "\t":
             out.append("\\t")
+            prev_q = False
         elif ord(ch) < 32:
             if ctrl_mode == "c":
                 out.append(f'\\x{ord(ch):02x}""')
@@ -147,8 +166,13 @@ def escape_str(val: str, ctrl_mode: str) -> str:
                 out.append(f"\\x{ord(ch):02x}")
             else:
                 out.append(ch)
+            prev_q = False
+        elif ch == "?" and ctrl_mode in ("c", "cpp"):
+            out.append("\\?" if prev_q else "?")
+            prev_q = True
         else:
             out.append(ch)
+            prev_q = False
     out.append('"')
     return "".join(out)
 
@@ -184,6 +208,69 @@ def _get_transitive_json_records(initial: set[str], records: dict[str, dict[str,
                         result.add(v_base)
                         queue.append(v_base)
     return result
+
+
+def _collect_builtin_names_from_type(meme_type: str, used: set[str]) -> None:
+    meme_type = meme_type.strip()
+    if meme_type in BUILTIN_RECORDS:
+        used.add(meme_type)
+        return
+    if meme_type.startswith("Optional<") and meme_type.endswith(">"):
+        _collect_builtin_names_from_type(meme_type[9:-1], used)
+        return
+    if meme_type.startswith("List<") and meme_type.endswith(">"):
+        _collect_builtin_names_from_type(meme_type[5:-1], used)
+        return
+    set_t = _set_type_of(meme_type)
+    if set_t is not None:
+        _collect_builtin_names_from_type(set_t, used)
+        return
+    map_t = _map_types_of(meme_type)
+    if map_t is not None:
+        _collect_builtin_names_from_type(map_t[0], used)
+        _collect_builtin_names_from_type(map_t[1], used)
+
+
+def _scan_expr_builtin_records(expr: IRExpr, used: set[str]) -> None:
+    if isinstance(expr, RunCommandExpr):
+        used.add("ProcessResult")
+    elif isinstance(expr, ListLiteralExpr):
+        _collect_builtin_names_from_type(expr.element_type, used)
+    elif isinstance(expr, MapLiteralExpr):
+        _collect_builtin_names_from_type(expr.key_type, used)
+        _collect_builtin_names_from_type(expr.value_type, used)
+    elif isinstance(expr, EmptySetExpr):
+        _collect_builtin_names_from_type(expr.element_type, used)
+    elif isinstance(expr, (RecordLiteralExpr, ReadJsonRecordExpr, ReadJsonRecordsExpr)):
+        _collect_builtin_names_from_type(expr.record_name, used)
+    elif isinstance(expr, ReadJsonListExpr):
+        _collect_builtin_names_from_type(expr.element_type, used)
+    for child in iter_child_exprs(expr):
+        _scan_expr_builtin_records(child, used)
+
+
+def _scan_stmts_builtin_records(stmts: list[IRStatement], used: set[str]) -> None:
+    for stmt in stmts:
+        if isinstance(stmt, VarDeclStmt):
+            _collect_builtin_names_from_type(stmt.var_type, used)
+        elif isinstance(stmt, FuncDefStmt):
+            _collect_builtin_names_from_type(stmt.return_type, used)
+            for param in stmt.params:
+                _collect_builtin_names_from_type(param.param_type, used)
+        elif isinstance(stmt, RecordDefStmt):
+            for f in stmt.fields:
+                _collect_builtin_names_from_type(f.field_type, used)
+        for expr in iter_child_exprs(stmt):
+            _scan_expr_builtin_records(expr, used)
+        for body in iter_stmt_bodies(stmt):
+            _scan_stmts_builtin_records(body, used)
+
+
+def used_builtin_records(ir: ProgramIR) -> list[RecordDefStmt]:
+    """Return canonical RecordDefStmts for built-in records referenced by `ir`."""
+    used: set[str] = set()
+    _scan_stmts_builtin_records([*ir.imported_definitions, *ir.statements], used)
+    return [builtin_record_stmt(name) for name in BUILTIN_RECORDS if name in used]
 
 
 class BaseGen:
@@ -249,6 +336,18 @@ class BaseGen:
             if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
                 return "String"
             return "Optional<String>"
+        if isinstance(expr, RunCommandExpr):
+            return "Optional<ProcessResult>"
+        if isinstance(expr, RunInteractiveExpr):
+            return "Optional<Int>"
+        if isinstance(expr, CurrentDirExpr):
+            return "String"
+        if isinstance(expr, TryChangeDirExpr):
+            return "Bool"
+        if isinstance(expr, ReadLineOptExpr):
+            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
+                return "String"
+            return "Optional<String>"
         if isinstance(expr, StringSplitExpr):
             return "List<String>"
         if isinstance(expr, ListFilesExpr):
@@ -293,7 +392,11 @@ class BaseGen:
             return expr.record_name
         if isinstance(expr, RecordFieldExpr):
             target_t = self.infer_type(expr.target, scope)
-            return self.records.get(target_t, {}).get(expr.field_name, "String")
+            if target_t in self.records:
+                return self.records[target_t].get(expr.field_name, "String")
+            if target_t in BUILTIN_RECORDS:
+                return dict(BUILTIN_RECORDS[target_t]).get(expr.field_name, "String")
+            return "String"
         if isinstance(expr, MapLiteralExpr):
             return f"Map<{expr.key_type}, {expr.value_type}>"
         if isinstance(expr, MapGetExpr):

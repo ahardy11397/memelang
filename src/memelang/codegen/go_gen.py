@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from memelang.codegen.base import BaseGen, _get_transitive_json_records, _map_types_of, _set_type_of, escape_str, validate_ident
+from memelang.codegen.base import BaseGen, _get_transitive_json_records, _map_types_of, _set_type_of, escape_str, used_builtin_records, validate_ident
 from memelang.ir.canonical import format_expr
 from memelang.ir.schema import (
     AppendFileStmt,
@@ -16,12 +16,14 @@ from memelang.ir.schema import (
     BreakStmt,
     CallExpr,
     CallStmt,
+    ChangeDirStmt,
     CharacterOfExpr,
     ClampCollectionStmt,
     CompoundAssignStmt,
     ContinueStmt,
     CopyFileStmt,
     CreateDirectoryStmt,
+    CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptySetExpr,
@@ -80,6 +82,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldDef,
@@ -88,8 +91,11 @@ from memelang.ir.schema import (
     RecordLiteralExpr,
     RecordSetFieldStmt,
     ReturnStmt,
+    RunCommandExpr,
+    RunInteractiveExpr,
     SetAddStmt,
     SetContainsExpr,
+    SetEnvVarStmt,
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
@@ -110,6 +116,7 @@ from memelang.ir.schema import (
     SwitchCase,
     SwitchStmt,
     TestBlockStmt,
+    TryChangeDirExpr,
     UnaryOpExpr,
     VarDeclStmt,
     VarRefExpr,
@@ -179,8 +186,9 @@ class _GoGen(BaseGen):
         self.uses_strconv = False
         self.uses_strings = False
         self.uses_syscall = False
-        self.uses_bufio = False
+        self.uses_errors = False
         self.uses_bytes = False
+        self.uses_exec = False
         self.uses_json = False
         self.uses_rand = False
         self.uses_slices = False
@@ -197,6 +205,12 @@ class _GoGen(BaseGen):
         self.uses_time = False
         self.uses_env = False
         self.uses_env_or = False
+        self.uses_run_command = False
+        self.uses_run_interactive = False
+        self.uses_current_dir = False
+        self.uses_change_dir = False
+        self.uses_set_env_var = False
+        self.uses_read_line_opt = False
 
         self.uses_meme_fmt = False
         self.uses_int_div = False
@@ -206,7 +220,6 @@ class _GoGen(BaseGen):
         self.uses_input_helpers = False
         self.uses_path_helpers = False
         self.uses_file_io = False
-        self.uses_file_io_opt = False
         self.uses_json_io = False
         self.uses_json_list_opt = False
         self.uses_str_split = False
@@ -464,6 +477,8 @@ class _GoGen(BaseGen):
             return f"_meme_env_var({v})"
 
         if isinstance(expr, ReadJsonListExpr):
+            if expr.element_type not in ("Int", "Float", "String", "Bool"):
+                raise ValueError(f"Unsupported ReadJsonList element type: {expr.element_type!r}")
             self.uses_json_io = True
             el_lower = expr.element_type.lower()
             if expr.default_val is not None:
@@ -503,7 +518,6 @@ class _GoGen(BaseGen):
         if isinstance(expr, ReadFileStringExpr):
             self.uses_file_io = True
             if expr.default_val is not None:
-                self.uses_file_io_opt = True
                 call = f"_meme_read_file_string_opt({self.gen_expr(expr.filepath, scope)})"
                 if not isinstance(expr.default_val, OptionalNoneExpr):
                     d = self.gen_expr(expr.default_val, scope)
@@ -514,7 +528,6 @@ class _GoGen(BaseGen):
         if isinstance(expr, ReadFileLinesExpr):
             self.uses_file_io = True
             if expr.default_val is not None:
-                self.uses_file_io_opt = True
                 call = f"_meme_read_file_lines_opt({self.gen_expr(expr.filepath, scope)})"
                 if not isinstance(expr.default_val, OptionalNoneExpr):
                     d = self.gen_expr(expr.default_val, scope)
@@ -605,6 +618,31 @@ class _GoGen(BaseGen):
         if isinstance(expr, SetLengthExpr):
             self.uses_set = True
             return f"int64(len({self.gen_expr(expr.target, scope)}))"
+
+        if isinstance(expr, RunCommandExpr):
+            self.uses_run_command = True
+            return f"_meme_run_command({self.gen_expr(expr.argv, scope)})"
+
+        if isinstance(expr, RunInteractiveExpr):
+            self.uses_run_interactive = True
+            return f"_meme_run_interactive({self.gen_expr(expr.argv, scope)})"
+
+        if isinstance(expr, CurrentDirExpr):
+            self.uses_current_dir = True
+            return "_meme_current_dir()"
+
+        if isinstance(expr, TryChangeDirExpr):
+            self.uses_change_dir = True
+            return f"_meme_try_change_dir({self.gen_expr(expr.path, scope)})"
+
+        if isinstance(expr, ReadLineOptExpr):
+            self.uses_read_line_opt = True
+            call = f"_meme_read_line_opt({_escape_go_str(expr.prompt)})"
+            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
+                self.uses_optional_helpers = True
+                d = self.gen_expr(expr.default_val, scope)
+                return f"_meme_unwrap_or_else({call}, func() string {{ return {d} }})"
+            return call
 
         raise TypeError(f"Unsupported IRExpr: {type(expr)!r}")
 
@@ -1064,6 +1102,18 @@ class _GoGen(BaseGen):
                 f"{pad}_meme_create_directory({self.gen_expr(stmt.path, scope)})"
             ]
 
+        if isinstance(stmt, ChangeDirStmt):
+            self.uses_change_dir = True
+            return [
+                f"{pad}_meme_change_dir({self.gen_expr(stmt.path, scope)})"
+            ]
+
+        if isinstance(stmt, SetEnvVarStmt):
+            self.uses_set_env_var = True
+            return [
+                f"{pad}_meme_set_env_var({self.gen_expr(stmt.var_name, scope)}, {self.gen_expr(stmt.value, scope)})"
+            ]
+
         if isinstance(stmt, ImportStmt):
             return []
 
@@ -1282,6 +1332,7 @@ def _emit_go_json_record_reader(r_name: str, fields: dict[str, MemeType]) -> lis
         f"    var res {ident}",
     ]
     for fname, ftype in fields.items():
+        validate_ident(fname)
         fn_str = json.dumps(fname)
         f_ident = _go_ident(fname)
         if ftype.startswith("Optional<"):
@@ -1378,7 +1429,7 @@ def generate_go(ir: ProgramIR) -> str:
     test_blocks: list[TestBlockStmt] = []
     main_stmts: list[IRStatement] = []
 
-    for stmt in [*ir.imported_definitions, *ir.statements]:
+    for stmt in [*used_builtin_records(ir), *ir.imported_definitions, *ir.statements]:
         if isinstance(stmt, RecordDefStmt):
             gen.records[stmt.name] = {f.name: f.field_type for f in stmt.fields}
             records.append(stmt)
@@ -1732,26 +1783,18 @@ def generate_go(ir: ProgramIR) -> str:
         )
 
     if gen.uses_input_helpers:
-        gen.uses_bufio = True
         gen.uses_fmt = True
         gen.uses_os = True
         gen.uses_strconv = True
         gen.uses_strings = True
         helpers.extend(
             [
-                "var _meme_stdin_reader = bufio.NewReader(os.Stdin)",
-                "",
                 "func _meme_read_line(prompt string) string {",
-                '    q := strings.TrimSpace(strings.ToLower(os.Getenv("MEME_QUIET_PROMPTS")))',
-                '    quiet := q == "1" || q == "true" || q == "yes"',
-                '    if prompt != "" && !quiet {',
-                "        fmt.Print(prompt)",
-                "    }",
-                "    line, err := _meme_stdin_reader.ReadString('\\n')",
-                "    if err != nil && len(line) == 0 {",
+                "    res := _meme_read_line_opt(prompt)",
+                "    if res == nil {",
                 '        return ""',
                 "    }",
-                '    return strings.TrimRight(line, "\\r\\n")',
+                "    return *res",
                 "}",
                 "",
                 "func _meme_parse_int(s string) int64 {",
@@ -1885,6 +1928,7 @@ def generate_go(ir: ProgramIR) -> str:
         )
 
     if gen.uses_file_io:
+        gen.uses_errors = True
         gen.uses_fmt = True
         gen.uses_os = True
         gen.uses_sort = True
@@ -1894,6 +1938,17 @@ def generate_go(ir: ProgramIR) -> str:
         gen.uses_syscall = True
         helpers.extend(
             [
+                "func _meme_has_symlink_ancestor(p string) bool {",
+                "    for i := 1; i < len(p); i++ {",
+                "        if p[i] == '/' && p[i-1] != '/' {",
+                "            if info, err := os.Lstat(p[:i]); err == nil && info.Mode()&os.ModeSymlink != 0 {",
+                "                return true",
+                "            }",
+                "        }",
+                "    }",
+                "    return false",
+                "}",
+                "",
                 "func _meme_file_exists(path string) bool {",
                 "    info, err := os.Stat(_meme_resolve_path(path))",
                 "    return err == nil && !info.IsDir()",
@@ -1959,7 +2014,7 @@ def generate_go(ir: ProgramIR) -> str:
                 "var _memeTmpSeq uint64",
                 "",
                 "func _meme_write_temp_and_replace(p string, data []byte) bool {",
-                "    if p == \"\" {",
+                "    if p == \"\" || strings.HasSuffix(p, \"/\") || strings.IndexByte(p, 0) >= 0 || _meme_has_symlink_ancestor(p) {",
                 "        return false",
                 "    }",
                 "    if info, err := os.Lstat(p); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular()) {",
@@ -2018,7 +2073,7 @@ def generate_go(ir: ProgramIR) -> str:
                 "",
                 "func _meme_append_file(path string, content string) {",
                 "    p := strings.TrimSpace(path)",
-                "    if p == \"\" {",
+                "    if p == \"\" || strings.HasSuffix(p, \"/\") || strings.IndexByte(p, 0) >= 0 || _meme_has_symlink_ancestor(p) {",
                 '        fmt.Printf("Error writing file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
@@ -2063,13 +2118,17 @@ def generate_go(ir: ProgramIR) -> str:
                 "",
                 "func _meme_move_file(src string, dst string) {",
                 "    rsrc := strings.TrimSpace(src)",
+                "    if rsrc == \"\" || strings.HasSuffix(rsrc, \"/\") || strings.IndexByte(rsrc, 0) >= 0 || _meme_has_symlink_ancestor(rsrc) {",
+                '        fmt.Printf("Error moving file: %s\\n", src)',
+                "        os.Exit(1)",
+                "    }",
                 "    info, err := os.Stat(rsrc)",
                 "    if err != nil || !info.Mode().IsRegular() {",
                 '        fmt.Printf("Error moving file: %s\\n", src)',
                 "        os.Exit(1)",
                 "    }",
                 "    target := strings.TrimSpace(dst)",
-                "    if target == \"\" {",
+                "    if target == \"\" || strings.HasSuffix(target, \"/\") || strings.IndexByte(target, 0) >= 0 || _meme_has_symlink_ancestor(target) {",
                 '        fmt.Printf("Error moving file: %s\\n", src)',
                 "        os.Exit(1)",
                 "    }",
@@ -2079,28 +2138,41 @@ def generate_go(ir: ProgramIR) -> str:
                 "    }",
                 "    err = os.Rename(rsrc, target)",
                 "    if err != nil {",
+                "        if !errors.Is(err, syscall.EXDEV) {",
+                '            fmt.Printf("Error moving file: %s\\n", src)',
+                "            os.Exit(1)",
+                "        }",
                 "        data, rerr := os.ReadFile(rsrc)",
                 "        if rerr != nil || !_meme_write_temp_and_replace(target, data) {",
                 '            fmt.Printf("Error moving file: %s\\n", src)',
                 "            os.Exit(1)",
                 "        }",
-                "        _ = os.Remove(rsrc)",
+                "        if rerr := os.Remove(rsrc); rerr != nil {",
+                '            fmt.Printf("Error moving file: %s\\n", src)',
+                "            os.Exit(1)",
+                "        }",
                 "    }",
                 "}",
                 "",
                 "func _meme_rename_file(path string, newName string) {",
-                "    rsrc := strings.TrimSpace(path)",
-                "    info, err := os.Stat(rsrc)",
+                "    p := strings.TrimSpace(path)",
+                "    if p == \"\" || strings.HasSuffix(p, \"/\") || strings.IndexByte(p, 0) >= 0 || _meme_has_symlink_ancestor(p) {",
+                '        fmt.Printf("Error renaming file: %s\\n", path)',
+                "        os.Exit(1)",
+                "    }",
+                "    info, err := os.Stat(p)",
                 "    if err != nil || !info.Mode().IsRegular() {",
                 '        fmt.Printf("Error renaming file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
-                "    p := rsrc",
-                "    dir := filepath.Dir(p)",
-                "    nn := filepath.Base(strings.TrimSpace(newName))",
+                "    nn := strings.TrimSpace(newName)",
+                "    if nn == \"\" || nn == \".\" || nn == \"..\" || strings.ContainsRune(nn, '/') || strings.ContainsRune(nn, '\\\\') || strings.IndexByte(nn, 0) >= 0 {",
+                '        fmt.Printf("Error renaming file: %s\\n", path)',
+                "        os.Exit(1)",
+                "    }",
                 "    target := nn",
-                '    if dir != "." && dir != "" {',
-                "        target = filepath.Join(dir, nn)",
+                "    if slash := strings.LastIndexByte(p, '/'); slash >= 0 {",
+                "        target = p[:slash+1] + nn",
                 "    }",
                 "    if target == \"\" {",
                 '        fmt.Printf("Error renaming file: %s\\n", path)',
@@ -2110,34 +2182,76 @@ def generate_go(ir: ProgramIR) -> str:
                 '        fmt.Printf("Error renaming file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
-                "    err = os.Rename(rsrc, target)",
+                "    err = os.Rename(p, target)",
                 "    if err != nil {",
-                "        data, rerr := os.ReadFile(rsrc)",
+                "        if !errors.Is(err, syscall.EXDEV) {",
+                '            fmt.Printf("Error renaming file: %s\\n", path)',
+                "            os.Exit(1)",
+                "        }",
+                "        data, rerr := os.ReadFile(p)",
                 "        if rerr != nil || !_meme_write_temp_and_replace(target, data) {",
                 '            fmt.Printf("Error renaming file: %s\\n", path)',
                 "            os.Exit(1)",
                 "        }",
-                "        _ = os.Remove(rsrc)",
+                "        if rerr := os.Remove(p); rerr != nil {",
+                '            fmt.Printf("Error renaming file: %s\\n", path)',
+                "            os.Exit(1)",
+                "        }",
                 "    }",
                 "}",
                 "",
                 "func _meme_delete_file(path string) {",
-                "    rsrc := strings.TrimSpace(path)",
-                "    info, err := os.Stat(rsrc)",
-                "    if err != nil || info.IsDir() {",
+                "    p := strings.TrimSpace(path)",
+                "    if p == \"\" || strings.HasSuffix(p, \"/\") || strings.IndexByte(p, 0) >= 0 || _meme_has_symlink_ancestor(p) {",
                 '        fmt.Printf("Error deleting file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
-                "    err = os.Remove(rsrc)",
+                "    info, err := os.Lstat(p)",
+                "    if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {",
+                '        fmt.Printf("Error deleting file: %s\\n", path)',
+                "        os.Exit(1)",
+                "    }",
+                "    err = os.Remove(p)",
                 "    if err != nil {",
                 '        fmt.Printf("Error deleting file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
                 "}",
                 "",
+                "func _meme_ensure_dir_seg(seg string) bool {",
+                "    err := os.Mkdir(seg, 0755)",
+                "    if err == nil {",
+                "        return true",
+                "    }",
+                "    if !os.IsExist(err) {",
+                "        return false",
+                "    }",
+                "    info, lerr := os.Lstat(seg)",
+                "    return lerr == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir()",
+                "}",
+                "",
                 "func _meme_create_directory(path string) {",
-                "    err := os.MkdirAll(strings.TrimSpace(path), 0755)",
-                "    if err != nil {",
+                "    p := strings.TrimSpace(path)",
+                "    if p == \"\" {",
+                "        return",
+                "    }",
+                "    if strings.IndexByte(p, 0) >= 0 || _meme_has_symlink_ancestor(p) {",
+                '        fmt.Printf("Error creating directory: %s\\n", path)',
+                "        os.Exit(1)",
+                "    }",
+                "    target := p",
+                "    for len(target) > 1 && target[len(target)-1] == '/' {",
+                "        target = target[:len(target)-1]",
+                "    }",
+                "    for i := 1; i < len(target); i++ {",
+                "        if target[i] == '/' && target[i-1] != '/' {",
+                "            if !_meme_ensure_dir_seg(target[:i]) {",
+                '                fmt.Printf("Error creating directory: %s\\n", path)',
+                "                os.Exit(1)",
+                "            }",
+                "        }",
+                "    }",
+                "    if !_meme_ensure_dir_seg(target) {",
                 '        fmt.Printf("Error creating directory: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
@@ -2582,10 +2696,201 @@ def generate_go(ir: ProgramIR) -> str:
             ]
         )
 
+    if gen.uses_run_command or gen.uses_run_interactive:
+        gen.uses_exec = True
+        gen.uses_strings = True
+        gen.uses_syscall = True
+        helpers.extend(
+            [
+                "func _meme_valid_argv(argv []string) bool {",
+                '    if len(argv) == 0 || argv[0] == "" {',
+                "        return false",
+                "    }",
+                "    for _, a := range argv {",
+                "        if strings.IndexByte(a, 0) >= 0 {",
+                "            return false",
+                "        }",
+                "    }",
+                "    return true",
+                "}",
+                "",
+                "func _meme_spawn_exit_code(err error) (int64, bool) {",
+                "    if err == nil {",
+                "        return 0, true",
+                "    }",
+                "    if ee, ok := err.(*exec.ExitError); ok {",
+                "        if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {",
+                "            return 128 + int64(ws.Signal()), true",
+                "        }",
+                "        return int64(ee.ExitCode()), true",
+                "    }",
+                "    return 0, false",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_run_command:
+        gen.uses_bytes = True
+        pr_type = _go_ident("ProcessResult")
+        pr_ec = _go_ident("exit_code")
+        pr_out = _go_ident("stdout")
+        pr_err = _go_ident("stderr")
+        helpers.extend(
+            [
+                f"func _meme_run_command(argv []string) *{pr_type} {{",
+                "    if !_meme_valid_argv(argv) {",
+                "        return nil",
+                "    }",
+                "    cmd := exec.Command(argv[0], argv[1:]...)",
+                "    var outBuf, errBuf bytes.Buffer",
+                "    cmd.Stdout = &outBuf",
+                "    cmd.Stderr = &errBuf",
+                "    err := cmd.Run()",
+                "    code, ok := _meme_spawn_exit_code(err)",
+                "    if !ok {",
+                "        return nil",
+                "    }",
+                f"    return &{pr_type}{{",
+                f"        {pr_ec}: code,",
+                f"        {pr_out}: outBuf.String(),",
+                f"        {pr_err}: errBuf.String(),",
+                "    }",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_run_interactive:
+        gen.uses_os = True
+        helpers.extend(
+            [
+                "func _meme_run_interactive(argv []string) *int64 {",
+                "    if !_meme_valid_argv(argv) {",
+                "        return nil",
+                "    }",
+                "    _ = os.Stdout.Sync()",
+                "    _ = os.Stderr.Sync()",
+                "    cmd := exec.Command(argv[0], argv[1:]...)",
+                "    cmd.Stdin = os.Stdin",
+                "    cmd.Stdout = os.Stdout",
+                "    cmd.Stderr = os.Stderr",
+                "    err := cmd.Run()",
+                "    code, ok := _meme_spawn_exit_code(err)",
+                "    if !ok {",
+                "        return nil",
+                "    }",
+                "    return &code",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_current_dir:
+        gen.uses_os = True
+        gen.uses_fmt = True
+        helpers.extend(
+            [
+                "func _meme_current_dir() string {",
+                "    d, err := os.Getwd()",
+                "    if err != nil {",
+                '        fmt.Println("Error getting current directory")',
+                "        os.Exit(1)",
+                "    }",
+                "    return d",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_change_dir:
+        gen.uses_os = True
+        gen.uses_fmt = True
+        gen.uses_strings = True
+        helpers.extend(
+            [
+                "func _meme_try_change_dir(path string) bool {",
+                "    p := strings.TrimSpace(path)",
+                '    if p == "" || strings.IndexByte(p, 0) >= 0 {',
+                "        return false",
+                "    }",
+                "    return os.Chdir(p) == nil",
+                "}",
+                "",
+                "func _meme_change_dir(path string) {",
+                "    if !_meme_try_change_dir(path) {",
+                '        fmt.Printf("Error changing directory: %s\\n", path)',
+                "        os.Exit(1)",
+                "    }",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_set_env_var:
+        gen.uses_os = True
+        gen.uses_fmt = True
+        gen.uses_strings = True
+        helpers.extend(
+            [
+                "func _meme_set_env_var(name string, val string) {",
+                '    if name == "" || strings.Contains(name, "=") || strings.IndexByte(name, 0) >= 0 || strings.IndexByte(val, 0) >= 0 {',
+                '        fmt.Printf("Error setting environment variable: %s\\n", name)',
+                "        os.Exit(1)",
+                "    }",
+                "    if err := os.Setenv(name, val); err != nil {",
+                '        fmt.Printf("Error setting environment variable: %s\\n", name)',
+                "        os.Exit(1)",
+                "    }",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_read_line_opt or gen.uses_input_helpers:
+        gen.uses_os = True
+        gen.uses_fmt = True
+        gen.uses_strings = True
+        helpers.extend(
+            [
+                "func _meme_read_line_opt(prompt string) *string {",
+                '    q := strings.TrimSpace(strings.ToLower(os.Getenv("MEME_QUIET_PROMPTS")))',
+                '    quiet := q == "1" || q == "true" || q == "yes"',
+                '    if prompt != "" && !quiet {',
+                "        fmt.Print(prompt)",
+                "    }",
+                "    var buf []byte",
+                "    var b [1]byte",
+                "    for {",
+                "        n, err := os.Stdin.Read(b[:])",
+                "        if n > 0 {",
+                "            buf = append(buf, b[0])",
+                "            if b[0] == '\\n' {",
+                "                break",
+                "            }",
+                "        }",
+                "        if err != nil || n == 0 {",
+                "            break",
+                "        }",
+                "    }",
+                "    if len(buf) == 0 {",
+                "        return nil",
+                "    }",
+                "    if buf[len(buf)-1] == '\\n' {",
+                "        buf = buf[:len(buf)-1]",
+                "    }",
+                "    if len(buf) > 0 && buf[len(buf)-1] == '\\r' {",
+                "        buf = buf[:len(buf)-1]",
+                "    }",
+                "    s := string(buf)",
+                "    return &s",
+                "}",
+                "",
+            ]
+        )
+
     # Collect required imports in sorted order
     imports: list[str] = []
-    if gen.uses_bufio:
-        imports.append('"bufio"')
     if gen.uses_bytes:
         imports.append('"bytes"')
     if gen.uses_sha256:
@@ -2593,6 +2898,8 @@ def generate_go(ir: ProgramIR) -> str:
         gen.uses_fmt = True
     if gen.uses_json:
         imports.append('"encoding/json"')
+    if gen.uses_errors:
+        imports.append('"errors"')
     if gen.uses_fmt:
         imports.append('"fmt"')
     if gen.uses_math:
@@ -2601,6 +2908,8 @@ def generate_go(ir: ProgramIR) -> str:
         imports.append('"math/rand/v2"')
     if gen.uses_os:
         imports.append('"os"')
+    if gen.uses_exec:
+        imports.append('"os/exec"')
     if gen.uses_filepath:
         imports.append('"path/filepath"')
     if gen.uses_reflect:

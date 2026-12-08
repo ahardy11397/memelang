@@ -23,9 +23,11 @@ from memelang.codegen.base import (
     _map_types_of,
     _set_types_of,
     escape_str,
+    used_builtin_records,
     validate_ident,
 )
 from memelang.ir.canonical import format_expr
+from memelang.ir.walk import iter_child_exprs, iter_stmt_bodies
 from memelang.ir.schema import (
     AppendFileStmt,
     ArgAtExpr,
@@ -36,12 +38,14 @@ from memelang.ir.schema import (
     BreakStmt,
     CallExpr,
     CallStmt,
+    ChangeDirStmt,
     CharacterOfExpr,
     ClampCollectionStmt,
     CompoundAssignStmt,
     ContinueStmt,
     CopyFileStmt,
     CreateDirectoryStmt,
+    CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
     EnvVarExpr,
@@ -75,6 +79,7 @@ from memelang.ir.schema import (
     EmptySetExpr,
     SetAddStmt,
     SetContainsExpr,
+    SetEnvVarStmt,
     SetLengthExpr,
     SetRemoveStmt,
     MapEntry,
@@ -103,6 +108,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadLineOptExpr,
     RecordDefStmt,
     RecordFieldDef,
     RecordFieldExpr,
@@ -111,6 +117,8 @@ from memelang.ir.schema import (
     RecordSetFieldStmt,
     RenameFileStmt,
     ReturnStmt,
+    RunCommandExpr,
+    RunInteractiveExpr,
     Sha256Expr,
     SortCollectionStmt,
     StrContainsExpr,
@@ -129,6 +137,7 @@ from memelang.ir.schema import (
     SwitchCase,
     SwitchStmt,
     TestBlockStmt,
+    TryChangeDirExpr,
     UnaryOpExpr,
     VarDeclStmt,
     VarRefExpr,
@@ -146,6 +155,8 @@ _C_KEYWORDS = {
     "_Atomic", "_Bool", "_Complex", "_Generic", "_Imaginary", "_Noreturn",
     "_Static_assert", "_Thread_local", "main", "stdin", "stdout", "stderr",
     "exit", "free", "malloc", "realloc", "calloc", "abs", "div", "rand",
+    "read", "write", "remove", "rename", "open", "close", "stat", "time",
+    "index", "link", "unlink", "signal", "printf", "puts", "strlen", "strcmp",
 }
 
 
@@ -194,8 +205,6 @@ def _collect_types_from_expr(expr: IRExpr, out: set[str]) -> None:
     if isinstance(expr, ListLiteralExpr):
         out.add(f"List<{expr.element_type}>")
         out.add(expr.element_type)
-        for e in expr.elements:
-            _collect_types_from_expr(e, out)
     elif isinstance(expr, EmptySetExpr):
         out.add(f"Set<{expr.element_type}>")
         out.add(expr.element_type)
@@ -203,118 +212,57 @@ def _collect_types_from_expr(expr: IRExpr, out: set[str]) -> None:
         out.add(f"Map<{expr.key_type}, {expr.value_type}>")
         out.add(expr.key_type)
         out.add(expr.value_type)
-        for entry in expr.entries:
-            _collect_types_from_expr(entry.key, out)
-            _collect_types_from_expr(entry.value, out)
     elif isinstance(expr, ReadJsonListExpr):
         out.add(f"List<{expr.element_type}>")
         out.add(expr.element_type)
         if expr.default_val is not None:
             out.add(f"Optional<List<{expr.element_type}>>")
-            _collect_types_from_expr(expr.default_val, out)
-        _collect_types_from_expr(expr.filepath, out)
-    elif isinstance(expr, StringSplitExpr):
+    elif isinstance(expr, (StringSplitExpr, ListFilesExpr)):
         out.add("List<String>")
         out.add("String")
-        _collect_types_from_expr(expr.target, out)
-        _collect_types_from_expr(expr.separator, out)
-    elif isinstance(expr, BinaryOpExpr):
-        _collect_types_from_expr(expr.left, out)
-        _collect_types_from_expr(expr.right, out)
-    elif isinstance(expr, UnaryOpExpr):
-        _collect_types_from_expr(expr.operand, out)
-    elif isinstance(expr, CallExpr):
-        for a in expr.args:
-            _collect_types_from_expr(a, out)
-    elif isinstance(expr, ListIndexExpr):
-        _collect_types_from_expr(expr.target, out)
-        _collect_types_from_expr(expr.index, out)
-    elif isinstance(expr, ListLengthExpr):
-        _collect_types_from_expr(expr.target, out)
     elif isinstance(expr, RecordLiteralExpr):
         out.add(expr.record_name)
-        for f in expr.fields:
-            _collect_types_from_expr(f.value, out)
-    elif isinstance(expr, RecordFieldExpr):
-        _collect_types_from_expr(expr.target, out)
-    elif isinstance(expr, MapGetExpr):
-        _collect_types_from_expr(expr.target, out)
-        _collect_types_from_expr(expr.key, out)
-        if expr.default_val is not None:
-            _collect_types_from_expr(expr.default_val, out)
-    elif isinstance(expr, MapHasKeyExpr):
-        _collect_types_from_expr(expr.target, out)
-        _collect_types_from_expr(expr.key, out)
-    elif isinstance(expr, OptionalWrapExpr):
-        _collect_types_from_expr(expr.value, out)
-    elif isinstance(expr, OptionalIsNothingExpr):
-        _collect_types_from_expr(expr.target, out)
-    elif isinstance(expr, OptionalUnwrapExpr):
-        _collect_types_from_expr(expr.target, out)
-    elif isinstance(expr, (OptionalUnwrapOrDefaultExpr, ParseIntOrDefaultExpr)):
-        _collect_types_from_expr(expr.target, out)
-        _collect_types_from_expr(expr.default_val, out)
-    elif isinstance(expr, ListFilesExpr):
-        out.add("List<String>")
-        _collect_types_from_expr(expr.path, out)
     elif isinstance(expr, ReadJsonRecordExpr):
         out.add(f"Optional<{expr.record_name}>")
         out.add(expr.record_name)
-        _collect_types_from_expr(expr.filepath, out)
-        if expr.default_val is not None:
-            _collect_types_from_expr(expr.default_val, out)
     elif isinstance(expr, ReadJsonRecordsExpr):
         out.add(f"List<{expr.record_name}>")
         out.add(f"Optional<List<{expr.record_name}>>")
         out.add(f"Optional<{expr.record_name}>")
         out.add(expr.record_name)
-        _collect_types_from_expr(expr.filepath, out)
-        if expr.default_val is not None:
-            _collect_types_from_expr(expr.default_val, out)
     elif isinstance(expr, CurrentEpochExpr):
         out.add("Int")
-    elif isinstance(expr, EnvVarExpr):
+    elif isinstance(expr, RunCommandExpr):
+        out.add("ProcessResult")
+        out.add("Optional<ProcessResult>")
+        out.add("List<String>")
+    elif isinstance(expr, RunInteractiveExpr):
+        out.add("Optional<Int>")
+        out.add("List<String>")
+    elif isinstance(expr, CurrentDirExpr):
+        out.add("String")
+    elif isinstance(expr, TryChangeDirExpr):
+        out.add("Bool")
+    elif isinstance(expr, (ReadLineOptExpr, ReadInputExpr, EnvVarExpr)):
         out.add("String")
         out.add("Optional<String>")
-        _collect_types_from_expr(expr.var_name, out)
-        if expr.default_val is not None:
-            _collect_types_from_expr(expr.default_val, out)
     elif isinstance(expr, ReadFileLinesExpr):
         out.add("List<String>")
         out.add("String")
+        out.add("Optional<String>")
         if expr.default_val is not None:
             out.add("Optional<List<String>>")
-            _collect_types_from_expr(expr.default_val, out)
-        _collect_types_from_expr(expr.filepath, out)
     elif isinstance(expr, ReadFileStringExpr):
         out.add("String")
         if expr.default_val is not None:
             out.add("Optional<String>")
-            _collect_types_from_expr(expr.default_val, out)
-        _collect_types_from_expr(expr.filepath, out)
-    elif isinstance(expr, (StringLengthExpr, StringSliceExpr, StringReplaceExpr,
-                           StringUpperExpr, StringLowerExpr, StringTrimExpr,
-                           StringJoinExpr, StringIndexOfExpr, StringCharAtExpr,
-                           StrEndsWithExpr, StrStartsWithExpr, StrContainsExpr,
-                           FileExistsExpr, ParseIntExpr, FormatIntExpr,
-                           FormatFloatExpr,
-                           IsDigitExpr, IsLetterExpr, IsUpperExpr, IsLowerExpr, Sha256Expr)):
-        for attr in ("target", "substring", "prefix", "suffix", "old", "new",
-                     "start", "end", "filepath", "index", "separator", "items", "decimals"):
-            if hasattr(expr, attr):
-                val = getattr(expr, attr)
-                if hasattr(val, "expr_type"):
-                    _collect_types_from_expr(val, out)
+    for child in iter_child_exprs(expr):
+        _collect_types_from_expr(child, out)
 
 
 def _collect_types_from_stmt(stmt: IRStatement, out: set[str]) -> None:
     if isinstance(stmt, VarDeclStmt):
         out.add(stmt.var_type)
-        _collect_types_from_expr(stmt.value, out)
-    elif isinstance(stmt, AssignStmt):
-        _collect_types_from_expr(stmt.value, out)
-    elif isinstance(stmt, CompoundAssignStmt):
-        _collect_types_from_expr(stmt.value, out)
     elif isinstance(stmt, RecordDefStmt):
         out.add(stmt.name)
         for f in stmt.fields:
@@ -323,85 +271,11 @@ def _collect_types_from_stmt(stmt: IRStatement, out: set[str]) -> None:
         out.add(stmt.return_type)
         for p in stmt.params:
             out.add(p.param_type)
-        for s in stmt.body:
+    for expr in iter_child_exprs(stmt):
+        _collect_types_from_expr(expr, out)
+    for body in iter_stmt_bodies(stmt):
+        for s in body:
             _collect_types_from_stmt(s, out)
-    elif isinstance(stmt, IfStmt):
-        _collect_types_from_expr(stmt.condition, out)
-        for s in stmt.then_body:
-            _collect_types_from_stmt(s, out)
-        for s in stmt.else_body:
-            _collect_types_from_stmt(s, out)
-    elif isinstance(stmt, SwitchStmt):
-        _collect_types_from_expr(stmt.target, out)
-        for c in stmt.cases:
-            _collect_types_from_expr(c.value, out)
-            for s in c.body:
-                _collect_types_from_stmt(s, out)
-        for s in stmt.default_body:
-            _collect_types_from_stmt(s, out)
-    elif isinstance(stmt, ForEachStmt):
-        if stmt.collection_expr is not None:
-            _collect_types_from_expr(stmt.collection_expr, out)
-        for s in stmt.body:
-            _collect_types_from_stmt(s, out)
-    elif isinstance(stmt, ForRangeStmt):
-        _collect_types_from_expr(stmt.start, out)
-        _collect_types_from_expr(stmt.end, out)
-        for s in stmt.body:
-            _collect_types_from_stmt(s, out)
-    elif isinstance(stmt, WhileStmt):
-        _collect_types_from_expr(stmt.condition, out)
-        for s in stmt.body:
-            _collect_types_from_stmt(s, out)
-    elif isinstance(stmt, (PrintStmt, PrintErrorStmt)):
-        for e in stmt.expressions:
-            _collect_types_from_expr(e, out)
-    elif isinstance(stmt, ReturnStmt):
-        if stmt.value is not None:
-            _collect_types_from_expr(stmt.value, out)
-    elif isinstance(stmt, FailStmt):
-        _collect_types_from_expr(stmt.message, out)
-    elif isinstance(stmt, ExitStmt):
-        _collect_types_from_expr(stmt.code, out)
-    elif isinstance(stmt, AssertStmt):
-        _collect_types_from_expr(stmt.condition, out)
-    elif isinstance(stmt, TestBlockStmt):
-        for s in stmt.body:
-            _collect_types_from_stmt(s, out)
-    elif isinstance(stmt, (ListAppendStmt, ListInsertStmt, ListSetIndexStmt)):
-        _collect_types_from_expr(stmt.value, out)
-        if hasattr(stmt, "index"):
-            _collect_types_from_expr(stmt.index, out)
-    elif isinstance(stmt, ListRemoveStmt):
-        if stmt.index is not None:
-            _collect_types_from_expr(stmt.index, out)
-    elif isinstance(stmt, ClampCollectionStmt):
-        _collect_types_from_expr(stmt.min_val, out)
-        _collect_types_from_expr(stmt.max_val, out)
-    elif isinstance(stmt, FilterCollectionStmt):
-        _collect_types_from_expr(stmt.predicate, out)
-    elif isinstance(stmt, RecordSetFieldStmt):
-        _collect_types_from_expr(stmt.value, out)
-    elif isinstance(stmt, MapSetStmt):
-        _collect_types_from_expr(stmt.key, out)
-        _collect_types_from_expr(stmt.value, out)
-    elif isinstance(stmt, (WriteFileStmt, AppendFileStmt)):
-        _collect_types_from_expr(stmt.filepath, out)
-        _collect_types_from_expr(stmt.content, out)
-    elif isinstance(stmt, WriteJsonStmt):
-        _collect_types_from_expr(stmt.target, out)
-        _collect_types_from_expr(stmt.filepath, out)
-    elif isinstance(stmt, (CopyFileStmt, MoveFileStmt)):
-        _collect_types_from_expr(stmt.src, out)
-        _collect_types_from_expr(stmt.dst, out)
-    elif isinstance(stmt, RenameFileStmt):
-        _collect_types_from_expr(stmt.path, out)
-        _collect_types_from_expr(stmt.new_name, out)
-    elif isinstance(stmt, (DeleteFileStmt, CreateDirectoryStmt)):
-        _collect_types_from_expr(stmt.path, out)
-    elif isinstance(stmt, CallStmt):
-        for a in stmt.args:
-            _collect_types_from_expr(a, out)
 
 
 class _CGen(BaseGen):
@@ -411,7 +285,6 @@ class _CGen(BaseGen):
         self.uses_str_helpers = False
         self.uses_json_io = False
         self.uses_file_io = False
-        self.uses_file_io_opt = False
         self.uses_read_file_string_opt = False
         self.uses_read_file_lines_opt = False
         self.uses_json_list_opt = False
@@ -421,6 +294,7 @@ class _CGen(BaseGen):
         self.uses_int_div = False
         self.uses_int_mod = False
         self._match_counter = 0
+        self._tmp_counter = 0
         self.func_returns: dict[str, MemeType] = {}
         self.func_params: dict[str, list[FuncParam]] = {}
         self.records: dict[str, dict[str, MemeType]] = {}
@@ -429,9 +303,19 @@ class _CGen(BaseGen):
         self.uses_env_or = False
         self.uses_json_records = False
         self.uses_json_write = False
+        self.uses_run_command = False
+        self.uses_run_interactive = False
+        self.uses_current_dir = False
+        self.uses_change_dir = False
+        self.uses_set_env_var = False
+        self.uses_read_line_opt = False
         self.json_records_read: set[str] = set()
         self.json_record_lists_read: set[str] = set()
         self.json_records_write: set[str] = set()
+
+    def _next_tmp(self) -> int:
+        self._tmp_counter += 1
+        return self._tmp_counter
 
     def _maybe_copy_val(self, val: str, t: str) -> str:
         if t.startswith("List<") and t.endswith(">"):
@@ -669,7 +553,6 @@ class _CGen(BaseGen):
             return f"_meme_str_slice({tgt}, {start}, {end})"
 
         if isinstance(expr, ParseIntExpr):
-            self.uses_input_helpers = True
             self.uses_str_helpers = True
             return f"_meme_parse_int({self.gen_expr(expr.target, scope)})"
 
@@ -677,7 +560,8 @@ class _CGen(BaseGen):
             self.uses_str_helpers = True
             tgt = self.gen_expr(expr.target, scope)
             dflt = self.gen_expr(expr.default_val, scope)
-            return f"__extension__ ({{ int64_t _val; _meme_try_parse_int({tgt}, &_val) ? _val : ({dflt}); }})"
+            vname = f"_meme_val_{self._next_tmp()}"
+            return f"__extension__ ({{ int64_t {vname} = 0; _meme_try_parse_int({tgt}, &{vname}) ? {vname} : ({dflt}); }})"
 
         if isinstance(expr, IsDigitExpr):
             tgt = self.gen_expr(expr.target, scope)
@@ -734,6 +618,8 @@ class _CGen(BaseGen):
             return f"_meme_env_var({v})"
 
         if isinstance(expr, ReadJsonListExpr):
+            if expr.element_type not in ("Int", "Float", "String", "Bool"):
+                raise ValueError(f"Unsupported ReadJsonList element type: {expr.element_type!r}")
             self.uses_str_helpers = True
             self.uses_json_io = True
             el_t = expr.element_type
@@ -780,7 +666,6 @@ class _CGen(BaseGen):
             self.uses_file_io = True
             p = self.gen_expr(expr.filepath, scope)
             if expr.default_val is not None:
-                self.uses_file_io_opt = True
                 self.uses_read_file_string_opt = True
                 if not isinstance(expr.default_val, OptionalNoneExpr):
                     d = self.gen_expr(expr.default_val, scope, "String")
@@ -793,7 +678,6 @@ class _CGen(BaseGen):
             self.uses_file_io = True
             p = self.gen_expr(expr.filepath, scope)
             if expr.default_val is not None:
-                self.uses_file_io_opt = True
                 self.uses_read_file_lines_opt = True
                 self.uses_read_file_string_opt = True
                 if not isinstance(expr.default_val, OptionalNoneExpr):
@@ -910,13 +794,41 @@ class _CGen(BaseGen):
         if isinstance(expr, OptionalUnwrapOrDefaultExpr):
             tgt_t = self.infer_type(expr.target, scope)
             inner_t = tgt_t[9:-1] if tgt_t.startswith("Optional<") else "Int"
+            c_opt_t = _c_type(tgt_t)
             tgt = self.gen_expr(expr.target, scope)
             def_val = self.gen_expr(expr.default_val, scope, inner_t)
+            oname = f"_meme_o_{self._next_tmp()}"
             if inner_t in self.records:
                 if isinstance(expr.default_val, VarRefExpr):
                     def_val = self._maybe_copy_val(def_val, inner_t)
-                return f"(({tgt}).present ? *({tgt}).value : ({def_val}))"
-            return f"(({tgt}).present ? ({tgt}).value : ({def_val}))"
+                return f"__extension__ ({{ {c_opt_t} {oname} = ({tgt}); {oname}.present ? *({oname}.value) : ({def_val}); }})"
+            return f"__extension__ ({{ {c_opt_t} {oname} = ({tgt}); {oname}.present ? {oname}.value : ({def_val}); }})"
+
+        if isinstance(expr, RunCommandExpr):
+            self.uses_run_command = True
+            return f"_meme_run_command({self.gen_expr(expr.argv, scope, 'List<String>')})"
+
+        if isinstance(expr, RunInteractiveExpr):
+            self.uses_run_interactive = True
+            return f"_meme_run_interactive({self.gen_expr(expr.argv, scope, 'List<String>')})"
+
+        if isinstance(expr, CurrentDirExpr):
+            self.uses_current_dir = True
+            return "_meme_current_dir()"
+
+        if isinstance(expr, TryChangeDirExpr):
+            self.uses_str_helpers = True
+            self.uses_change_dir = True
+            return f"_meme_try_change_dir({self.gen_expr(expr.path, scope, 'String')})"
+
+        if isinstance(expr, ReadLineOptExpr):
+            self.uses_read_line_opt = True
+            call = f"_meme_read_line_opt({_escape_c_str(expr.prompt)})"
+            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
+                d = self.gen_expr(expr.default_val, scope, "String")
+                tmp_o = f"_meme_o_{self._next_tmp()}"
+                return f"__extension__ ({{ meme_opt_String {tmp_o} = ({call}); {tmp_o}.present ? {tmp_o}.value : ({d}); }})"
+            return call
 
         raise NotImplementedError(f"Unsupported expression: {type(expr).__name__}")
 
@@ -1061,7 +973,7 @@ class _CGen(BaseGen):
             cond = self.gen_expr(stmt.condition, scope)
             line = stmt.source_line if stmt.source_line is not None else 1
             src_text = stmt.source_text if getattr(stmt, "source_text", None) else format_expr(stmt.condition)
-            escaped_src = json.dumps(src_text)
+            escaped_src = _escape_c_str(src_text)
             return [
                 f"{pad}if (!({cond})) {{",
                 f"{pad}    fprintf(stderr, \"ASSERT FAILED line %d: %s\\n\", {line}, {escaped_src});",
@@ -1366,6 +1278,18 @@ class _CGen(BaseGen):
             self.uses_file_io = True
             path = self.gen_expr(stmt.path, scope)
             return [f"{pad}_meme_create_directory({path});"]
+
+        if isinstance(stmt, ChangeDirStmt):
+            self.uses_str_helpers = True
+            self.uses_change_dir = True
+            path = self.gen_expr(stmt.path, scope, "String")
+            return [f"{pad}_meme_change_dir({path});"]
+
+        if isinstance(stmt, SetEnvVarStmt):
+            self.uses_set_env_var = True
+            vn = self.gen_expr(stmt.var_name, scope, "String")
+            val = self.gen_expr(stmt.value, scope, "String")
+            return [f"{pad}_meme_set_env_var({vn}, {val});"]
 
         if isinstance(stmt, CallStmt):
             param_types = [p.param_type for p in self.func_params.get(stmt.func_name, [])]
@@ -2777,6 +2701,7 @@ def _emit_c_json_record_reader(r_name: str, fields: dict[str, MemeType], records
         "    if (!_jv || _jv->kind != _MEME_J_OBJ) return false;",
     ]
     for fname, ftype in fields.items():
+        validate_ident(fname)
         fn_str = json.dumps(fname)
         f_ident = _c_ident(fname)
         lines.append(f"    const _MemeJV* _f_{fname} = _meme_jv_find_field(_jv, {fn_str});")
@@ -2887,7 +2812,7 @@ def generate_c(ir: ProgramIR) -> str:
     test_blocks: list[TestBlockStmt] = []
     main_stmts: list[IRStatement] = []
 
-    all_stmts = [*ir.imported_definitions, *ir.statements]
+    all_stmts = [*used_builtin_records(ir), *ir.imported_definitions, *ir.statements]
     for stmt in all_stmts:
         if isinstance(stmt, RecordDefStmt):
             gen.records[stmt.name] = {f.name: f.field_type for f in stmt.fields}
@@ -2962,7 +2887,7 @@ def generate_c(ir: ProgramIR) -> str:
 
     list_elem_types.sort(key=lambda x: (x.count("<"), len(x)))
 
-    # Standard headers
+    # Standard headers (process headers gated after fn_blocks/main_lines run)
     headers: list[str] = [
         "// Generated by Memelang C Backend (C11 standard)",
         "// Leaks are acceptable for CLI-lifetime execution; all helpers are bounds-checked.",
@@ -3009,6 +2934,7 @@ def generate_c(ir: ProgramIR) -> str:
         "    sb.cap = 64;",
         "    sb.len = 0;",
         "    sb.data = (char*)malloc(sb.cap);",
+        "    if (!sb.data) { printf(\"Error: out of memory\\n\"); exit(1); }",
         "    sb.data[0] = '\\0';",
         "    return sb;",
         "}",
@@ -3016,9 +2942,20 @@ def generate_c(ir: ProgramIR) -> str:
         "static inline void _meme_sb_append(_MemeSB* sb, const char* s) {",
         "    if (!s) return;",
         "    size_t slen = strlen(s);",
-        "    if (sb->len + slen + 1 > sb->cap) {",
-        "        sb->cap = (sb->len + slen + 1) * 2;",
-        "        sb->data = (char*)realloc(sb->data, sb->cap);",
+        "    if (slen > SIZE_MAX - 1 - sb->len) {",
+        "        printf(\"Error: out of memory\\n\");",
+        "        exit(1);",
+        "    }",
+        "    size_t needed = sb->len + slen + 1;",
+        "    if (needed > sb->cap) {",
+        "        size_t ncap = (needed <= SIZE_MAX / 2) ? (needed * 2) : needed;",
+        "        char* nb = (char*)realloc(sb->data, ncap);",
+        "        if (!nb) {",
+        "            printf(\"Error: out of memory\\n\");",
+        "            exit(1);",
+        "        }",
+        "        sb->data = nb;",
+        "        sb->cap = ncap;",
         "    }",
         "    memcpy(sb->data + sb->len, s, slen);",
         "    sb->len += slen;",
@@ -3026,9 +2963,21 @@ def generate_c(ir: ProgramIR) -> str:
         "}",
         "",
         "static inline void _meme_sb_append_char(_MemeSB* sb, char c) {",
-        "    if (sb->len + 2 > sb->cap) {",
-        "        sb->cap = (sb->cap + 2) * 2;",
-        "        sb->data = (char*)realloc(sb->data, sb->cap);",
+        "    if (sb->len > SIZE_MAX - 2) {",
+        "        printf(\"Error: out of memory\\n\");",
+        "        exit(1);",
+        "    }",
+        "    size_t needed = sb->len + 2;",
+        "    if (needed > sb->cap) {",
+        "        size_t ncap = (sb->cap <= SIZE_MAX / 2) ? (sb->cap * 2) : SIZE_MAX;",
+        "        if (ncap < needed) ncap = needed;",
+        "        char* nb = (char*)realloc(sb->data, ncap);",
+        "        if (!nb) {",
+        "            printf(\"Error: out of memory\\n\");",
+        "            exit(1);",
+        "        }",
+        "        sb->data = nb;",
+        "        sb->cap = ncap;",
         "    }",
         "    sb->data[sb->len++] = c;",
         "    sb->data[sb->len] = '\\0';",
@@ -3105,6 +3054,7 @@ def generate_c(ir: ProgramIR) -> str:
         "    while (b > a && isspace((unsigned char)s[b - 1])) b--;",
         "    size_t len = b - a;",
         "    char* res = (char*)malloc(len + 1);",
+        "    if (!res) { printf(\"Error: out of memory\\n\"); exit(1); }",
         "    memcpy(res, s + a, len);",
         "    res[len] = '\\0';",
         "    return res;",
@@ -3425,6 +3375,26 @@ def generate_c(ir: ProgramIR) -> str:
 
     # File I/O helpers
     file_helpers = [
+        "static inline bool _meme_has_symlink_ancestor(const char* p) {",
+        "    if (!p || p[0] == '\\0') return false;",
+        "    size_t plen = strlen(p);",
+        "    char* buf = (char*)malloc(plen + 1);",
+        "    if (!buf) { printf(\"Error: out of memory\\n\"); exit(1); }",
+        "    memcpy(buf, p, plen + 1);",
+        "    for (size_t i = 1; i < plen; i++) {",
+        "        if (buf[i] == '/' && buf[i - 1] != '/') {",
+        "            buf[i] = '\\0';",
+        "            struct stat lst;",
+        "            if (lstat(buf, &lst) == 0 && S_ISLNK(lst.st_mode)) {",
+        "                free(buf);",
+        "                return true;",
+        "            }",
+        "            buf[i] = '/';",
+        "        }",
+        "    }",
+        "    free(buf);",
+        "    return false;",
+        "}",
         "static inline const char* _meme_resolve_path(const char* path) {",
         "    const char* p = _meme_trim(path);",
         "    struct stat st;",
@@ -3433,8 +3403,10 @@ def generate_c(ir: ProgramIR) -> str:
         "    if (sd) {",
         "        const char* sds = _meme_trim(sd);",
         "        if (strlen(sds) > 0) {",
-        "            char* cand = (char*)malloc(strlen(sds) + strlen(p) + 2);",
-        "            sprintf(cand, \"%s/%s\", sds, p);",
+        "            size_t ccap = strlen(sds) + strlen(p) + 2;",
+        "            char* cand = (char*)malloc(ccap);",
+        "            if (!cand) { printf(\"Error: out of memory\\n\"); exit(1); }",
+        "            snprintf(cand, ccap, \"%s/%s\", sds, p);",
         "            if (stat(cand, &st) == 0) return cand;",
         "        }",
         "    }",
@@ -3446,70 +3418,80 @@ def generate_c(ir: ProgramIR) -> str:
         "    if (stat(rp, &st) != 0) return false;",
         "    return S_ISREG(st.st_mode);",
         "}",
-        "static inline const char* _meme_read_file_string(const char* path) {",
+        "static inline bool _meme_try_read_file_string(const char* path, char** out) {",
+        "    *out = NULL;",
         "    const char* rp = _meme_resolve_path(path);",
+        "    int fd = open(rp, O_RDONLY | O_NONBLOCK);",
+        "    if (fd < 0) return false;",
         "    struct stat st;",
-        "    if (stat(rp, &st) != 0 || !S_ISREG(st.st_mode)) {",
-        "        printf(\"Error reading file: %s\\n\", path);",
-        "        exit(1);",
+        "    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {",
+        "        close(fd);",
+        "        return false;",
         "    }",
-        "    FILE* f = fopen(rp, \"rb\");",
-        "    if (!f) {",
-        "        printf(\"Error reading file: %s\\n\", path);",
-        "        exit(1);",
-        "    }",
+        "    int fl = fcntl(fd, F_GETFL, 0);",
+        "    if (fl >= 0) fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);",
         "    if (st.st_size < 0 || (uint64_t)st.st_size >= (uint64_t)SIZE_MAX) {",
-        "        fclose(f);",
-        "        printf(\"Error reading file: %s\\n\", path);",
-        "        exit(1);",
+        "        close(fd);",
+        "        return false;",
+        "    }",
+        "    FILE* f = fdopen(fd, \"rb\");",
+        "    if (!f) {",
+        "        close(fd);",
+        "        return false;",
         "    }",
         "    size_t sz = (size_t)st.st_size;",
         "    char* buf = (char*)malloc(sz + 1);",
         "    if (!buf) {",
         "        fclose(f);",
-        "        printf(\"Error reading file: %s\\n\", path);",
-        "        exit(1);",
+        "        return false;",
         "    }",
         "    size_t n = fread(buf, 1, sz, f);",
+        "    int rerr = ferror(f);",
         "    fclose(f);",
+        "    if (rerr) {",
+        "        free(buf);",
+        "        return false;",
+        "    }",
         "    buf[n] = '\\0';",
+        "    *out = buf;",
+        "    return true;",
+        "}",
+        "static inline const char* _meme_read_file_string(const char* path) {",
+        "    char* buf = NULL;",
+        "    if (!_meme_try_read_file_string(path, &buf)) {",
+        "        printf(\"Error reading file: %s\\n\", path ? path : \"\");",
+        "        exit(1);",
+        "    }",
         "    return buf;",
         "}",
-        "static unsigned long _meme_tmp_seq = 0;",
         "static inline void _meme_write_file(const char* path, const char* content) {",
         "    const char* p = _meme_trim(path);",
-        "    if (!p || p[0] == '\\0') {",
-        "        printf(\"Error writing file: %s\\n\", path);",
+        "    size_t p_len = strlen(p);",
+        "    if (!p || p[0] == '\\0' || p[p_len - 1] == '/' || _meme_has_symlink_ancestor(p)) {",
+        "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "    struct stat lst;",
         "    if (lstat(p, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) {",
-        "        printf(\"Error writing file: %s\\n\", path);",
+        "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "    const char* slash = strrchr(p, '/');",
         "    size_t dir_len = slash ? (size_t)(slash - p + 1) : 0;",
-        "    size_t p_len = strlen(p);",
-        "    char* tmp_path = (char*)malloc(p_len + 64);",
+        "    char* tmp_path = (char*)malloc(dir_len + 32);",
         "    if (!tmp_path) {",
-        "        printf(\"Error writing file: %s\\n\", path);",
+        "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
-        "    int fd = -1;",
-        "    for (int attempt = 0; attempt < 32; attempt++) {",
-        "        _meme_tmp_seq++;",
-        "        if (dir_len > 0) {",
-        "            memcpy(tmp_path, p, dir_len);",
-        "            snprintf(tmp_path + dir_len, p_len + 64 - dir_len, \".meme_tmp_%ld_%lu\", (long)getpid(), _meme_tmp_seq);",
-        "        } else {",
-        "            snprintf(tmp_path, p_len + 64, \".meme_tmp_%ld_%lu\", (long)getpid(), _meme_tmp_seq);",
-        "        }",
-        "        fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);",
-        "        if (fd >= 0 || errno != EEXIST) break;",
+        "    if (dir_len > 0) memcpy(tmp_path, p, dir_len);",
+        "    memcpy(tmp_path + dir_len, \".meme_tmp_XXXXXX\", 17);",
+        "    int fd = mkstemp(tmp_path);",
+        "    if (fd >= 0 && fchmod(fd, 0644) != 0) {",
+        "        close(fd); unlink(tmp_path); fd = -1;",
         "    }",
         "    if (fd < 0) {",
         "        free(tmp_path);",
-        "        printf(\"Error writing file: %s\\n\", path);",
+        "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "    if (content) {",
@@ -3522,7 +3504,7 @@ def generate_c(ir: ProgramIR) -> str:
         "                close(fd);",
         "                unlink(tmp_path);",
         "                free(tmp_path);",
-        "                printf(\"Error writing file: %s\\n\", path);",
+        "                printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "                exit(1);",
         "            }",
         "            off += (size_t)w;",
@@ -3531,39 +3513,48 @@ def generate_c(ir: ProgramIR) -> str:
         "    if (close(fd) != 0) {",
         "        unlink(tmp_path);",
         "        free(tmp_path);",
-        "        printf(\"Error writing file: %s\\n\", path);",
+        "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "    if (lstat(p, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) {",
         "        unlink(tmp_path);",
         "        free(tmp_path);",
-        "        printf(\"Error writing file: %s\\n\", path);",
+        "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "    if (rename(tmp_path, p) != 0) {",
         "        unlink(tmp_path);",
         "        free(tmp_path);",
-        "        printf(\"Error writing file: %s\\n\", path);",
+        "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "    free(tmp_path);",
         "}",
         "static inline void _meme_append_file(const char* path, const char* content) {",
         "    const char* p = _meme_trim(path);",
-        "    if (!p || p[0] == '\\0') {",
-        "        printf(\"Error writing file: %s\\n\", path);",
+        "    size_t p_len = strlen(p);",
+        "    if (!p || p[0] == '\\0' || p[p_len - 1] == '/' || _meme_has_symlink_ancestor(p)) {",
+        "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "    struct stat lst;",
         "    if (lstat(p, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) {",
-        "        printf(\"Error writing file: %s\\n\", path);",
+        "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
-        "    int fd = open(p, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0644);",
+        "    int fd = open(p, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK, 0644);",
         "    if (fd < 0) {",
-        "        printf(\"Error writing file: %s\\n\", path);",
+        "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
+        "    struct stat fst;",
+        "    if (fstat(fd, &fst) != 0 || !S_ISREG(fst.st_mode)) {",
+        "        close(fd);",
+        "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
+        "        exit(1);",
+        "    }",
+        "    int fl = fcntl(fd, F_GETFL, 0);",
+        "    if (fl >= 0) fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);",
         "    if (content) {",
         "        size_t len = strlen(content);",
         "        size_t off = 0;",
@@ -3572,63 +3563,66 @@ def generate_c(ir: ProgramIR) -> str:
         "            if (w <= 0) {",
         "                if (w < 0 && errno == EINTR) continue;",
         "                close(fd);",
-        "                printf(\"Error writing file: %s\\n\", path);",
+        "                printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "                exit(1);",
         "            }",
         "            off += (size_t)w;",
         "        }",
         "    }",
         "    if (close(fd) != 0) {",
-        "        printf(\"Error writing file: %s\\n\", path);",
+        "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "}",
         "static inline void _meme_copy_file_raw(const char* rsrc, const char* dst, const char* err_verb, const char* orig_src) {",
-        "    struct stat st;",
-        "    if (stat(rsrc, &st) != 0 || !S_ISREG(st.st_mode)) {",
-        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src);",
-        "        exit(1);",
-        "    }",
         "    const char* p = _meme_trim(dst);",
-        "    if (!p || p[0] == '\\0') {",
-        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src);",
+        "    size_t p_len = strlen(p);",
+        "    if (!p || p[0] == '\\0' || p[p_len - 1] == '/' || _meme_has_symlink_ancestor(p)) {",
+        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src ? orig_src : \"\");",
         "        exit(1);",
         "    }",
         "    struct stat lst;",
         "    if (lstat(p, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) {",
-        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src);",
+        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src ? orig_src : \"\");",
         "        exit(1);",
         "    }",
-        "    FILE* fin = fopen(rsrc, \"rb\");",
+        "    int fin_fd = open(rsrc, O_RDONLY | O_NONBLOCK);",
+        "    if (fin_fd < 0) {",
+        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src ? orig_src : \"\");",
+        "        exit(1);",
+        "    }",
+        "    struct stat st;",
+        "    if (fstat(fin_fd, &st) != 0 || !S_ISREG(st.st_mode)) {",
+        "        close(fin_fd);",
+        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src ? orig_src : \"\");",
+        "        exit(1);",
+        "    }",
+        "    int fl = fcntl(fin_fd, F_GETFL, 0);",
+        "    if (fl >= 0) fcntl(fin_fd, F_SETFL, fl & ~O_NONBLOCK);",
+        "    FILE* fin = fdopen(fin_fd, \"rb\");",
         "    if (!fin) {",
-        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src);",
+        "        close(fin_fd);",
+        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src ? orig_src : \"\");",
         "        exit(1);",
         "    }",
         "    const char* slash = strrchr(p, '/');",
         "    size_t dir_len = slash ? (size_t)(slash - p + 1) : 0;",
-        "    size_t p_len = strlen(p);",
-        "    char* tmp_path = (char*)malloc(p_len + 64);",
+        "    char* tmp_path = (char*)malloc(dir_len + 32);",
         "    if (!tmp_path) {",
         "        fclose(fin);",
-        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src);",
+        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src ? orig_src : \"\");",
         "        exit(1);",
         "    }",
-        "    int fd = -1;",
-        "    for (int attempt = 0; attempt < 32; attempt++) {",
-        "        _meme_tmp_seq++;",
-        "        if (dir_len > 0) {",
-        "            memcpy(tmp_path, p, dir_len);",
-        "            snprintf(tmp_path + dir_len, p_len + 64 - dir_len, \".meme_tmp_%ld_%lu\", (long)getpid(), _meme_tmp_seq);",
-        "        } else {",
-        "            snprintf(tmp_path, p_len + 64, \".meme_tmp_%ld_%lu\", (long)getpid(), _meme_tmp_seq);",
-        "        }",
-        "        fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);",
-        "        if (fd >= 0 || errno != EEXIST) break;",
+        "    if (dir_len > 0) memcpy(tmp_path, p, dir_len);",
+        "    memcpy(tmp_path + dir_len, \".meme_tmp_XXXXXX\", 17);",
+        "    int fd = mkstemp(tmp_path);",
+        "    if (fd >= 0 && fchmod(fd, 0644) != 0) {",
+        "        close(fd); unlink(tmp_path); fd = -1;",
         "    }",
         "    if (fd < 0) {",
         "        free(tmp_path);",
         "        fclose(fin);",
-        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src);",
+        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src ? orig_src : \"\");",
         "        exit(1);",
         "    }",
         "    char buf[8192];",
@@ -3640,7 +3634,7 @@ def generate_c(ir: ProgramIR) -> str:
         "            if (w <= 0) {",
         "                if (w < 0 && errno == EINTR) continue;",
         "                fclose(fin); close(fd); unlink(tmp_path); free(tmp_path);",
-        "                printf(\"Error %s file: %s\\n\", err_verb, orig_src);",
+        "                printf(\"Error %s file: %s\\n\", err_verb, orig_src ? orig_src : \"\");",
         "                exit(1);",
         "            }",
         "            off += (size_t)w;",
@@ -3650,17 +3644,17 @@ def generate_c(ir: ProgramIR) -> str:
         "    fclose(fin);",
         "    if (rerr || close(fd) != 0) {",
         "        unlink(tmp_path); free(tmp_path);",
-        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src);",
+        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src ? orig_src : \"\");",
         "        exit(1);",
         "    }",
         "    if (lstat(p, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) {",
         "        unlink(tmp_path); free(tmp_path);",
-        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src);",
+        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src ? orig_src : \"\");",
         "        exit(1);",
         "    }",
         "    if (rename(tmp_path, p) != 0) {",
         "        unlink(tmp_path); free(tmp_path);",
-        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src);",
+        "        printf(\"Error %s file: %s\\n\", err_verb, orig_src ? orig_src : \"\");",
         "        exit(1);",
         "    }",
         "    free(tmp_path);",
@@ -3670,37 +3664,55 @@ def generate_c(ir: ProgramIR) -> str:
         "}",
         "static inline void _meme_move_file(const char* src, const char* dst) {",
         "    const char* rsrc = _meme_trim(src);",
+        "    if (!rsrc || rsrc[0] == '\\0' || _meme_has_symlink_ancestor(rsrc)) {",
+        "        printf(\"Error moving file: %s\\n\", src ? src : \"\");",
+        "        exit(1);",
+        "    }",
         "    struct stat st;",
         "    if (stat(rsrc, &st) != 0 || !S_ISREG(st.st_mode)) {",
-        "        printf(\"Error moving file: %s\\n\", src);",
+        "        printf(\"Error moving file: %s\\n\", src ? src : \"\");",
         "        exit(1);",
         "    }",
         "    const char* target = _meme_trim(dst);",
+        "    size_t t_len = strlen(target);",
         "    struct stat lst;",
-        "    if (!target || target[0] == '\\0' || (lstat(target, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode)))) {",
-        "        printf(\"Error moving file: %s\\n\", src);",
+        "    if (!target || target[0] == '\\0' || target[t_len - 1] == '/' || _meme_has_symlink_ancestor(target) || (lstat(target, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode)))) {",
+        "        printf(\"Error moving file: %s\\n\", src ? src : \"\");",
         "        exit(1);",
         "    }",
         "    if (rename(rsrc, target) != 0) {",
-        "        _meme_copy_file_raw(rsrc, dst, \"moving\", src);",
-        "        unlink(rsrc);",
+        "        if (errno != EXDEV) {",
+        "            printf(\"Error moving file: %s\\n\", src ? src : \"\");",
+        "            exit(1);",
+        "        }",
+        "        _meme_copy_file_raw(rsrc, target, \"moving\", src);",
+        "        if (unlink(rsrc) != 0) {",
+        "            printf(\"Error moving file: %s\\n\", src ? src : \"\");",
+        "            exit(1);",
+        "        }",
         "    }",
         "}",
         "static inline void _meme_rename_file(const char* path, const char* new_name) {",
         "    const char* p = _meme_trim(path);",
+        "    if (!p || p[0] == '\\0' || _meme_has_symlink_ancestor(p)) {",
+        "        printf(\"Error renaming file: %s\\n\", path ? path : \"\");",
+        "        exit(1);",
+        "    }",
         "    struct stat st;",
         "    if (stat(p, &st) != 0 || !S_ISREG(st.st_mode)) {",
-        "        printf(\"Error renaming file: %s\\n\", path);",
+        "        printf(\"Error renaming file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "    const char* nn = _meme_trim(new_name);",
-        "    const char* last_slash_nn = strrchr(nn, '/');",
-        "    if (last_slash_nn) nn = last_slash_nn + 1;",
+        "    if (!nn || nn[0] == '\\0' || strcmp(nn, \".\") == 0 || strcmp(nn, \"..\") == 0 || strchr(nn, '/') != NULL || strchr(nn, '\\\\') != NULL) {",
+        "        printf(\"Error renaming file: %s\\n\", path ? path : \"\");",
+        "        exit(1);",
+        "    }",
         "    const char* last_slash_p = strrchr(p, '/');",
         "    size_t nn_len = strlen(nn);",
         "    size_t tcap = (last_slash_p ? (size_t)(last_slash_p - p) + 1 : 0) + nn_len + 1;",
         "    char* target = (char*)malloc(tcap);",
-        "    if (!target) { printf(\"Error renaming file: %s\\n\", path); exit(1); }",
+        "    if (!target) { printf(\"Error renaming file: %s\\n\", path ? path : \"\"); exit(1); }",
         "    if (last_slash_p) {",
         "        size_t dir_len = (size_t)(last_slash_p - p);",
         "        memcpy(target, p, dir_len);",
@@ -3712,24 +3724,38 @@ def generate_c(ir: ProgramIR) -> str:
         "    struct stat lst;",
         "    if (target[0] == '\\0' || (lstat(target, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode)))) {",
         "        free(target);",
-        "        printf(\"Error renaming file: %s\\n\", path);",
+        "        printf(\"Error renaming file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "    if (rename(p, target) != 0) {",
+        "        if (errno != EXDEV) {",
+        "            free(target);",
+        "            printf(\"Error renaming file: %s\\n\", path ? path : \"\");",
+        "            exit(1);",
+        "        }",
         "        _meme_copy_file_raw(p, target, \"renaming\", path);",
-        "        unlink(p);",
+        "        if (unlink(p) != 0) {",
+        "            free(target);",
+        "            printf(\"Error renaming file: %s\\n\", path ? path : \"\");",
+        "            exit(1);",
+        "        }",
         "    }",
         "    free(target);",
         "}",
         "static inline void _meme_delete_file(const char* path) {",
         "    const char* p = _meme_trim(path);",
-        "    struct stat st;",
-        "    if (stat(p, &st) != 0 || !S_ISREG(st.st_mode)) {",
-        "        printf(\"Error deleting file: %s\\n\", path);",
+        "    size_t p_len = p ? strlen(p) : 0;",
+        "    if (!p || p_len == 0 || p[p_len - 1] == '/' || _meme_has_symlink_ancestor(p)) {",
+        "        printf(\"Error deleting file: %s\\n\", path ? path : \"\");",
+        "        exit(1);",
+        "    }",
+        "    struct stat lst;",
+        "    if (lstat(p, &lst) != 0 || !S_ISREG(lst.st_mode)) {",
+        "        printf(\"Error deleting file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "    if (unlink(p) != 0) {",
-        "        printf(\"Error deleting file: %s\\n\", path);",
+        "        printf(\"Error deleting file: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "}",
@@ -3737,23 +3763,34 @@ def generate_c(ir: ProgramIR) -> str:
         "    const char* p = _meme_trim(path);",
         "    size_t plen = strlen(p);",
         "    if (plen == 0) return;",
+        "    if (_meme_has_symlink_ancestor(p)) {",
+        "        printf(\"Error creating directory: %s\\n\", path ? path : \"\");",
+        "        exit(1);",
+        "    }",
         "    char* tmp = (char*)malloc(plen + 1);",
-        "    if (!tmp) { printf(\"Error creating directory: %s\\n\", path); exit(1); }",
+        "    if (!tmp) { printf(\"Error creating directory: %s\\n\", path ? path : \"\"); exit(1); }",
         "    memcpy(tmp, p, plen + 1);",
         "    size_t len = plen;",
-        "    if (tmp[len - 1] == '/') tmp[len - 1] = '\\0';",
+        "    while (len > 1 && tmp[len - 1] == '/') { tmp[--len] = '\\0'; }",
         "    for (char* s = tmp + 1; *s; s++) {",
-        "        if (*s == '/') {",
+        "        if (*s == '/' && s > tmp && s[-1] != '/') {",
         "            *s = '\\0';",
-        "            mkdir(tmp, 0777);",
+        "            if (mkdir(tmp, 0755) != 0) {",
+        "                struct stat lst;",
+        "                if (errno != EEXIST || lstat(tmp, &lst) != 0 || !S_ISDIR(lst.st_mode)) {",
+        "                    free(tmp);",
+        "                    printf(\"Error creating directory: %s\\n\", path ? path : \"\");",
+        "                    exit(1);",
+        "                }",
+        "            }",
         "            *s = '/';",
         "        }",
         "    }",
-        "    if (mkdir(tmp, 0777) != 0 && errno != EEXIST) {",
-        "        struct stat st;",
-        "        if (stat(tmp, &st) != 0 || !S_ISDIR(st.st_mode)) {",
+        "    if (mkdir(tmp, 0755) != 0) {",
+        "        struct stat lst;",
+        "        if (errno != EEXIST || lstat(tmp, &lst) != 0 || !S_ISDIR(lst.st_mode)) {",
         "            free(tmp);",
-        "            printf(\"Error creating directory: %s\\n\", path);",
+        "            printf(\"Error creating directory: %s\\n\", path ? path : \"\");",
         "            exit(1);",
         "        }",
         "    }",
@@ -3773,12 +3810,12 @@ def generate_c(ir: ProgramIR) -> str:
         "    const char* rpath = _meme_resolve_path(path);",
         "    struct stat st;",
         "    if (stat(rpath, &st) != 0 || !S_ISDIR(st.st_mode)) {",
-        "        printf(\"Error listing directory: %s\\n\", path);",
+        "        printf(\"Error listing directory: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "    DIR* d = opendir(rpath);",
         "    if (!d) {",
-        "        printf(\"Error listing directory: %s\\n\", path);",
+        "        printf(\"Error listing directory: %s\\n\", path ? path : \"\");",
         "        exit(1);",
         "    }",
         "    meme_list_String res = _meme_list_String_new();",
@@ -3787,6 +3824,7 @@ def generate_c(ir: ProgramIR) -> str:
         "        if (strcmp(ent->d_name, \".\") == 0 || strcmp(ent->d_name, \"..\") == 0) continue;",
         "        size_t elen = strlen(ent->d_name);",
         "        char* item = (char*)malloc(elen + 1);",
+        "        if (!item) { closedir(d); printf(\"Error: out of memory\\n\"); exit(1); }",
         "        memcpy(item, ent->d_name, elen + 1);",
         "        _meme_list_String_append(&res, item);",
         "    }",
@@ -3796,10 +3834,9 @@ def generate_c(ir: ProgramIR) -> str:
         "    }",
         "    return res;",
         "}",
-        "static inline meme_list_String _meme_read_file_lines(const char* path) {",
-        "    const char* raw = _meme_read_file_string(path);",
+        "static inline meme_list_String _meme_split_lines(const char* raw) {",
         "    meme_list_String res = _meme_list_String_new();",
-        "    if (!raw || strlen(raw) == 0) {",
+        "    if (!raw || raw[0] == '\\0') {",
         "        return res;",
         "    }",
         "    size_t len = strlen(raw);",
@@ -3812,6 +3849,7 @@ def generate_c(ir: ProgramIR) -> str:
         "        const char* next_nl = (const char*)memchr(p, '\\n', (size_t)(end - p));",
         "        size_t part_len = next_nl ? (size_t)(next_nl - p) : (size_t)(end - p);",
         "        char* part = (char*)malloc(part_len + 1);",
+        "        if (!part) { printf(\"Error: out of memory\\n\"); exit(1); }",
         "        memcpy(part, p, part_len);",
         "        part[part_len] = '\\0';",
         "        _meme_list_String_append(&res, part);",
@@ -3819,6 +3857,9 @@ def generate_c(ir: ProgramIR) -> str:
         "        p = next_nl + 1;",
         "    }",
         "    return res;",
+        "}",
+        "static inline meme_list_String _meme_read_file_lines(const char* path) {",
+        "    return _meme_split_lines(_meme_read_file_string(path));",
         "}",
         "",
     ]
@@ -3834,30 +3875,6 @@ def generate_c(ir: ProgramIR) -> str:
         "        s1++; s2++;",
         "    }",
         "    return tolower((unsigned char)*s1) - tolower((unsigned char)*s2);",
-        "}",
-        "static inline char* _meme_read_line(const char* prompt) {",
-        "    const char* q = getenv(\"MEME_QUIET_PROMPTS\");",
-        "    bool quiet = false;",
-        "    if (q) {",
-        "        if (strcmp(q, \"1\") == 0 || _meme_strcasecmp(q, \"true\") == 0 || _meme_strcasecmp(q, \"yes\") == 0) quiet = true;",
-        "    }",
-        "    if (prompt && prompt[0] != '\\0' && !quiet) {",
-        "        printf(\"%s\", prompt);",
-        "        fflush(stdout);",
-        "    }",
-        "    char buf[4096];",
-        "    if (!fgets(buf, sizeof(buf), stdin)) {",
-        "        char* empty = (char*)malloc(1);",
-        "        empty[0] = '\\0';",
-        "        return empty;",
-        "    }",
-        "    size_t len = strlen(buf);",
-        "    while (len > 0 && (buf[len - 1] == '\\n' || buf[len - 1] == '\\r')) {",
-        "        buf[--len] = '\\0';",
-        "    }",
-        "    char* res = (char*)malloc(len + 1);",
-        "    memcpy(res, buf, len + 1);",
-        "    return res;",
         "}",
         "static inline int64_t _meme_parse_int(const char* s) {",
         "    if (!s) {",
@@ -3975,6 +3992,26 @@ def generate_c(ir: ProgramIR) -> str:
         "        _meme_sb_append_char(sb, (char)(0x80 | (cp & 0x3F)));",
         "    }",
         "}",
+        "static inline void _meme_push_json_tok(_MemeJsonTok** toks, size_t* count, size_t* cap, _MemeJsonKind kind, char* s, bool b) {",
+        "    if (*count >= *cap) {",
+        "        if (*cap > SIZE_MAX / 2 / sizeof(_MemeJsonTok)) {",
+        "            printf(\"Error: out of memory\\n\");",
+        "            exit(1);",
+        "        }",
+        "        size_t ncap = (*cap) * 2;",
+        "        _MemeJsonTok* nt = (_MemeJsonTok*)realloc(*toks, sizeof(_MemeJsonTok) * ncap);",
+        "        if (!nt) {",
+        "            printf(\"Error: out of memory\\n\");",
+        "            exit(1);",
+        "        }",
+        "        *toks = nt;",
+        "        *cap = ncap;",
+        "    }",
+        "    (*toks)[*count].kind = kind;",
+        "    (*toks)[*count].s = s;",
+        "    (*toks)[*count].b = b;",
+        "    (*count)++;",
+        "}",
         "static inline size_t _meme_parse_json_tokens(const char* path, _MemeJsonTok** out_tokens) {",
         "    const char* rp = _meme_resolve_path(path);",
         "    struct stat st;",
@@ -3996,7 +4033,7 @@ def generate_c(ir: ProgramIR) -> str:
         "    size_t cap = 16;",
         "    size_t count = 0;",
         "    _MemeJsonTok* toks = (_MemeJsonTok*)malloc(sizeof(_MemeJsonTok) * cap);",
-        "    if (!toks) _meme_json_fail(\"out of memory\");",
+        "    if (!toks) { printf(\"Error: out of memory\\n\"); exit(1); }",
         "    if (i < n && raw[i] == ']') {",
         "        i++;",
         "        while (i < n && isspace((unsigned char)raw[i])) i++;",
@@ -4024,7 +4061,7 @@ def generate_c(ir: ProgramIR) -> str:
         "                        case 'r': _meme_sb_append_char(&sb, '\\r'); break;",
         "                        case 't': _meme_sb_append_char(&sb, '\\t'); break;",
         "                        case 'u': {",
-        "                            if (i + 4 >= n) _meme_json_fail(\"invalid unicode escape\");",
+        "                            if (n - i <= 4) _meme_json_fail(\"invalid unicode escape\");",
         "                            char hex[5] = { raw[i+1], raw[i+2], raw[i+3], raw[i+4], '\\0' };",
         "                            char* hend = NULL;",
         "                            unsigned long cp = strtoul(hex, &hend, 16);",
@@ -4042,8 +4079,7 @@ def generate_c(ir: ProgramIR) -> str:
         "            }",
         "            if (i >= n || raw[i] != '\"') _meme_json_fail(\"unterminated string literal\");",
         "            i++;",
-        "            if (count >= cap) { cap *= 2; toks = (_MemeJsonTok*)realloc(toks, sizeof(_MemeJsonTok) * cap); }",
-        "            toks[count].kind = _MEME_JSON_STR; toks[count].s = sb.data; toks[count].b = false; count++;",
+        "            _meme_push_json_tok(&toks, &count, &cap, _MEME_JSON_STR, sb.data, false);",
         "        } else {",
         "            size_t start = i;",
         "            while (i < n && !isspace((unsigned char)raw[i]) && raw[i] != ',' && raw[i] != ']') {",
@@ -4054,18 +4090,19 @@ def generate_c(ir: ProgramIR) -> str:
         "            }",
         "            if (i == start) _meme_json_fail(\"expected element\");",
         "            size_t tlen = i - start;",
+        "            if (tlen > SIZE_MAX - 1) { printf(\"Error: out of memory\\n\"); exit(1); }",
         "            char* tok = (char*)malloc(tlen + 1);",
+        "            if (!tok) { printf(\"Error: out of memory\\n\"); exit(1); }",
         "            memcpy(tok, raw + start, tlen);",
         "            tok[tlen] = '\\0';",
-        "            if (count >= cap) { cap *= 2; toks = (_MemeJsonTok*)realloc(toks, sizeof(_MemeJsonTok) * cap); }",
         "            if (strcmp(tok, \"true\") == 0) {",
-        "                toks[count].kind = _MEME_JSON_BOOL; toks[count].s = tok; toks[count].b = true; count++;",
+        "                _meme_push_json_tok(&toks, &count, &cap, _MEME_JSON_BOOL, tok, true);",
         "            } else if (strcmp(tok, \"false\") == 0) {",
-        "                toks[count].kind = _MEME_JSON_BOOL; toks[count].s = tok; toks[count].b = false; count++;",
+        "                _meme_push_json_tok(&toks, &count, &cap, _MEME_JSON_BOOL, tok, false);",
         "            } else if (strcmp(tok, \"null\") == 0) {",
         "                _meme_json_fail(\"JSON null is not allowed\");",
         "            } else {",
-        "                toks[count].kind = _MEME_JSON_NUM; toks[count].s = tok; toks[count].b = false; count++;",
+        "                _meme_push_json_tok(&toks, &count, &cap, _MEME_JSON_NUM, tok, false);",
         "            }",
         "        }",
         "        while (i < n && isspace((unsigned char)raw[i])) i++;",
@@ -4376,7 +4413,15 @@ def generate_c(ir: ProgramIR) -> str:
             "static inline char* _meme_escape_json_str(const char* s) {",
             "    if (!s) s = \"\";",
             "    size_t len = strlen(s);",
+            "    if (len > (SIZE_MAX - 3) / 6) {",
+            "        printf(\"Error: out of memory\\n\");",
+            "        exit(1);",
+            "    }",
             "    char* buf = (char*)malloc(len * 6 + 3);",
+            "    if (!buf) {",
+            "        printf(\"Error: out of memory\\n\");",
+            "        exit(1);",
+            "    }",
             "    char* p = buf;",
             "    *p++ = '\"';",
             "    for (size_t i = 0; i < len; i++) {",
@@ -4411,9 +4456,14 @@ def generate_c(ir: ProgramIR) -> str:
     if gen.uses_env:
         env_helpers.extend([
             "static inline meme_opt_String _meme_env_var(const char* name) {",
+            "    if (!name) return (meme_opt_String){0};",
             "    const char* val = getenv(name);",
             "    if (val != NULL) {",
-            "        return (meme_opt_String){ .present = true, .value = val };",
+            "        size_t vn = strlen(val);",
+            "        char* copy = (char*)malloc(vn + 1);",
+            "        if (!copy) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "        memcpy(copy, val, vn + 1);",
+            "        return (meme_opt_String){ .present = true, .value = copy };",
             "    }",
             "    return (meme_opt_String){0};",
             "}",
@@ -4422,8 +4472,14 @@ def generate_c(ir: ProgramIR) -> str:
     if gen.uses_env_or:
         env_helpers.extend([
             "static inline const char* _meme_env_var_or(const char* name, const char* fallback) {",
+            "    if (!name) return fallback;",
             "    const char* val = getenv(name);",
-            "    return val != NULL ? val : fallback;",
+            "    if (val == NULL) return fallback;",
+            "    size_t vn = strlen(val);",
+            "    char* copy = (char*)malloc(vn + 1);",
+            "    if (!copy) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    memcpy(copy, val, vn + 1);",
+            "    return copy;",
             "}",
             "",
         ])
@@ -4432,18 +4488,8 @@ def generate_c(ir: ProgramIR) -> str:
     if gen.uses_read_file_string_opt:
         opt_file_helpers.extend([
             "static inline meme_opt_String _meme_read_file_string_opt(const char* path) {",
-            "    const char* rp = _meme_resolve_path(path);",
-            "    struct stat st;",
-            "    if (stat(rp, &st) != 0 || !S_ISREG(st.st_mode)) return (meme_opt_String){0};",
-            "    FILE* f = fopen(rp, \"rb\");",
-            "    if (!f) return (meme_opt_String){0};",
-            "    if (st.st_size < 0 || (uint64_t)st.st_size >= (uint64_t)SIZE_MAX) { fclose(f); return (meme_opt_String){0}; }",
-            "    size_t sz = (size_t)st.st_size;",
-            "    char* buf = (char*)malloc(sz + 1);",
-            "    if (!buf) { fclose(f); return (meme_opt_String){0}; }",
-            "    size_t n = fread(buf, 1, sz, f);",
-            "    fclose(f);",
-            "    buf[n] = '\\0';",
+            "    char* buf = NULL;",
+            "    if (!_meme_try_read_file_string(path, &buf)) return (meme_opt_String){0};",
             "    return (meme_opt_String){ .present = true, .value = buf };",
             "}",
             "",
@@ -4459,24 +4505,7 @@ def generate_c(ir: ProgramIR) -> str:
             "static inline meme_opt_List_String _meme_read_file_lines_opt(const char* path) {",
             "    meme_opt_String o = _meme_read_file_string_opt(path);",
             "    if (!o.present) return (meme_opt_List_String){0};",
-            "    const char* raw = o.value;",
-            "    meme_list_String res = _meme_list_String_new();",
-            "    if (!raw || strlen(raw) == 0) return (meme_opt_List_String){ .present = true, .value = res };",
-            "    size_t len = strlen(raw);",
-            "    if (len > 0 && raw[len - 1] == '\\n') len--;",
-            "    const char* p = raw;",
-            "    const char* end = raw + len;",
-            "    while (p <= end) {",
-            "        const char* next_nl = (const char*)memchr(p, '\\n', (size_t)(end - p));",
-            "        size_t part_len = next_nl ? (size_t)(next_nl - p) : (size_t)(end - p);",
-            "        char* part = (char*)malloc(part_len + 1);",
-            "        memcpy(part, p, part_len);",
-            "        part[part_len] = '\\0';",
-            "        _meme_list_String_append(&res, part);",
-            "        if (!next_nl) break;",
-            "        p = next_nl + 1;",
-            "    }",
-            "    return (meme_opt_List_String){ .present = true, .value = res };",
+            "    return (meme_opt_List_String){ .present = true, .value = _meme_split_lines(o.value) };",
             "}",
             "",
             "static inline meme_list_String _meme_read_file_lines_or(const char* path, meme_list_String dflt) {",
@@ -4557,6 +4586,7 @@ def generate_c(ir: ProgramIR) -> str:
                 "            return (meme_opt_List_String){0};",
                 "        }",
                 "        char* s = (char*)malloc(strlen(it->str) + 1);",
+                "        if (!s) { _meme_free_jv(root); printf(\"Error: out of memory\\n\"); exit(1); }",
                 "        strcpy(s, it->str);",
                 "        _meme_list_String_append(&list, s);",
                 "    }",
@@ -4598,6 +4628,417 @@ def generate_c(ir: ProgramIR) -> str:
                 "",
             ])
 
+    process_helpers: list[str] = []
+    if gen.uses_run_command or gen.uses_run_interactive:
+        process_helpers.extend([
+            "static inline char** _meme_build_c_argv(meme_list_String argv) {",
+            "    if (argv.len <= 0 || !argv.data || !argv.data[0] || argv.data[0][0] == '\\0') return NULL;",
+            "    for (int64_t i = 0; i < argv.len; ++i) {",
+            "        if (!argv.data[i]) return NULL;",
+            "    }",
+            "    if ((uint64_t)argv.len > (uint64_t)(SIZE_MAX / sizeof(char*)) - 1) {",
+            "        printf(\"Error: out of memory\\n\");",
+            "        exit(1);",
+            "    }",
+            "    char** c_argv = (char**)malloc(sizeof(char*) * ((size_t)argv.len + 1));",
+            "    if (!c_argv) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    for (int64_t i = 0; i < argv.len; ++i) {",
+            "        size_t slen = strlen(argv.data[i]);",
+            "        c_argv[i] = (char*)malloc(slen + 1);",
+            "        if (!c_argv[i]) {",
+            "            for (int64_t j = 0; j < i; ++j) free(c_argv[j]);",
+            "            free(c_argv);",
+            "            printf(\"Error: out of memory\\n\");",
+            "            exit(1);",
+            "        }",
+            "        memcpy(c_argv[i], argv.data[i], slen + 1);",
+            "    }",
+            "    c_argv[argv.len] = NULL;",
+            "    return c_argv;",
+            "}",
+            "",
+            "static inline void _meme_free_c_argv(char** c_argv) {",
+            "    if (!c_argv) return;",
+            "    for (size_t i = 0; c_argv[i] != NULL; ++i) free(c_argv[i]);",
+            "    free(c_argv);",
+            "}",
+            "",
+            "static inline int _meme_dup_above_stdio(int fd, bool cloexec) {",
+            "    if (fd > STDERR_FILENO) return fd;",
+            "    int nfd = fcntl(fd, F_DUPFD, 3);",
+            "    if (nfd < 0) _exit(127);",
+            "    if (cloexec && fcntl(nfd, F_SETFD, FD_CLOEXEC) != 0) _exit(127);",
+            "    close(fd);",
+            "    return nfd;",
+            "}",
+            "",
+            "static inline bool _meme_spawn_exec(",
+            "    meme_list_String argv,",
+            "    bool capture_stdio,",
+            "    int* out_pipe,",
+            "    int* err_pipe,",
+            "    int* exec_pipe,",
+            "    pid_t* out_pid",
+            ") {",
+            "    char** c_argv = _meme_build_c_argv(argv);",
+            "    if (!c_argv) return false;",
+            "    if (capture_stdio) {",
+            "        if (pipe(out_pipe) != 0) {",
+            "            _meme_free_c_argv(c_argv);",
+            "            return false;",
+            "        }",
+            "        if (pipe(err_pipe) != 0) {",
+            "            close(out_pipe[0]); close(out_pipe[1]);",
+            "            _meme_free_c_argv(c_argv);",
+            "            return false;",
+            "        }",
+            "    }",
+            "    if (pipe(exec_pipe) != 0) {",
+            "        if (capture_stdio) {",
+            "            close(out_pipe[0]); close(out_pipe[1]);",
+            "            close(err_pipe[0]); close(err_pipe[1]);",
+            "        }",
+            "        _meme_free_c_argv(c_argv);",
+            "        return false;",
+            "    }",
+            "    if (fcntl(exec_pipe[1], F_SETFD, FD_CLOEXEC) != 0) {",
+            "        if (capture_stdio) {",
+            "            close(out_pipe[0]); close(out_pipe[1]);",
+            "            close(err_pipe[0]); close(err_pipe[1]);",
+            "        }",
+            "        close(exec_pipe[0]); close(exec_pipe[1]);",
+            "        _meme_free_c_argv(c_argv);",
+            "        return false;",
+            "    }",
+            "    fflush(NULL);",
+            "    pid_t pid = fork();",
+            "    if (pid < 0) {",
+            "        if (capture_stdio) {",
+            "            close(out_pipe[0]); close(out_pipe[1]);",
+            "            close(err_pipe[0]); close(err_pipe[1]);",
+            "        }",
+            "        close(exec_pipe[0]); close(exec_pipe[1]);",
+            "        _meme_free_c_argv(c_argv);",
+            "        return false;",
+            "    }",
+            "    if (pid == 0) {",
+            "        close(exec_pipe[0]);",
+            "        if (capture_stdio) {",
+            "            close(out_pipe[0]);",
+            "            close(err_pipe[0]);",
+            "            out_pipe[1] = _meme_dup_above_stdio(out_pipe[1], false);",
+            "            err_pipe[1] = _meme_dup_above_stdio(err_pipe[1], false);",
+            "            exec_pipe[1] = _meme_dup_above_stdio(exec_pipe[1], true);",
+            "            int devnull = open(\"/dev/null\", O_RDONLY);",
+            "            if (devnull >= 0) {",
+            "                if (devnull != STDIN_FILENO) {",
+            "                    while (dup2(devnull, STDIN_FILENO) < 0) {",
+            "                        if (errno == EINTR) continue;",
+            "                        _exit(127);",
+            "                    }",
+            "                    close(devnull);",
+            "                }",
+            "            } else {",
+            "                close(STDIN_FILENO);",
+            "            }",
+            "            while (dup2(out_pipe[1], STDOUT_FILENO) < 0) {",
+            "                if (errno == EINTR) continue;",
+            "                _exit(127);",
+            "            }",
+            "            while (dup2(err_pipe[1], STDERR_FILENO) < 0) {",
+            "                if (errno == EINTR) continue;",
+            "                _exit(127);",
+            "            }",
+            "            if (out_pipe[1] > STDERR_FILENO) close(out_pipe[1]);",
+            "            if (err_pipe[1] > STDERR_FILENO && err_pipe[1] != out_pipe[1]) close(err_pipe[1]);",
+            "        }",
+            "        execvp(c_argv[0], c_argv);",
+            "        int exec_err = errno;",
+            "        size_t woff = 0;",
+            "        const char* ep = (const char*)&exec_err;",
+            "        while (woff < sizeof(exec_err)) {",
+            "            ssize_t w = write(exec_pipe[1], ep + woff, sizeof(exec_err) - woff);",
+            "            if (w < 0) { if (errno == EINTR) continue; break; }",
+            "            if (w == 0) break;",
+            "            woff += (size_t)w;",
+            "        }",
+            "        close(exec_pipe[1]);",
+            "        _exit(127);",
+            "    }",
+            "    if (capture_stdio) {",
+            "        close(out_pipe[1]);",
+            "        close(err_pipe[1]);",
+            "    }",
+            "    close(exec_pipe[1]);",
+            "    _meme_free_c_argv(c_argv);",
+            "    *out_pid = pid;",
+            "    return true;",
+            "}",
+            "",
+            "static inline bool _meme_finish_exec(pid_t pid, int exec_read_fd, int64_t* out_exit_code) {",
+            "    int child_exec_errno = 0;",
+            "    size_t exec_bytes = 0;",
+            "    char* ep_dst = (char*)&child_exec_errno;",
+            "    while (exec_bytes < sizeof(child_exec_errno)) {",
+            "        ssize_t er = read(exec_read_fd, ep_dst + exec_bytes, sizeof(child_exec_errno) - exec_bytes);",
+            "        if (er < 0) { if (errno == EINTR) continue; break; }",
+            "        if (er == 0) break;",
+            "        exec_bytes += (size_t)er;",
+            "    }",
+            "    close(exec_read_fd);",
+            "    int status = 0;",
+            "    pid_t wp;",
+            "    do { wp = waitpid(pid, &status, 0); } while (wp < 0 && errno == EINTR);",
+            "    if (exec_bytes > 0 || wp < 0) return false;",
+            "    int64_t exit_code = 1;",
+            "    if (WIFEXITED(status)) exit_code = (int64_t)WEXITSTATUS(status);",
+            "    else if (WIFSIGNALED(status)) exit_code = 128LL + (int64_t)WTERMSIG(status);",
+            "    *out_exit_code = exit_code;",
+            "    return true;",
+            "}",
+            "",
+        ])
+
+    if gen.uses_run_command:
+        pr_ec = _c_ident("exit_code")
+        pr_out = _c_ident("stdout")
+        pr_err = _c_ident("stderr")
+        process_helpers.extend([
+            "static inline void _meme_abort_run_command_oom(",
+            "    pid_t pid, char* out_buf, char* err_buf, int fd0, int fd1, int exec_fd",
+            ") {",
+            "    free(out_buf);",
+            "    free(err_buf);",
+            "    if (fd0 >= 0) close(fd0);",
+            "    if (fd1 >= 0) close(fd1);",
+            "    close(exec_fd);",
+            "    kill(pid, SIGKILL);",
+            "    int st_oom = 0;",
+            "    while (waitpid(pid, &st_oom, 0) < 0 && errno == EINTR) {}",
+            "    printf(\"Error: out of memory\\n\");",
+            "    exit(1);",
+            "}",
+            "",
+            "static inline meme_opt_ProcessResult _meme_run_command(meme_list_String argv) {",
+            "    int out_pipe[2], err_pipe[2], exec_pipe[2];",
+            "    pid_t pid = 0;",
+            "    if (!_meme_spawn_exec(argv, true, out_pipe, err_pipe, exec_pipe, &pid)) {",
+            "        return (meme_opt_ProcessResult){0};",
+            "    }",
+            "    struct pollfd pfds[2];",
+            "    pfds[0].fd = out_pipe[0]; pfds[0].events = POLLIN; pfds[0].revents = 0;",
+            "    pfds[1].fd = err_pipe[0]; pfds[1].events = POLLIN; pfds[1].revents = 0;",
+            "    size_t out_cap = 256, out_len = 0;",
+            "    char* out_buf = (char*)malloc(out_cap);",
+            "    size_t err_cap = 256, err_len = 0;",
+            "    char* err_buf = (char*)malloc(err_cap);",
+            "    if (!out_buf || !err_buf) {",
+            "        _meme_abort_run_command_oom(pid, out_buf, err_buf, pfds[0].fd, pfds[1].fd, exec_pipe[0]);",
+            "        return (meme_opt_ProcessResult){0};",
+            "    }",
+            "    int open_count = 2;",
+            "    while (open_count > 0) {",
+            "        int pr = poll(pfds, 2, -1);",
+            "        if (pr < 0) {",
+            "            if (errno == EINTR) continue;",
+            "            break;",
+            "        }",
+            "        for (int k = 0; k < 2; ++k) {",
+            "            if (pfds[k].fd < 0) continue;",
+            "            if (pfds[k].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) {",
+            "                char tmp[8192];",
+            "                ssize_t nr;",
+            "                do { nr = read(pfds[k].fd, tmp, sizeof(tmp)); } while (nr < 0 && errno == EINTR);",
+            "                if (nr > 0) {",
+            "                    size_t chunk = (size_t)nr;",
+            "                    char** db = (k == 0) ? &out_buf : &err_buf;",
+            "                    size_t* dl = (k == 0) ? &out_len : &err_len;",
+            "                    size_t* dc = (k == 0) ? &out_cap : &err_cap;",
+            "                    if (chunk > SIZE_MAX - 1 - *dl) {",
+            "                        _meme_abort_run_command_oom(pid, out_buf, err_buf, pfds[0].fd, pfds[1].fd, exec_pipe[0]);",
+            "                        return (meme_opt_ProcessResult){0};",
+            "                    }",
+            "                    if (*dl + chunk + 1 > *dc) {",
+            "                        size_t ncap = *dc;",
+            "                        while (ncap < *dl + chunk + 1) {",
+            "                            if (ncap > SIZE_MAX / 2) { ncap = *dl + chunk + 1; break; }",
+            "                            ncap *= 2;",
+            "                        }",
+            "                        char* nb = (char*)realloc(*db, ncap);",
+            "                        if (!nb) {",
+            "                            _meme_abort_run_command_oom(pid, out_buf, err_buf, pfds[0].fd, pfds[1].fd, exec_pipe[0]);",
+            "                            return (meme_opt_ProcessResult){0};",
+            "                        }",
+            "                        *db = nb;",
+            "                        *dc = ncap;",
+            "                    }",
+            "                    memcpy(*db + *dl, tmp, chunk);",
+            "                    *dl += chunk;",
+            "                } else {",
+            "                    close(pfds[k].fd);",
+            "                    pfds[k].fd = -1;",
+            "                    open_count--;",
+            "                }",
+            "            }",
+            "        }",
+            "    }",
+            "    if (pfds[0].fd >= 0) close(pfds[0].fd);",
+            "    if (pfds[1].fd >= 0) close(pfds[1].fd);",
+            "    int64_t exit_code = 1;",
+            "    if (!_meme_finish_exec(pid, exec_pipe[0], &exit_code)) {",
+            "        free(out_buf);",
+            "        free(err_buf);",
+            "        return (meme_opt_ProcessResult){0};",
+            "    }",
+            "    out_buf[out_len] = '\\0';",
+            "    err_buf[err_len] = '\\0';",
+            "    ProcessResult* pr = (ProcessResult*)malloc(sizeof(ProcessResult));",
+            "    if (!pr) {",
+            "        free(out_buf); free(err_buf);",
+            "        printf(\"Error: out of memory\\n\");",
+            "        exit(1);",
+            "    }",
+            f"    pr->{pr_ec} = exit_code;",
+            f"    pr->{pr_out} = out_buf;",
+            f"    pr->{pr_err} = err_buf;",
+            "    return (meme_opt_ProcessResult){ .present = true, .value = pr };",
+            "}",
+            "",
+        ])
+
+    if gen.uses_run_interactive:
+        process_helpers.extend([
+            "static inline meme_opt_Int _meme_run_interactive(meme_list_String argv) {",
+            "    int exec_pipe[2];",
+            "    pid_t pid = 0;",
+            "    if (!_meme_spawn_exec(argv, false, NULL, NULL, exec_pipe, &pid)) {",
+            "        return (meme_opt_Int){0};",
+            "    }",
+            "    int64_t exit_code = 1;",
+            "    if (!_meme_finish_exec(pid, exec_pipe[0], &exit_code)) {",
+            "        return (meme_opt_Int){0};",
+            "    }",
+            "    return (meme_opt_Int){ .present = true, .value = exit_code };",
+            "}",
+            "",
+        ])
+
+    if gen.uses_current_dir:
+        process_helpers.extend([
+            "static inline const char* _meme_current_dir(void) {",
+            "    size_t cap = 256;",
+            "    for (;;) {",
+            "        char* buf = (char*)malloc(cap);",
+            "        if (!buf) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "        if (getcwd(buf, cap) != NULL) return buf;",
+            "        int err = errno;",
+            "        free(buf);",
+            "        if (err != ERANGE || cap > SIZE_MAX / 2) {",
+            "            printf(\"Error getting current directory\\n\");",
+            "            exit(1);",
+            "        }",
+            "        cap *= 2;",
+            "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_change_dir:
+        process_helpers.extend([
+            "static inline bool _meme_try_change_dir(const char* path) {",
+            "    if (!path) return false;",
+            "    const char* p = _meme_trim(path);",
+            "    if (!p || p[0] == '\\0') return false;",
+            "    return chdir(p) == 0;",
+            "}",
+            "",
+            "static inline void _meme_change_dir(const char* path) {",
+            "    if (!_meme_try_change_dir(path)) {",
+            "        printf(\"Error changing directory: %s\\n\", path ? path : \"\");",
+            "        exit(1);",
+            "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_set_env_var:
+        process_helpers.extend([
+            "static inline void _meme_set_env_var(const char* name, const char* val) {",
+            "    if (!name || name[0] == '\\0' || strchr(name, '=') != NULL) {",
+            "        printf(\"Error setting environment variable: %s\\n\", name ? name : \"\");",
+            "        exit(1);",
+            "    }",
+            "    if (setenv(name, val ? val : \"\", 1) != 0) {",
+            "        printf(\"Error setting environment variable: %s\\n\", name);",
+            "        exit(1);",
+            "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_read_line_opt or gen.uses_input:
+        process_helpers.extend([
+            "static inline meme_opt_String _meme_read_line_opt(const char* prompt) {",
+            "    const char* q = getenv(\"MEME_QUIET_PROMPTS\");",
+            "    bool quiet = false;",
+            "    if (q) {",
+            "        if (strcmp(q, \"1\") == 0 || _meme_strcasecmp(q, \"true\") == 0 || _meme_strcasecmp(q, \"yes\") == 0) quiet = true;",
+            "    }",
+            "    if (prompt && prompt[0] != '\\0' && !quiet) {",
+            "        printf(\"%s\", prompt);",
+            "        fflush(stdout);",
+            "    }",
+            "    size_t cap = 128;",
+            "    size_t len = 0;",
+            "    char* buf = (char*)malloc(cap);",
+            "    if (!buf) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    for (;;) {",
+            "        char ch = '\\0';",
+            "        ssize_t n = read(STDIN_FILENO, &ch, 1);",
+            "        if (n < 0) {",
+            "            if (errno == EINTR) continue;",
+            "            break;",
+            "        }",
+            "        if (n == 0) break;",
+            "        if (len + 2 > cap) {",
+            "            if (cap > SIZE_MAX / 2) { free(buf); printf(\"Error: out of memory\\n\"); exit(1); }",
+            "            cap *= 2;",
+            "            char* nb = (char*)realloc(buf, cap);",
+            "            if (!nb) { free(buf); printf(\"Error: out of memory\\n\"); exit(1); }",
+            "            buf = nb;",
+            "        }",
+            "        buf[len++] = ch;",
+            "        if (ch == '\\n') break;",
+            "    }",
+            "    if (len == 0) {",
+            "        free(buf);",
+            "        return (meme_opt_String){0};",
+            "    }",
+            "    if (len > 0 && buf[len - 1] == '\\n') len--;",
+            "    if (len > 0 && buf[len - 1] == '\\r') len--;",
+            "    buf[len] = '\\0';",
+            "    return (meme_opt_String){ .present = true, .value = buf };",
+            "}",
+            "",
+        ])
+
+    if gen.uses_input:
+        process_helpers.extend([
+            "static inline const char* _meme_read_line(const char* prompt) {",
+            "    meme_opt_String o = _meme_read_line_opt(prompt);",
+            "    if (o.present && o.value) return o.value;",
+            "    return \"\";",
+            "}",
+            "",
+        ])
+
+    if gen.uses_run_command or gen.uses_run_interactive:
+        headers[-1:-1] = [
+            "#include <poll.h>",
+            "#include <signal.h>",
+            "#include <sys/wait.h>",
+        ]
+
     out = (
         headers
         + record_fwd_decls
@@ -4619,6 +5060,7 @@ def generate_c(ir: ProgramIR) -> str:
         + record_readers
         + record_writers
         + opt_file_helpers
+        + process_helpers
         + fn_fwd_decls
         + fn_blocks
         + main_lines

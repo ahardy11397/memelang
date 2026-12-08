@@ -13,12 +13,14 @@ from memelang.ir.schema import (
     BreakStmt,
     CallExpr,
     CallStmt,
+    ChangeDirStmt,
     CharacterOfExpr,
     ClampCollectionStmt,
     CompoundAssignStmt,
     ContinueStmt,
     CopyFileStmt,
     CreateDirectoryStmt,
+    CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptySetExpr,
@@ -75,6 +77,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldDef,
@@ -83,8 +86,11 @@ from memelang.ir.schema import (
     RecordLiteralExpr,
     RecordSetFieldStmt,
     ReturnStmt,
+    RunCommandExpr,
+    RunInteractiveExpr,
     SetAddStmt,
     SetContainsExpr,
+    SetEnvVarStmt,
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
@@ -105,6 +111,7 @@ from memelang.ir.schema import (
     SwitchCase,
     SwitchStmt,
     TestBlockStmt,
+    TryChangeDirExpr,
     UnaryOpExpr,
     VarDeclStmt,
     VarRefExpr,
@@ -389,8 +396,8 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
         return f"({res})" if parent_prec > 5 else res
 
     if isinstance(expr, OptionalUnwrapOrDefaultExpr):
-        res = f"value of {format_expr(expr.target, 6)} or else {format_expr(expr.default_val, 6)}"
-        return f"({res})" if parent_prec > 5 else res
+        res = f"value of {format_expr(expr.target, 6)} or else {format_expr(expr.default_val, 4)}"
+        return f"({res})" if parent_prec > 3 else res
 
     if isinstance(expr, EmptySetExpr):
         return f"empty set of {expr.element_type}"
@@ -401,6 +408,28 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
 
     if isinstance(expr, SetLengthExpr):
         return f"length of set {format_expr(expr.target, 6)}"
+
+    if isinstance(expr, RunCommandExpr):
+        res = f"run command {format_expr(expr.argv, 4)}"
+        return f"({res})" if parent_prec > 3 else res
+
+    if isinstance(expr, RunInteractiveExpr):
+        res = f"run interactive {format_expr(expr.argv, 4)}"
+        return f"({res})" if parent_prec > 3 else res
+
+    if isinstance(expr, CurrentDirExpr):
+        return "current directory"
+
+    if isinstance(expr, TryChangeDirExpr):
+        res = f"try change directory {format_expr(expr.path, 4)}"
+        return f"({res})" if parent_prec > 3 else res
+
+    if isinstance(expr, ReadLineOptExpr):
+        if expr.default_val is None or isinstance(expr.default_val, OptionalNoneExpr):
+            res = "read line or else nothing"
+        else:
+            res = f"read line or else {format_expr(expr.default_val, 4)}"
+        return f"({res})" if parent_prec > 3 else res
 
     raise TypeError(f"Unsupported expression node: {type(expr)!r}")
 
@@ -596,6 +625,12 @@ def _format_stmt(stmt: IRStatement, indent: int = 0) -> list[str]:
 
     if isinstance(stmt, CreateDirectoryStmt):
         return [f"{pad}create directory {format_expr(stmt.path)}"]
+
+    if isinstance(stmt, ChangeDirStmt):
+        return [f"{pad}change directory {format_expr(stmt.path)}"]
+
+    if isinstance(stmt, SetEnvVarStmt):
+        return [f"{pad}set environment variable {format_expr(stmt.var_name)} to {format_expr(stmt.value)}"]
 
     if isinstance(stmt, ImportStmt):
         return [f"{pad}use {stmt.module}"]

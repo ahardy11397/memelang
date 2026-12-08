@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import json
 
-from memelang.codegen.base import BaseGen, _get_transitive_json_records, _map_types_of, _set_type_of, escape_str, validate_ident
+from memelang.codegen.base import (
+    BaseGen,
+    _get_transitive_json_records,
+    _map_types_of,
+    _set_type_of,
+    escape_str,
+    used_builtin_records,
+    validate_ident,
+)
 from memelang.ir.canonical import format_expr
 from memelang.ir.schema import (
     AppendFileStmt,
@@ -16,12 +24,14 @@ from memelang.ir.schema import (
     BreakStmt,
     CallExpr,
     CallStmt,
+    ChangeDirStmt,
     CharacterOfExpr,
     ClampCollectionStmt,
     CompoundAssignStmt,
     ContinueStmt,
     CopyFileStmt,
     CreateDirectoryStmt,
+    CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptySetExpr,
@@ -79,6 +89,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldDef,
@@ -87,8 +98,11 @@ from memelang.ir.schema import (
     RecordLiteralExpr,
     RecordSetFieldStmt,
     ReturnStmt,
+    RunCommandExpr,
+    RunInteractiveExpr,
     SetAddStmt,
     SetContainsExpr,
+    SetEnvVarStmt,
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
@@ -109,6 +123,7 @@ from memelang.ir.schema import (
     SwitchCase,
     SwitchStmt,
     TestBlockStmt,
+    TryChangeDirExpr,
     UnaryOpExpr,
     VarDeclStmt,
     VarRefExpr,
@@ -190,11 +205,16 @@ class _RustGen(BaseGen):
         self.uses_number_of = False
         self.uses_character_of = False
         self.uses_sha256 = False
-        self.uses_file_io_opt = False
         self.uses_json_list_opt = False
         self.uses_optional_helpers = False
         self.uses_json_records = False
         self.uses_json_write = False
+        self.uses_run_command = False
+        self.uses_run_interactive = False
+        self.uses_current_dir = False
+        self.uses_change_dir = False
+        self.uses_set_env_var = False
+        self.uses_read_line_opt = False
         self.json_records_read: set[str] = set()
         self.json_record_lists_read: set[str] = set()
         self.json_records_write: set[str] = set()
@@ -412,6 +432,8 @@ class _RustGen(BaseGen):
             return f"std::env::var(&({v})).ok()"
 
         if isinstance(expr, ReadJsonListExpr):
+            if expr.element_type not in ("Int", "Float", "String", "Bool"):
+                raise ValueError(f"Unsupported ReadJsonList element type: {expr.element_type!r}")
             self.uses_json_io = True
             if expr.default_val is not None:
                 self.uses_json_list_opt = True
@@ -449,7 +471,6 @@ class _RustGen(BaseGen):
         if isinstance(expr, ReadFileStringExpr):
             self.uses_file_io = True
             if expr.default_val is not None:
-                self.uses_file_io_opt = True
                 call = f"_meme_read_file_string_opt(&({self.gen_expr(expr.filepath, scope)}))"
                 if not isinstance(expr.default_val, OptionalNoneExpr):
                     d = self.gen_expr(expr.default_val, scope)
@@ -460,7 +481,6 @@ class _RustGen(BaseGen):
         if isinstance(expr, ReadFileLinesExpr):
             self.uses_file_io = True
             if expr.default_val is not None:
-                self.uses_file_io_opt = True
                 call = f"_meme_read_file_lines_opt(&({self.gen_expr(expr.filepath, scope)}))"
                 if not isinstance(expr.default_val, OptionalNoneExpr):
                     d = self.gen_expr(expr.default_val, scope)
@@ -558,6 +578,30 @@ class _RustGen(BaseGen):
 
         if isinstance(expr, SetLengthExpr):
             return f"{self.gen_expr(expr.target, scope)}.len()"
+
+        if isinstance(expr, RunCommandExpr):
+            self.uses_run_command = True
+            return f"_meme_run_command(&({self.gen_expr(expr.argv, scope)}))"
+
+        if isinstance(expr, RunInteractiveExpr):
+            self.uses_run_interactive = True
+            return f"_meme_run_interactive(&({self.gen_expr(expr.argv, scope)}))"
+
+        if isinstance(expr, CurrentDirExpr):
+            self.uses_current_dir = True
+            return "_meme_current_dir()"
+
+        if isinstance(expr, TryChangeDirExpr):
+            self.uses_change_dir = True
+            return f"_meme_try_change_dir(&({self.gen_expr(expr.path, scope)}))"
+
+        if isinstance(expr, ReadLineOptExpr):
+            self.uses_read_line_opt = True
+            call = f"_meme_read_line_opt({_escape_rust_str(expr.prompt)})"
+            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
+                d = self.gen_expr(expr.default_val, scope)
+                return f"{call}.unwrap_or_else(|| {d})"
+            return call
 
         raise TypeError(f"Unsupported IRExpr: {type(expr)!r}")
 
@@ -661,7 +705,7 @@ class _RustGen(BaseGen):
             cond = self.gen_expr(stmt.condition, scope)
             line = stmt.source_line if stmt.source_line is not None else 1
             src_text = stmt.source_text if getattr(stmt, "source_text", None) else format_expr(stmt.condition)
-            escaped_src = json.dumps(src_text)
+            escaped_src = _escape_rust_str(src_text)
             return [
                 f"{pad}if !({cond}) {{",
                 f"{pad}    eprintln!(\"ASSERT FAILED line {line}: {{}}\", {escaped_src});",
@@ -924,6 +968,18 @@ class _RustGen(BaseGen):
             self.uses_file_io = True
             return [
                 f"{pad}_meme_create_directory(&({self.gen_expr(stmt.path, scope)}));"
+            ]
+
+        if isinstance(stmt, ChangeDirStmt):
+            self.uses_change_dir = True
+            return [
+                f"{pad}_meme_change_dir(&({self.gen_expr(stmt.path, scope)}));"
+            ]
+
+        if isinstance(stmt, SetEnvVarStmt):
+            self.uses_set_env_var = True
+            return [
+                f"{pad}_meme_set_env_var(&({self.gen_expr(stmt.var_name, scope)}), &({self.gen_expr(stmt.value, scope)}));"
             ]
 
         if isinstance(stmt, ImportStmt):
@@ -1215,6 +1271,7 @@ def _emit_rust_json_record_reader(r_name: str, fields: dict[str, MemeType], reco
         f"        Some({ident} {{",
     ]
     for fname, ftype in fields.items():
+        validate_ident(fname)
         fn_str = json.dumps(fname)
         f_ident = _rust_ident(fname)
         lines.append(f"            {f_ident}: {{")
@@ -1296,7 +1353,7 @@ def generate_rust(ir: ProgramIR) -> str:
     funcs: list[FuncDefStmt] = []
     test_blocks: list[TestBlockStmt] = []
     main_stmts: list[IRStatement] = []
-    for stmt in [*ir.imported_definitions, *ir.statements]:
+    for stmt in [*used_builtin_records(ir), *ir.imported_definitions, *ir.statements]:
         if isinstance(stmt, RecordDefStmt):
             gen.records[stmt.name] = {f.name: f.field_type for f in stmt.fields}
             records.append(stmt)
@@ -1381,7 +1438,7 @@ def generate_rust(ir: ProgramIR) -> str:
         main_lines.extend(gen.gen_stmt(stmt, main_scope, indent=1))
 
     preamble: list[str] = [
-        "#![allow(dead_code, unused_mut, unused_parens, unused_variables)]",
+        "#![allow(dead_code, non_snake_case, unused_mut, unused_parens, unused_variables)]",
         "",
         "type _MemeMap<K, V> = std::collections::HashMap<K, V>;",
         "",
@@ -1844,21 +1901,68 @@ def generate_rust(ir: ProgramIR) -> str:
             ]
         )
 
-    if gen.uses_input:
+    if gen.uses_read_line_opt or gen.uses_input:
         preamble.extend(
             [
-                "fn _meme_read_line(prompt: &str) -> String {",
-                "    use std::io::{self, Write};",
+                "fn _meme_read_line_opt(prompt: &str) -> Option<String> {",
+                "    use std::io::Write;",
                 "    let quiet = std::env::var(\"MEME_QUIET_PROMPTS\")",
                 "        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), \"1\" | \"true\" | \"yes\"))",
                 "        .unwrap_or(false);",
                 "    if !prompt.is_empty() && !quiet {",
                 "        print!(\"{}\", prompt);",
-                "        let _ = io::stdout().flush();",
+                "        let _ = std::io::stdout().flush();",
                 "    }",
-                "    let mut buf = String::new();",
-                "    let _ = io::stdin().read_line(&mut buf);",
-                "    buf.trim_end_matches(&['\\r', '\\n'][..]).to_string()",
+                "    let mut buf: Vec<u8> = Vec::new();",
+                "    #[cfg(unix)]",
+                "    {",
+                "        use std::io::Read;",
+                "        use std::os::unix::io::FromRawFd;",
+                "        let mut f = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(0) });",
+                "        let mut b = [0_u8; 1];",
+                "        loop {",
+                "            match f.read(&mut b) {",
+                "                Ok(0) => break,",
+                "                Ok(_) => {",
+                "                    buf.push(b[0]);",
+                "                    if b[0] == b'\\n' {",
+                "                        break;",
+                "                    }",
+                "                }",
+                "                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,",
+                "                Err(_) => break,",
+                "            }",
+                "        }",
+                "    }",
+                "    #[cfg(not(unix))]",
+                "    {",
+                "        let mut line = String::new();",
+                "        let n = std::io::stdin().read_line(&mut line).unwrap_or(0);",
+                "        if n == 0 {",
+                "            return None;",
+                "        }",
+                "        buf.extend_from_slice(line.as_bytes());",
+                "    }",
+                "    if buf.is_empty() {",
+                "        return None;",
+                "    }",
+                "    if buf.last() == Some(&b'\\n') {",
+                "        buf.pop();",
+                "    }",
+                "    if buf.last() == Some(&b'\\r') {",
+                "        buf.pop();",
+                "    }",
+                "    Some(String::from_utf8_lossy(&buf).into_owned())",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_input:
+        preamble.extend(
+            [
+                "fn _meme_read_line(prompt: &str) -> String {",
+                "    _meme_read_line_opt(prompt).unwrap_or_default()",
                 "}",
                 "",
             ]
@@ -1946,6 +2050,32 @@ def generate_rust(ir: ProgramIR) -> str:
                 "    Some(std::rc::Rc::new(s.split('\\n').map(|line| line.to_string()).collect()))",
                 "}",
                 "",
+                "fn _meme_has_symlink_ancestor(p: &str) -> bool {",
+                "    let bytes = p.as_bytes();",
+                "    for i in 1..bytes.len() {",
+                "        if bytes[i] == b'/' && bytes[i - 1] != b'/' {",
+                "            if let Ok(meta) = std::fs::symlink_metadata(&p[..i]) {",
+                "                if meta.file_type().is_symlink() {",
+                "                    return true;",
+                "                }",
+                "            }",
+                "        }",
+                "    }",
+                "    false",
+                "}",
+                "",
+                "fn _meme_is_exdev(err: &std::io::Error) -> bool {",
+                "    #[cfg(unix)]",
+                "    {",
+                "        return err.raw_os_error() == Some(18);",
+                "    }",
+                "    #[cfg(not(unix))]",
+                "    {",
+                "        let _ = err;",
+                "        true",
+                "    }",
+                "}",
+                "",
                 "static _MEME_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);",
                 "fn _meme_write_file(path: &str, content: &str) {",
                 "    use std::io::Write;",
@@ -1989,7 +2119,7 @@ def generate_rust(ir: ProgramIR) -> str:
                 "}",
                 "",
                 "fn _meme_open_temp_atomic(p: &str) -> Option<(std::path::PathBuf, std::fs::File)> {",
-                "    if p.is_empty() {",
+                "    if p.is_empty() || p.ends_with('/') || p.as_bytes().contains(&0) || _meme_has_symlink_ancestor(p) {",
                 "        return None;",
                 "    }",
                 "    if let Ok(meta) = std::fs::symlink_metadata(p) {",
@@ -2008,6 +2138,11 @@ def generate_rust(ir: ProgramIR) -> str:
                 "        let cand = dir.join(format!(\".meme_tmp_{}_{}\", pid, seq));",
                 "        let mut opts = std::fs::OpenOptions::new();",
                 "        opts.write(true).create_new(true);",
+                "        #[cfg(unix)]",
+                "        {",
+                "            use std::os::unix::fs::OpenOptionsExt;",
+                "            opts.mode(0o644);",
+                "        }",
                 "        _meme_apply_nofollow(&mut opts);",
                 "        match opts.open(&cand) {",
                 "            Ok(f) => return Some((cand, f)),",
@@ -2054,7 +2189,7 @@ def generate_rust(ir: ProgramIR) -> str:
                 "fn _meme_append_file(path: &str, content: &str) {",
                 "    use std::io::Write;",
                 "    let p = path.trim();",
-                "    if p.is_empty() {",
+                "    if p.is_empty() || p.ends_with('/') || p.as_bytes().contains(&0) || _meme_has_symlink_ancestor(p) {",
                 "        println!(\"Error writing file: {}\", path);",
                 "        std::process::exit(1);",
                 "    }",
@@ -2090,13 +2225,18 @@ def generate_rust(ir: ProgramIR) -> str:
                 "}",
                 "",
                 "fn _meme_move_file(src: &str, dst: &str) {",
-                "    let rsrc = std::path::PathBuf::from(src.trim());",
+                "    let rsrc_str = src.trim();",
+                "    if rsrc_str.is_empty() || rsrc_str.ends_with('/') || rsrc_str.as_bytes().contains(&0) || _meme_has_symlink_ancestor(rsrc_str) {",
+                "        println!(\"Error moving file: {}\", src);",
+                "        std::process::exit(1);",
+                "    }",
+                "    let rsrc = std::path::PathBuf::from(rsrc_str);",
                 "    if !rsrc.is_file() {",
                 "        println!(\"Error moving file: {}\", src);",
                 "        std::process::exit(1);",
                 "    }",
                 "    let target = dst.trim();",
-                "    if target.is_empty() {",
+                "    if target.is_empty() || target.ends_with('/') || target.as_bytes().contains(&0) || _meme_has_symlink_ancestor(target) {",
                 "        println!(\"Error moving file: {}\", src);",
                 "        std::process::exit(1);",
                 "    }",
@@ -2106,8 +2246,8 @@ def generate_rust(ir: ProgramIR) -> str:
                 "            std::process::exit(1);",
                 "        }",
                 "    }",
-                "    if std::fs::rename(&rsrc, target).is_err() {",
-                "        if !_meme_safe_copy_bytes(&rsrc, target) || std::fs::remove_file(&rsrc).is_err() {",
+                "    if let Err(err) = std::fs::rename(&rsrc, target) {",
+                "        if !_meme_is_exdev(&err) || !_meme_safe_copy_bytes(&rsrc, target) || std::fs::remove_file(&rsrc).is_err() {",
                 "            println!(\"Error moving file: {}\", src);",
                 "            std::process::exit(1);",
                 "        }",
@@ -2115,32 +2255,38 @@ def generate_rust(ir: ProgramIR) -> str:
                 "}",
                 "",
                 "fn _meme_rename_file(path: &str, new_name: &str) {",
-                "    let rsrc = std::path::PathBuf::from(path.trim());",
+                "    let p_str = path.trim();",
+                "    if p_str.is_empty() || p_str.ends_with('/') || p_str.as_bytes().contains(&0) || _meme_has_symlink_ancestor(p_str) {",
+                "        println!(\"Error renaming file: {}\", path);",
+                "        std::process::exit(1);",
+                "    }",
+                "    let rsrc = std::path::PathBuf::from(p_str);",
                 "    if !rsrc.is_file() {",
                 "        println!(\"Error renaming file: {}\", path);",
                 "        std::process::exit(1);",
                 "    }",
-                "    let p = std::path::Path::new(path.trim());",
-                "    let parent = p.parent().unwrap_or(std::path::Path::new(\"\"));",
-                "    let nn = std::path::Path::new(new_name.trim()).file_name().unwrap_or(std::ffi::OsStr::new(new_name.trim()));",
-                "    let target = if parent.as_os_str().is_empty() {",
-                "        std::path::PathBuf::from(nn)",
-                "    } else {",
-                "        parent.join(nn)",
+                "    let nn = new_name.trim();",
+                "    if nn.is_empty() || nn == \".\" || nn == \"..\" || nn.contains('/') || nn.contains('\\\\') || nn.as_bytes().contains(&0) {",
+                "        println!(\"Error renaming file: {}\", path);",
+                "        std::process::exit(1);",
+                "    }",
+                "    let target_str = match p_str.rfind('/') {",
+                "        Some(pos) => format!(\"{}{}\", &p_str[..=pos], nn),",
+                "        None => nn.to_string(),",
                 "    };",
-                "    let target_str = target.to_string_lossy().into_owned();",
                 "    if target_str.is_empty() {",
                 "        println!(\"Error renaming file: {}\", path);",
                 "        std::process::exit(1);",
                 "    }",
+                "    let target = std::path::PathBuf::from(&target_str);",
                 "    if let Ok(meta) = std::fs::symlink_metadata(&target) {",
                 "        if meta.file_type().is_symlink() || !meta.file_type().is_file() {",
                 "            println!(\"Error renaming file: {}\", path);",
                 "            std::process::exit(1);",
                 "        }",
                 "    }",
-                "    if std::fs::rename(&rsrc, &target).is_err() {",
-                "        if !_meme_safe_copy_bytes(&rsrc, &target_str) || std::fs::remove_file(&rsrc).is_err() {",
+                "    if let Err(err) = std::fs::rename(&rsrc, &target) {",
+                "        if !_meme_is_exdev(&err) || !_meme_safe_copy_bytes(&rsrc, &target_str) || std::fs::remove_file(&rsrc).is_err() {",
                 "            println!(\"Error renaming file: {}\", path);",
                 "            std::process::exit(1);",
                 "        }",
@@ -2148,19 +2294,58 @@ def generate_rust(ir: ProgramIR) -> str:
                 "}",
                 "",
                 "fn _meme_delete_file(path: &str) {",
-                "    let rsrc = std::path::PathBuf::from(path.trim());",
-                "    if !rsrc.is_file() {",
+                "    let p = path.trim();",
+                "    if p.is_empty() || p.ends_with('/') || p.as_bytes().contains(&0) || _meme_has_symlink_ancestor(p) {",
                 "        println!(\"Error deleting file: {}\", path);",
                 "        std::process::exit(1);",
                 "    }",
-                "    if std::fs::remove_file(&rsrc).is_err() {",
+                "    match std::fs::symlink_metadata(p) {",
+                "        Ok(meta) if !meta.file_type().is_symlink() && meta.file_type().is_file() => {},",
+                "        _ => {",
+                "            println!(\"Error deleting file: {}\", path);",
+                "            std::process::exit(1);",
+                "        }",
+                "    }",
+                "    if std::fs::remove_file(p).is_err() {",
                 "        println!(\"Error deleting file: {}\", path);",
                 "        std::process::exit(1);",
                 "    }",
                 "}",
                 "",
+                "fn _meme_ensure_dir_seg(seg: &str) -> bool {",
+                "    match std::fs::create_dir(seg) {",
+                "        Ok(()) => true,",
+                "        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {",
+                "            match std::fs::symlink_metadata(seg) {",
+                "                Ok(m) => !m.file_type().is_symlink() && m.file_type().is_dir(),",
+                "                Err(_) => false,",
+                "            }",
+                "        }",
+                "        Err(_) => false,",
+                "    }",
+                "}",
+                "",
                 "fn _meme_create_directory(path: &str) {",
-                "    if std::fs::create_dir_all(path.trim()).is_err() {",
+                "    let p = path.trim();",
+                "    if p.is_empty() {",
+                "        return;",
+                "    }",
+                "    if p.as_bytes().contains(&0) || _meme_has_symlink_ancestor(p) {",
+                "        println!(\"Error creating directory: {}\", path);",
+                "        std::process::exit(1);",
+                "    }",
+                "    let trimmed = p.trim_end_matches('/');",
+                "    let target = if trimmed.is_empty() { \"/\" } else { trimmed };",
+                "    let bytes = target.as_bytes();",
+                "    for i in 1..bytes.len() {",
+                "        if bytes[i] == b'/' && bytes[i - 1] != b'/' {",
+                "            if !_meme_ensure_dir_seg(&target[..i]) {",
+                "                println!(\"Error creating directory: {}\", path);",
+                "                std::process::exit(1);",
+                "            }",
+                "        }",
+                "    }",
+                "    if !_meme_ensure_dir_seg(target) {",
                 "        println!(\"Error creating directory: {}\", path);",
                 "        std::process::exit(1);",
                 "    }",
@@ -2492,5 +2677,114 @@ def generate_rust(ir: ProgramIR) -> str:
             r_fields = gen.records.get(r_name, {})
             record_blocks.extend(_emit_rust_json_record_writer(r_name, r_fields, set(gen.records.keys())))
 
-    out = preamble + record_blocks + fn_blocks + ["fn main() {"] + main_lines + ["}", ""]
+    process_helpers: list[str] = []
+    if gen.uses_run_command or gen.uses_run_interactive:
+        process_helpers.extend([
+            "fn _meme_valid_argv(argv: &[String]) -> bool {",
+            "    !argv.is_empty() && !argv[0].is_empty() && !argv.iter().any(|s| s.as_bytes().contains(&0))",
+            "}",
+            "",
+            "fn _meme_exit_status_code(status: std::process::ExitStatus) -> i64 {",
+            "    #[cfg(unix)]",
+            "    {",
+            "        use std::os::unix::process::ExitStatusExt;",
+            "        if let Some(c) = status.code() {",
+            "            return c as i64;",
+            "        }",
+            "        if let Some(sig) = status.signal() {",
+            "            return 128_i64 + (sig as i64);",
+            "        }",
+            "    }",
+            "    status.code().map(|c| c as i64).unwrap_or(1)",
+            "}",
+            "",
+        ])
+
+    if gen.uses_run_command:
+        process_helpers.extend([
+            "fn _meme_run_command(argv: &[String]) -> Option<ProcessResult> {",
+            "    if !_meme_valid_argv(argv) {",
+            "        return None;",
+            "    }",
+            "    let out = std::process::Command::new(&argv[0])",
+            "        .args(&argv[1..])",
+            "        .stdin(std::process::Stdio::null())",
+            "        .output()",
+            "        .ok()?;",
+            "    Some(ProcessResult {",
+            "        exit_code: _meme_exit_status_code(out.status),",
+            "        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),",
+            "        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),",
+            "    })",
+            "}",
+            "",
+        ])
+
+    if gen.uses_run_interactive:
+        process_helpers.extend([
+            "fn _meme_run_interactive(argv: &[String]) -> Option<i64> {",
+            "    if !_meme_valid_argv(argv) {",
+            "        return None;",
+            "    }",
+            "    use std::io::Write;",
+            "    let _ = std::io::stdout().flush();",
+            "    let _ = std::io::stderr().flush();",
+            "    let status = std::process::Command::new(&argv[0])",
+            "        .args(&argv[1..])",
+            "        .stdin(std::process::Stdio::inherit())",
+            "        .stdout(std::process::Stdio::inherit())",
+            "        .stderr(std::process::Stdio::inherit())",
+            "        .status()",
+            "        .ok()?;",
+            "    Some(_meme_exit_status_code(status))",
+            "}",
+            "",
+        ])
+
+    if gen.uses_current_dir:
+        process_helpers.extend([
+            "fn _meme_current_dir() -> String {",
+            "    match std::env::current_dir() {",
+            "        Ok(p) => p.to_string_lossy().into_owned(),",
+            "        Err(_) => {",
+            "            println!(\"Error getting current directory\");",
+            "            std::process::exit(1);",
+            "        }",
+            "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_change_dir:
+        process_helpers.extend([
+            "fn _meme_try_change_dir(path: &str) -> bool {",
+            "    let p = path.trim();",
+            "    if p.is_empty() || p.as_bytes().contains(&0) {",
+            "        return false;",
+            "    }",
+            "    std::env::set_current_dir(p).is_ok()",
+            "}",
+            "",
+            "fn _meme_change_dir(path: &str) {",
+            "    if !_meme_try_change_dir(path) {",
+            "        println!(\"Error changing directory: {}\", path);",
+            "        std::process::exit(1);",
+            "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_set_env_var:
+        process_helpers.extend([
+            "fn _meme_set_env_var(name: &str, val: &str) {",
+            "    if name.is_empty() || name.contains('=') || name.as_bytes().contains(&0) || val.as_bytes().contains(&0) {",
+            "        println!(\"Error setting environment variable: {}\", name);",
+            "        std::process::exit(1);",
+            "    }",
+            "    std::env::set_var(name, val);",
+            "}",
+            "",
+        ])
+
+    out = preamble + record_blocks + process_helpers + fn_blocks + ["fn main() {"] + main_lines + ["}", ""]
     return "\n".join(out)

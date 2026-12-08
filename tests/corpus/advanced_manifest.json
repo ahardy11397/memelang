@@ -1,6 +1,6 @@
 {
   "corpus_version": 1,
-  "total_scripts": 37,
+  "total_scripts": 38,
   "scripts": [
     {
       "id": 501,
@@ -625,6 +625,23 @@
       "stdin": "",
       "expected_status": "ambiguous",
       "expected_stdout_contains": "",
+      "feature_tags": [],
+      "extensibility_gaps": {
+        "examples": [],
+        "language": []
+      }
+    },
+    {
+      "id": 538,
+      "slug": "542_subprocess_and_process_control",
+      "path": "examples/advanced/542_subprocess_and_process_control.meme",
+      "course": "advanced",
+      "topic": "process_control",
+      "title": "Subprocess and Process Control",
+      "style": "clean",
+      "stdin": "",
+      "expected_status": "ok",
+      "expected_stdout_contains": "eof fallback: eof-default",
       "feature_tags": [],
       "extensibility_gaps": {
         "examples": [],

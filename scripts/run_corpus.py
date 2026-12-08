@@ -142,7 +142,7 @@ def _program_has_fail(program: ProgramIR) -> bool:
 
 
 def get_advanced_and_root_specs() -> list[CorpusScriptSpec]:
-    """Loads the advanced 501-537 specs (advanced examples, 524_build, root demos).
+    """Loads the advanced 501-538 specs (advanced examples, 524_build, root demos).
 
     The corpus data lives in ``tests/corpus/advanced_manifest.json`` with the
     same entry shape as ``tests/corpus/manifest.json``.
@@ -344,7 +344,7 @@ def evaluate_script(
             outcome.program,
             target=target,
             timeout_sec=timeout_sec,
-            stdin_text=spec.stdin if spec.stdin else None,
+            stdin_text=spec.stdin,
             interactive_io=False,
             source_dir=script_path.parent,
             quiet_prompts=True,

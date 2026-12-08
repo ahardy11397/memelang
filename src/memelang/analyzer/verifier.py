@@ -18,16 +18,19 @@ from memelang.ir.schema import (
     ArgCountExpr,
     AssertStmt,
     AssignStmt,
+    BUILTIN_RECORDS,
     BinaryOpExpr,
     BreakStmt,
     CallExpr,
     CallStmt,
+    ChangeDirStmt,
     CharacterOfExpr,
     ClampCollectionStmt,
     CompoundAssignStmt,
     ContinueStmt,
     CopyFileStmt,
     CreateDirectoryStmt,
+    CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptySetExpr,
@@ -84,14 +87,18 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadLineOptExpr,
     RecordDefStmt,
     RecordFieldExpr,
     RecordLiteralExpr,
     RecordSetFieldStmt,
     RenameFileStmt,
     ReturnStmt,
+    RunCommandExpr,
+    RunInteractiveExpr,
     SetAddStmt,
     SetContainsExpr,
+    SetEnvVarStmt,
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
@@ -113,6 +120,7 @@ from memelang.ir.schema import (
     SynthesisItem,
     SynthesisResult,
     TestBlockStmt,
+    TryChangeDirExpr,
     UnaryOpExpr,
     VarDeclStmt,
     VarRefExpr,
@@ -588,10 +596,69 @@ def _validate_identifier(name: str, kind: str, stmt_idx: int | None = None) -> N
         )
 
 
+def _reject_builtin_record(name: str, stmt_idx: int | None = None) -> None:
+    if name in BUILTIN_RECORDS:
+        raise StaticVerificationError(
+            f"cannot redefine built-in record {name}", stmt_idx
+        )
+
+
+def _register_record_slot(
+    records: dict[str, dict[str, MemeType]],
+    name: str,
+    stmt_idx: int | None = None,
+) -> None:
+    _reject_builtin_record(name, stmt_idx)
+    if name in records and records[name]:
+        raise StaticVerificationError(
+            f"Duplicate record definition `{name}`", stmt_idx
+        )
+    records[name] = {}
+
+
 class _StaticChecker:
     def __init__(self) -> None:
         self.functions: dict[str, tuple[list[MemeType], MemeType]] = {}
-        self.records: dict[str, dict[str, MemeType]] = {}
+        self.records: dict[str, dict[str, MemeType]] = {
+            name: {fn: ft for fn, ft in fields}
+            for name, fields in BUILTIN_RECORDS.items()
+        }
+
+    def _expect_type(
+        self,
+        expr: IRExpr,
+        expected: MemeType,
+        scope: _Scope,
+        stmt_idx: int | None,
+        msg: str,
+    ) -> MemeType:
+        actual = self.infer_expr_type(expr, scope, stmt_idx)
+        if actual != expected:
+            raise StaticVerificationError(f"{msg}, got {actual}", stmt_idx)
+        return actual
+
+    def _infer_opt_with_fallback(
+        self,
+        default_val: IRExpr | None,
+        base_type: MemeType,
+        op_name: str,
+        scope: _Scope,
+        stmt_idx: int | None,
+        *,
+        none_is_optional: bool = True,
+    ) -> MemeType:
+        if default_val is not None and not isinstance(default_val, OptionalNoneExpr):
+            self._expect_type(
+                default_val,
+                base_type,
+                scope,
+                stmt_idx,
+                f"`{op_name}` fallback must have type {base_type}",
+            )
+            return base_type
+        if default_val is not None or none_is_optional:
+            return cast(MemeType, f"Optional<{base_type}>")
+        return base_type
 
     def register_func_signature(
         self, stmt: FuncDefStmt, stmt_idx: int | None = None
@@ -1004,36 +1071,10 @@ class _StaticChecker:
                 )
             return "String"
 
-        if isinstance(expr, StringUpperExpr):
-            target_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if target_t != "String":
-                raise StaticVerificationError(
-                    f"`string_upper` requires a String target, got {target_t}", stmt_idx
-                )
-            return "String"
-
-        if isinstance(expr, StringLowerExpr):
-            target_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if target_t != "String":
-                raise StaticVerificationError(
-                    f"`string_lower` requires a String target, got {target_t}", stmt_idx
-                )
-            return "String"
-
-        if isinstance(expr, StringTrimExpr):
-            target_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if target_t != "String":
-                raise StaticVerificationError(
-                    f"`string_trim` requires a String target, got {target_t}", stmt_idx
-                )
-            return "String"
-
-        if isinstance(expr, Sha256Expr):
-            target_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if target_t != "String":
-                raise StaticVerificationError(
-                    f"`sha256` requires a String target, got {target_t}", stmt_idx
-                )
+        if isinstance(expr, (StringUpperExpr, StringLowerExpr, StringTrimExpr, Sha256Expr)):
+            self._expect_type(
+                expr.target, "String", scope, stmt_idx, f"`{expr.expr_type}` requires a String target"
+            )
             return "String"
 
         if isinstance(expr, StringSplitExpr):
@@ -1075,16 +1116,12 @@ class _StaticChecker:
             return "Int"
 
         if isinstance(expr, StringCharAtExpr):
-            target_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if target_t != "String":
-                raise StaticVerificationError(
-                    f"`string_char_at` requires a String target, got {target_t}", stmt_idx
-                )
-            idx_t = self.infer_expr_type(expr.index, scope, stmt_idx)
-            if idx_t != "Int":
-                raise StaticVerificationError(
-                    f"`string_char_at` index must be Int, got {idx_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.target, "String", scope, stmt_idx, "`string_char_at` requires a String target"
+            )
+            self._expect_type(
+                expr.index, "Int", scope, stmt_idx, "`string_char_at` index must be Int"
+            )
             neg_idx = _extract_negative_int_literal(expr.index)
             if neg_idx is not None:
                 tgt_str = format_expr(expr.target)
@@ -1096,64 +1133,40 @@ class _StaticChecker:
             return "String"
 
         if isinstance(expr, FileExistsExpr):
-            fp_t = self.infer_expr_type(expr.filepath, scope, stmt_idx)
-            if fp_t != "String":
-                raise StaticVerificationError(
-                    f"`file_exists` requires String filepath, got {fp_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.filepath, "String", scope, stmt_idx, "`file_exists` requires String filepath"
+            )
             return "Bool"
 
-        if isinstance(expr, ReadFileStringExpr):
-            fp_t = self.infer_expr_type(expr.filepath, scope, stmt_idx)
-            if fp_t != "String":
-                raise StaticVerificationError(
-                    f"`read_file_string` requires String filepath, got {fp_t}", stmt_idx
-                )
-            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
-                d_t = self.infer_expr_type(expr.default_val, scope, stmt_idx)
-                if d_t != "String":
-                    raise StaticVerificationError(
-                        f"`read_file_string` fallback must have type String, got {d_t}", stmt_idx
-                    )
-                return "String"
-            if expr.default_val is not None:
-                return "Optional<String>"
-            return "String"
-
-        if isinstance(expr, ReadFileLinesExpr):
-            fp_t = self.infer_expr_type(expr.filepath, scope, stmt_idx)
-            if fp_t != "String":
-                raise StaticVerificationError(
-                    f"`read_file_lines` requires String filepath, got {fp_t}", stmt_idx
-                )
-            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
-                d_t = self.infer_expr_type(expr.default_val, scope, stmt_idx)
-                if d_t != "List<String>":
-                    raise StaticVerificationError(
-                        f"`read_file_lines` fallback must have type List<String>, got {d_t}", stmt_idx
-                    )
-                return "List<String>"
-            if expr.default_val is not None:
-                return "Optional<List<String>>"
-            return "List<String>"
+        if isinstance(expr, (ReadFileStringExpr, ReadFileLinesExpr)):
+            self._expect_type(
+                expr.filepath,
+                "String",
+                scope,
+                stmt_idx,
+                f"`{expr.expr_type}` requires String filepath",
+            )
+            base_t: MemeType = "String" if isinstance(expr, ReadFileStringExpr) else "List<String>"
+            return self._infer_opt_with_fallback(
+                expr.default_val,
+                base_t,
+                expr.expr_type,
+                scope,
+                stmt_idx,
+                none_is_optional=False,
+            )
 
         if isinstance(expr, ListFilesExpr):
-            pt = self.infer_expr_type(expr.path, scope, stmt_idx)
-            if pt != "String":
-                raise StaticVerificationError(
-                    f"`list_files` requires String path, got {pt}", stmt_idx
-                )
+            self._expect_type(
+                expr.path, "String", scope, stmt_idx, "`list_files` requires String path"
+            )
             return "List<String>"
 
         if isinstance(expr, ArgCountExpr):
             return "Int"
 
         if isinstance(expr, ArgAtExpr):
-            idx_t = self.infer_expr_type(expr.index, scope, stmt_idx)
-            if idx_t != "Int":
-                raise StaticVerificationError(
-                    f"`arg_at` index must be Int, got {idx_t}", stmt_idx
-                )
+            self._expect_type(expr.index, "Int", scope, stmt_idx, "`arg_at` index must be Int")
             if (
                 isinstance(expr.index, LiteralExpr)
                 and isinstance(expr.index.value, int)
@@ -1166,34 +1179,28 @@ class _StaticChecker:
             return "String"
 
         if isinstance(expr, ReadJsonListExpr):
-            fp_t = self.infer_expr_type(expr.filepath, scope, stmt_idx)
-            if fp_t != "String":
-                raise StaticVerificationError(
-                    f"`read_json_list` requires String filepath, got {fp_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.filepath, "String", scope, stmt_idx, "`read_json_list` requires String filepath"
+            )
             if expr.element_type not in ("Int", "Float", "String", "Bool"):
                 raise StaticVerificationError(
                     f"`read_json_list` element_type must be Int, Float, String, or Bool, got {expr.element_type}",
                     stmt_idx,
                 )
             target_list_t = cast(MemeType, f"List<{expr.element_type}>")
-            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
-                d_t = self.infer_expr_type(expr.default_val, scope, stmt_idx)
-                if d_t != target_list_t:
-                    raise StaticVerificationError(
-                        f"`read_json_list` fallback must have type {target_list_t}, got {d_t}", stmt_idx
-                    )
-                return target_list_t
-            if expr.default_val is not None:
-                return f"Optional<{target_list_t}>"
-            return target_list_t
+            return self._infer_opt_with_fallback(
+                expr.default_val,
+                target_list_t,
+                "read_json_list",
+                scope,
+                stmt_idx,
+                none_is_optional=False,
+            )
 
         if isinstance(expr, StringLengthExpr):
-            target_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if target_t != "String":
-                raise StaticVerificationError(
-                    f"`string_length` requires a String target, got {target_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.target, "String", scope, stmt_idx, "`string_length` requires a String target"
+            )
             return "Int"
 
         if isinstance(expr, StringSliceExpr):
@@ -1222,48 +1229,40 @@ class _StaticChecker:
             return "String"
 
         if isinstance(expr, ParseIntExpr):
-            t_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if t_t != "String":
-                raise StaticVerificationError(
-                    f"`parse_int` requires String target, got {t_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.target, "String", scope, stmt_idx, "`parse_int` requires String target"
+            )
             return "Int"
 
         if isinstance(expr, ParseIntOrDefaultExpr):
-            t_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if t_t != "String":
-                raise StaticVerificationError(
-                    f"`parse_int_or_default` requires String target, got {t_t}", stmt_idx
-                )
-            d_t = self.infer_expr_type(expr.default_val, scope, stmt_idx)
-            if d_t != "Int":
-                raise StaticVerificationError(
-                    f"`parse_int_or_default` default value must be Int, got {d_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.target, "String", scope, stmt_idx, "`parse_int_or_default` requires String target"
+            )
+            self._expect_type(
+                expr.default_val,
+                "Int",
+                scope,
+                stmt_idx,
+                "`parse_int_or_default` default value must be Int",
+            )
             return "Int"
 
         if isinstance(expr, (IsDigitExpr, IsLetterExpr, IsUpperExpr, IsLowerExpr)):
-            t_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if t_t != "String":
-                raise StaticVerificationError(
-                    f"`{expr.expr_type}` requires String target, got {t_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.target, "String", scope, stmt_idx, f"`{expr.expr_type}` requires String target"
+            )
             return "Bool"
 
         if isinstance(expr, FloatOfExpr):
-            t_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if t_t != "Int":
-                raise StaticVerificationError(
-                    f"`float of` requires Int target, got {t_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.target, "Int", scope, stmt_idx, "`float of` requires Int target"
+            )
             return "Float"
 
         if isinstance(expr, NumberOfExpr):
-            t_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if t_t != "String":
-                raise StaticVerificationError(
-                    f"`number of` requires String target, got {t_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.target, "String", scope, stmt_idx, "`number of` requires String target"
+            )
             if isinstance(expr.target, LiteralExpr) and expr.target.data_type == "String":
                 if not isinstance(expr.target.value, str) or len(expr.target.value) != 1:
                     raise StaticVerificationError(
@@ -1273,11 +1272,9 @@ class _StaticChecker:
             return "Int"
 
         if isinstance(expr, CharacterOfExpr):
-            t_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if t_t != "Int":
-                raise StaticVerificationError(
-                    f"`character of` requires Int target, got {t_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.target, "Int", scope, stmt_idx, "`character of` requires Int target"
+            )
             if isinstance(expr.target, LiteralExpr) and expr.target.data_type == "Int":
                 val = expr.target.value
                 if isinstance(val, int) and (val < 0 or val > 0x10FFFF or (0xD800 <= val <= 0xDFFF)):
@@ -1287,19 +1284,15 @@ class _StaticChecker:
             return "String"
 
         if isinstance(expr, FormatIntExpr):
-            t_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if t_t != "Int":
-                raise StaticVerificationError(
-                    f"`format_int` requires Int target, got {t_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.target, "Int", scope, stmt_idx, "`format_int` requires Int target"
+            )
             return "String"
 
         if isinstance(expr, FormatFloatExpr):
-            t_t = self.infer_expr_type(expr.target, scope, stmt_idx)
-            if t_t != "Float":
-                raise StaticVerificationError(
-                    f"`format_float` requires Float target, got {t_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.target, "Float", scope, stmt_idx, "`format_float` requires Float target"
+            )
             if (
                 not isinstance(expr.decimals, LiteralExpr)
                 or expr.decimals.data_type != "Int"
@@ -1318,26 +1311,53 @@ class _StaticChecker:
             return "Int"
 
         if isinstance(expr, EnvVarExpr):
-            v_t = self.infer_expr_type(expr.var_name, scope, stmt_idx)
-            if v_t != "String":
-                raise StaticVerificationError(
-                    f"`{expr.expr_type}` var_name must be String, got {v_t}", stmt_idx
-                )
-            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
-                d_t = self.infer_expr_type(expr.default_val, scope, stmt_idx)
-                if d_t != "String":
-                    raise StaticVerificationError(
-                        f"`{expr.expr_type}` fallback must have type String, got {d_t}", stmt_idx
-                    )
-                return "String"
-            return "Optional<String>"
+            self._expect_type(
+                expr.var_name,
+                "String",
+                scope,
+                stmt_idx,
+                f"`{expr.expr_type}` var_name must be String",
+            )
+            return self._infer_opt_with_fallback(
+                expr.default_val, "String", expr.expr_type, scope, stmt_idx
+            )
+
+        if isinstance(expr, (RunCommandExpr, RunInteractiveExpr)):
+            self._expect_type(
+                expr.argv,
+                "List<String>",
+                scope,
+                stmt_idx,
+                f"`{expr.expr_type}` requires List<String> argv",
+            )
+            return "Optional<ProcessResult>" if isinstance(expr, RunCommandExpr) else "Optional<Int>"
+
+        if isinstance(expr, CurrentDirExpr):
+            return "String"
+
+        if isinstance(expr, TryChangeDirExpr):
+            self._expect_type(
+                expr.path,
+                "String",
+                scope,
+                stmt_idx,
+                f"`{expr.expr_type}` requires String path",
+            )
+            return "Bool"
+
+        if isinstance(expr, ReadLineOptExpr):
+            return self._infer_opt_with_fallback(
+                expr.default_val, "String", expr.expr_type, scope, stmt_idx
+            )
 
         if isinstance(expr, (ReadJsonRecordExpr, ReadJsonRecordsExpr)):
-            fp_t = self.infer_expr_type(expr.filepath, scope, stmt_idx)
-            if fp_t != "String":
-                raise StaticVerificationError(
-                    f"`{expr.expr_type}` filepath must be String, got {fp_t}", stmt_idx
-                )
+            self._expect_type(
+                expr.filepath,
+                "String",
+                scope,
+                stmt_idx,
+                f"`{expr.expr_type}` filepath must be String",
+            )
             if expr.record_name not in self.records:
                 raise StaticVerificationError(
                     f"Unknown record `{expr.record_name}` in `{expr.expr_type}`", stmt_idx
@@ -1347,15 +1367,15 @@ class _StaticChecker:
                 self._validate_json_field_type(
                     ftype, fname, expr.record_name, expr.expr_type, stmt_idx, allow_records=True
                 )
-            base_ret = expr.record_name if isinstance(expr, ReadJsonRecordExpr) else f"List<{expr.record_name}>"
-            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
-                d_t = self.infer_expr_type(expr.default_val, scope, stmt_idx)
-                if d_t != base_ret:
-                    raise StaticVerificationError(
-                        f"`{expr.expr_type}` fallback must have type {base_ret}, got {d_t}", stmt_idx
-                    )
-                return base_ret
-            return f"Optional<{base_ret}>"
+            base_ret = cast(
+                MemeType,
+                expr.record_name
+                if isinstance(expr, ReadJsonRecordExpr)
+                else f"List<{expr.record_name}>",
+            )
+            return self._infer_opt_with_fallback(
+                expr.default_val, base_ret, expr.expr_type, scope, stmt_idx
+            )
 
         if isinstance(expr, RecordLiteralExpr):
             if expr.record_name not in self.records:
@@ -1785,27 +1805,25 @@ class _StaticChecker:
             return False
 
         if isinstance(stmt, FailStmt):
-            msg_t = self.infer_expr_type(stmt.message, scope, stmt_idx)
-            if msg_t != "String":
-                raise StaticVerificationError(
-                    f"`fail_stmt` requires String message, got {msg_t}", stmt_idx
-                )
+            self._expect_type(
+                stmt.message, "String", scope, stmt_idx, "`fail_stmt` requires String message"
+            )
             return True
 
         if isinstance(stmt, ExitStmt):
-            code_t = self.infer_expr_type(stmt.code, scope, stmt_idx)
-            if code_t != "Int":
-                raise StaticVerificationError(
-                    f"`exit_stmt` requires Int code, got {code_t}", stmt_idx
-                )
+            self._expect_type(
+                stmt.code, "Int", scope, stmt_idx, "`exit_stmt` requires Int code"
+            )
             return True
 
         if isinstance(stmt, AssertStmt):
-            cond_t = self.infer_expr_type(stmt.condition, scope, stmt_idx)
-            if cond_t != "Bool":
-                raise StaticVerificationError(
-                    f"`assert_stmt` condition must evaluate to Bool, got {cond_t}", stmt_idx
-                )
+            self._expect_type(
+                stmt.condition,
+                "Bool",
+                scope,
+                stmt_idx,
+                "`assert_stmt` condition must evaluate to Bool",
+            )
             return False
 
         if isinstance(stmt, TestBlockStmt):
@@ -1839,11 +1857,9 @@ class _StaticChecker:
             return False
 
         if isinstance(stmt, IfStmt):
-            cond_t = self.infer_expr_type(stmt.condition, scope, stmt_idx)
-            if cond_t != "Bool":
-                raise StaticVerificationError(
-                    f"`if` condition must evaluate to Bool, got {cond_t}", stmt_idx
-                )
+            self._expect_type(
+                stmt.condition, "Bool", scope, stmt_idx, "`if` condition must evaluate to Bool"
+            )
             then_scope = _Scope(parent=scope)
             then_ret = False
             for child in stmt.then_body:
@@ -2007,11 +2023,9 @@ class _StaticChecker:
             return False
 
         if isinstance(stmt, WhileStmt):
-            cond_t = self.infer_expr_type(stmt.condition, scope, stmt_idx)
-            if cond_t != "Bool":
-                raise StaticVerificationError(
-                    f"`while` condition must evaluate to Bool, got {cond_t}", stmt_idx
-                )
+            self._expect_type(
+                stmt.condition, "Bool", scope, stmt_idx, "`while` condition must evaluate to Bool"
+            )
             loop_scope = _Scope(parent=scope)
             for child in stmt.body:
                 self.check_stmt(
@@ -2102,16 +2116,13 @@ class _StaticChecker:
 
         if isinstance(stmt, RecordDefStmt):
             _validate_identifier(stmt.name, "record", stmt_idx)
+            _reject_builtin_record(stmt.name, stmt_idx)
             if expected_return is not None:
                 raise StaticVerificationError(
                     "Nested record definitions inside functions are not supported",
                     stmt_idx,
                 )
-            if stmt.name in self.records and self.records[stmt.name]:
-                raise StaticVerificationError(
-                    f"Duplicate record definition `{stmt.name}`", stmt_idx
-                )
-            self.records[stmt.name] = {}
+            _register_record_slot(self.records, stmt.name, stmt_idx)
             fields: dict[str, MemeType] = {}
             for f in stmt.fields:
                 _validate_identifier(f.name, "record field", stmt_idx)
@@ -2216,25 +2227,19 @@ class _StaticChecker:
                 )
             return False
 
-        if isinstance(stmt, WriteFileStmt):
-            fp_t = self.infer_expr_type(stmt.filepath, scope, stmt_idx)
-            if fp_t != "String":
-                raise StaticVerificationError(
-                    f"`write_file` requires String filepath, got {fp_t}", stmt_idx
-                )
-            c_t = self.infer_expr_type(stmt.content, scope, stmt_idx)
-            if c_t != "String":
-                raise StaticVerificationError(
-                    f"`write_file` requires String content, got {c_t}", stmt_idx
-                )
+        if isinstance(stmt, (WriteFileStmt, AppendFileStmt)):
+            self._expect_type(
+                stmt.filepath, "String", scope, stmt_idx, f"`{stmt.op}` requires String filepath"
+            )
+            self._expect_type(
+                stmt.content, "String", scope, stmt_idx, f"`{stmt.op}` requires String content"
+            )
             return False
 
         if isinstance(stmt, WriteJsonStmt):
-            fp_t = self.infer_expr_type(stmt.filepath, scope, stmt_idx)
-            if fp_t != "String":
-                raise StaticVerificationError(
-                    f"`write_json` filepath must be String, got {fp_t}", stmt_idx
-                )
+            self._expect_type(
+                stmt.filepath, "String", scope, stmt_idx, "`write_json` filepath must be String"
+            )
             target_t = self.infer_expr_type(stmt.target, scope, stmt_idx)
             rec_name: str | None = None
             if target_t in self.records:
@@ -2252,51 +2257,37 @@ class _StaticChecker:
                 )
             return False
 
-        if isinstance(stmt, AppendFileStmt):
-            fp_t = self.infer_expr_type(stmt.filepath, scope, stmt_idx)
-            if fp_t != "String":
-                raise StaticVerificationError(
-                    f"`append_file` requires String filepath, got {fp_t}", stmt_idx
-                )
-            c_t = self.infer_expr_type(stmt.content, scope, stmt_idx)
-            if c_t != "String":
-                raise StaticVerificationError(
-                    f"`append_file` requires String content, got {c_t}", stmt_idx
-                )
-            return False
-
         if isinstance(stmt, (CopyFileStmt, MoveFileStmt)):
-            st = self.infer_expr_type(stmt.src, scope, stmt_idx)
-            if st != "String":
-                raise StaticVerificationError(
-                    f"`{stmt.op}` requires String src, got {st}", stmt_idx
-                )
-            dt = self.infer_expr_type(stmt.dst, scope, stmt_idx)
-            if dt != "String":
-                raise StaticVerificationError(
-                    f"`{stmt.op}` requires String dst, got {dt}", stmt_idx
-                )
+            self._expect_type(
+                stmt.src, "String", scope, stmt_idx, f"`{stmt.op}` requires String src"
+            )
+            self._expect_type(
+                stmt.dst, "String", scope, stmt_idx, f"`{stmt.op}` requires String dst"
+            )
             return False
 
         if isinstance(stmt, RenameFileStmt):
-            pt = self.infer_expr_type(stmt.path, scope, stmt_idx)
-            if pt != "String":
-                raise StaticVerificationError(
-                    f"`rename_file` requires String path, got {pt}", stmt_idx
-                )
-            nt = self.infer_expr_type(stmt.new_name, scope, stmt_idx)
-            if nt != "String":
-                raise StaticVerificationError(
-                    f"`rename_file` requires String new_name, got {nt}", stmt_idx
-                )
+            self._expect_type(
+                stmt.path, "String", scope, stmt_idx, "`rename_file` requires String path"
+            )
+            self._expect_type(
+                stmt.new_name, "String", scope, stmt_idx, "`rename_file` requires String new_name"
+            )
             return False
 
-        if isinstance(stmt, (DeleteFileStmt, CreateDirectoryStmt)):
-            pt = self.infer_expr_type(stmt.path, scope, stmt_idx)
-            if pt != "String":
-                raise StaticVerificationError(
-                    f"`{stmt.op}` requires String path, got {pt}", stmt_idx
-                )
+        if isinstance(stmt, (DeleteFileStmt, CreateDirectoryStmt, ChangeDirStmt)):
+            self._expect_type(
+                stmt.path, "String", scope, stmt_idx, f"`{stmt.op}` requires String path"
+            )
+            return False
+
+        if isinstance(stmt, SetEnvVarStmt):
+            self._expect_type(
+                stmt.var_name, "String", scope, stmt_idx, f"`{stmt.op}` var_name must be String"
+            )
+            self._expect_type(
+                stmt.value, "String", scope, stmt_idx, f"`{stmt.op}` value must be String"
+            )
             return False
 
         if isinstance(stmt, ImportStmt):
@@ -2589,6 +2580,7 @@ def _resolve_and_verify_modules(
     for mod_name in topo_order:
         m = module_map[mod_name]
         for r in m.records:
+            _reject_builtin_record(r.name)
             if r.name in all_def_origins:
                 prev_mod = all_def_origins[r.name]
                 if prev_mod != mod_name:
@@ -2630,9 +2622,7 @@ def _resolve_and_verify_modules(
 
         # Check records
         for r in m.records:
-            if r.name in mod_checker.records and mod_checker.records[r.name]:
-                raise StaticVerificationError(f"Duplicate record definition `{r.name}`", None)
-            mod_checker.records[r.name] = {}
+            _register_record_slot(mod_checker.records, r.name)
         for r in m.records:
             mod_checker.check_stmt(r, _Scope(), stmt_idx=None, is_top_level=True)
             m.record_defs[r.name] = mod_checker.records[r.name]
@@ -2692,6 +2682,7 @@ def verify_program(program: ProgramIR, source_path: Path | str | None = None) ->
             imported_names: set[str] = set()
             for d in program.imported_definitions:
                 if isinstance(d, RecordDefStmt):
+                    _reject_builtin_record(d.name)
                     if d.name in imported_names:
                         raise StaticVerificationError(f"Duplicate imported definition `{d.name}`")
                     imported_names.add(d.name)
@@ -2712,9 +2703,7 @@ def verify_program(program: ProgramIR, source_path: Path | str | None = None) ->
                         f"Collision: `{s.name}` collides with imported definition"
                     )
             for r in imported_records:
-                if r.name in checker.records and checker.records[r.name]:
-                    raise StaticVerificationError(f"Duplicate record definition `{r.name}`")
-                checker.records[r.name] = {}
+                _register_record_slot(checker.records, r.name)
             for r in imported_records:
                 checker.check_stmt(r, _Scope(), stmt_idx=None, is_top_level=True)
             for f in imported_funcs:
@@ -2729,11 +2718,7 @@ def verify_program(program: ProgramIR, source_path: Path | str | None = None) ->
     # Pass 1: register all records
     for idx, stmt in enumerate(program.statements, start=1):
         if isinstance(stmt, RecordDefStmt):
-            if stmt.name in checker.records and checker.records[stmt.name]:
-                raise StaticVerificationError(
-                    f"Duplicate record definition `{stmt.name}`", idx
-                )
-            checker.records[stmt.name] = {}
+            _register_record_slot(checker.records, stmt.name, idx)
     for idx, stmt in enumerate(program.statements, start=1):
         if isinstance(stmt, RecordDefStmt):
             checker.check_stmt(stmt, root_scope, stmt_idx=idx, is_top_level=True)

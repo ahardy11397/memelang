@@ -1,9 +1,9 @@
 # Memelang Cookbook — Practical Recipes
 
 Ready-to-copy Memelang snippets for common tasks. Every recipe tagged
-**native** was compiled and run with the shipped native compiler
-(`./memelang run recipe.meme`); recipes tagged **Python toolchain** use
-language features the native build does not expose yet (see the
+**native** uses Canonical Structured English supported by both the native
+compiler (`./memelang run recipe.meme`) and all six targets of the Python
+toolchain (see the
 [Writing Guide](WRITING_GUIDE.md#appendix-the-python-toolchain)).
 
 ---
@@ -65,36 +65,24 @@ print text of result   # → 42 (or 100 if `nothing`)
 
 ---
 
-## 5. Key-value store without maps (native-safe idiom)
+## 5. Key-value store with maps — native
 
-Maps (`Map<K, V>`) are Python toolchain only. The portable idiom is two
-parallel lists and an `Optional`-returning lookup:
+Maps (`Map<K, V>`) are first-class natively with literals, `empty Map<K, V>`,
+lookup with defaults, membership checks, and deterministic sorted-key iteration:
 
 ```meme
-function lookup(ks: List<String>, vs: List<String>, k: String) -> Optional<String>:
-    for i from 0 to length of ks - 1:
-        if ks[i] == k:
-            return optional vs[i]
-    return nothing
+define roles: Map<String, String> as {"alice": "admin", "bob": "editor"}
+set roles["carol"] to "viewer"
 
-define ks: List<String> as empty List<String>
-define vs: List<String> as empty List<String>
-append "alice" to ks
-append "admin" to vs
-append "bob" to ks
-append "editor" to vs
+if roles has key "bob":
+    print roles["bob"]                         # -> editor
 
-define role as lookup(ks, vs, "bob")
-if role is not nothing:
-    print value of role        # → editor
-define guest as lookup(ks, vs, "carol")
-if guest is nothing:
-    print "guest"              # → guest
+define guest as roles["dave"] default "guest"
+print guest                                    # -> guest
+
+for each user in roles:                        # sorted key order
+    print user, roles[user]
 ```
-
-If you *do* have the Python toolchain, prefer real maps —
-`define m as {"a": 1}`, `m[k]`, `m[k] default <d>`, `m has key k`, and
-deterministic sorted-key iteration.
 
 ---
 
@@ -184,12 +172,13 @@ if back is nothing:
 ```
 
 The JSON is a real typed record — schema mismatches and missing files return
-`nothing` instead of crashing. (JSON *lists* of records and
-`read json file ... as List<T>` are Python toolchain only.)
+`nothing` instead of crashing. Lists of records (`read json records Item ...`
+and `write items as json to file ...`) and primitive lists
+(`read json file "nums.json" as List<Int>`) are also supported natively.
 
 ---
 
-## 11. Sort and filter a list — Python toolchain
+## 11. Sort and filter a list — native
 
 ```meme
 define xs: List<Int> as [3, 1, 2]
@@ -199,12 +188,13 @@ for each n in xs:
     print n
 ```
 
-Sorting, filtering, and the `sort A into B` copy idiom are not yet in the
-native subset. Natively, build a new list by iteration and `append`.
+`sort ... ascending` / `descending` and `filter ... where ...` mutate the list
+in place. To keep the original list intact, copy it first (`define ys: List<Int> as xs`)
+and sort the copy (`sort ys ascending`).
 
 ---
 
-## 12. Match on a status code — Python toolchain
+## 12. Match on a status code — native
 
 ```meme
 match status_code:
@@ -216,10 +206,69 @@ match status_code:
         print "Other"
 ```
 
-`match` / `when` / `otherwise` are not yet native; use an `if` / `else if` /
-`else` chain in native programs.
+---
+
+## 13. Run an external command safely (pdftotext / exiftool) — native
+
+Pass an explicit `List<String>` argv array to `run command` — Memelang invokes
+the binary directly without a shell, eliminating shell injection:
+
+```meme
+define pdf_path: String as "report.pdf"
+define res_opt: Optional<ProcessResult> as run command ["pdftotext", pdf_path, "-"]
+if res_opt is nothing:
+    print error "could not launch pdftotext"
+    exit with code 1
+
+define res: ProcessResult as value of res_opt
+if res.exit_code != 0:
+    print error "pdftotext failed:", res.stderr
+    exit with code 1
+
+print res.stdout
+```
+
+The same pattern works for `exiftool`, `git`, `rg`, or any CLI utility returning
+text on stdout. Always check `is nothing` first to handle missing binaries or
+permission errors cleanly.
 
 ---
 
-All recipes marked **native** were verified against the shipped v0.5.1-beta
-binary. Copy, adapt, and combine them to build richer applications.
+## 14. Interactive shell / REPL loop — native
+
+Combine `current directory`, `read line or else nothing` (to exit cleanly on EOF),
+`try change directory`, `set environment variable`, and `run interactive` (which
+inherits stdin/stdout/stderr):
+
+```meme
+while true:
+    define cwd: String as current directory
+    define line_opt: Optional<String> as read line or else nothing
+    if line_opt is nothing:
+        break
+
+    define line: String as trim (value of line_opt)
+    if length of string line == 0:
+        continue
+    if line == "exit":
+        break
+
+    define parts: List<String> as split line by " "
+    if parts[0] == "cd" and length of parts > 1:
+        if not (try change directory parts[1]):
+            print error "cd failed:", parts[1]
+    else if parts[0] == "export" and length of parts >= 3:
+        set environment variable parts[1] to parts[2]
+    else if parts[0] == "pwd":
+        print cwd
+    else:
+        define rc_opt: Optional<Int> as run interactive parts
+        if rc_opt is nothing:
+            print error "command not found:", parts[0]
+```
+
+---
+
+All recipes use Canonical Structured English supported across the native compiler
+and all six Python toolchain targets. Copy, adapt, and combine them to build
+richer applications.

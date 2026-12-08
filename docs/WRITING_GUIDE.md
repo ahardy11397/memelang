@@ -310,7 +310,7 @@ for each n in numbers:
   `break`/`continue` inside a function body must be enclosed by a loop *inside
   that function*.
 
-**Match / Switch statements** (**Python toolchain only** — not yet in the native subset):
+**Match / Switch statements** (native):
 
 ```meme
 match status_code:
@@ -341,7 +341,7 @@ print length of xs
 remove last item from xs                   # pop the final element
 ```
 
-**Sorting and filtering** (**Python toolchain only** — not yet native):
+**Sorting and filtering** (native):
 
 ```meme
 sort numbers ascending                     # in-place
@@ -352,9 +352,9 @@ define sorted_copy: List<Int> as numbers   # copy first
 sort sorted_copy ascending                 # then sort the copy
 ```
 
-Neither sorting nor filtering is available natively today — build a new list
-by iterating and `append`-ing the values you want, or keep sorting work in
-programs built with the Python toolchain.
+Both `sort <list> ascending|descending` and `filter <list> where ...` are
+supported natively. (The single-line `sort A into B` copy-sort phrasing is
+**Python toolchain only**.)
 
 **Indexing policy:**
 - 0-based bracket indexing only: `numbers[0]`, `sorted[length of sorted - 1]`.
@@ -463,14 +463,12 @@ voice; the `withdraw from 100, 30` phrasing is conversational — **Python
 toolchain only**.)
 
 - A function has **one static return type**. If one branch returns a number and
-  another returns an error string, write the error branch as a failure
-  (**Python toolchain only** — this example uses `fail with` and the JSON
-  number-list reader):
+  another returns an error string, write the error branch as a failure:
 
 ```meme
 function loadFile(filepath: String) -> List<Float>:
     if filepath ends with ".json":
-        define list fromFile as read JSON number list from filepath
+        define list fromFile as read json file filepath as List<Float>
         return fromFile
     else:
         fail with "Wrong File Type"
@@ -478,8 +476,10 @@ function loadFile(filepath: String) -> List<Float>:
 
 `fail with "<message>"` prints the message to stdout and **exits with status
 code 1** — it counts as a diverging/returning branch, so the static verifier
-stays happy. (**Python toolchain only** for now; natively, use
-`print error "..."` + `exit with code 1`.)
+stays happy. Both `fail with` and `read json file ... as List<Float>` are
+supported natively (as is `print error "..."` + `exit with code 1`). Note that
+the older `read JSON number list from <path>` phrasing is **Python toolchain
+only**.
 
 To exit immediately with an arbitrary integer status code (without printing):
 
@@ -631,7 +631,7 @@ function authenticate(user_id: Int, username: String) -> AuthResponse:
     return AuthResponse(success=true, user=u)
 ```
 
-### Maps (Lookup Tables / Dictionaries) — Python toolchain only
+### Maps (Lookup Tables / Dictionaries)
 
 Maps associate keys of a static type with values of a static type:
 
@@ -652,13 +652,9 @@ for each k in user_roles:                  # sorted deterministic key order
     print k, user_roles[k]
 ```
 
-> **Native note:** maps are not yet in the native subset (literals, `keys of`,
-> sorted key iteration, and map JSON). A portable native-safe idiom is two
-> parallel lists with an `Optional`-returning lookup — see the
-> [Cookbook](COOKBOOK.md#5-key-value-store-without-maps-native-safe-idiom).
-
-All six reference targets generate native representations with deterministic
-output formatting and sorted-key iteration parity.
+Maps (`Map<K, V>`), map literals, `empty Map<K, V>`, key lookup/defaults,
+`has key`, insertion, and sorted-key iteration are all supported natively and
+across all six reference targets with deterministic output formatting.
 
 ---
 
@@ -684,17 +680,15 @@ print contents
   the null-safe form (section 11j).
 - **`file exists <path>`** — returns `Bool`. Never raises a runtime error.
 
-> **Native note:** `write file`, `read string from file`, `file exists`, and
-> `delete file` are supported natively. All writes (`write file` and `write ...
-> as json`, as well as `append`, `copy`, `move`, and `rename` in the Python
-> toolchain) write atomically via temporary files with `O_NOFOLLOW` and refuse
-> symlink targets. The filesystem-management verbs below (`append ... to file`,
-> `copy`, `move`, `rename`, `create directory`, `list files in`) and
-> `read lines from file` are currently **Python toolchain only**. Programs run
-> in your current directory with the native driver, so relative paths behave as
-> expected.
+> **Native note:** `write file`, `read string from file`, `file exists`,
+> `delete file`, `append ... to file`, `copy file`, `move file`, `rename file`,
+> `create directory`, `list files in`, and `read lines from file` are all
+> supported natively. All writes (`write file`, `write ... as json`, `append`,
+> `copy`, `move`, and `rename`) write atomically via temporary files with
+> `O_NOFOLLOW` and refuse symlink targets. Programs run in your current
+> directory with the native driver, so relative paths behave as expected.
 
-### File Management (11b.1) — Python toolchain only
+### File Management (11b.1)
 
 ```meme
 copy file "raw/card.jpg" to "photos/card.jpg"
@@ -706,10 +700,10 @@ define names: List<String> as list files in "photos"
 ```
 
 - **`copy file <src> to <dst>`** — copies, overwriting an existing destination;
-  creates parent directories if needed. Missing source: `Error copying file: <src>`, exit 1.
-- **`move file <src> to <dst>`** — moves (overwrites destination). Missing source: `Error moving file: <src>`, exit 1.
-- **`rename file <path> to <new-name>`** — renames (relocates if `<new-name>` is a path).
-- **`delete file <path>`** — removes the file (supported natively). Missing file: `Error deleting file: <path>`, exit 1.
+  requires existing parent directories (does not auto-create parents). Missing source: `Error copying file: <src>`, exit 1.
+- **`move file <src> to <dst>`** — moves (overwrites destination; handles relocation across directories). Missing source: `Error moving file: <src>`, exit 1.
+- **`rename file <path> to <new-name>`** — renames within the same directory; `<new-name>` must be a bare filename without `/` or `\` (`move file` handles relocation).
+- **`delete file <path>`** — removes the file. Missing file: `Error deleting file: <path>`, exit 1.
 - **`create directory <path>`** — recursive, idempotent (`mkdir -p` semantics).
 - **`list files in <path>`** — `List<String>` of entry names, **sorted
   lexicographically**. Invalid path: `Error listing directory: <path>`, exit 1.
@@ -727,16 +721,15 @@ if is digit first_char:
   evaluated only when parsing fails.
 - **`is digit <c>`** — true when `<c>` is a single character `0`-`9`.
 
-### List Removal (11b.3)
+### List and Set Removal (11b.3)
 
 - **`remove item <index> from <list-var>`** — removes the element at `<index>`
-  in place (**Python toolchain only**).
-- **`remove last item from <list-var>`** — removes the final element
-  (supported natively).
-- **`remove <value> from <set-var>`** — set removal (**Python toolchain only**;
-  natively, sets support `add` and `contains`).
+  in place (native).
+- **`remove last item from <list-var>`** — removes the final element (native).
+- **`remove <value> from set <set-var>`** — set removal (native; no-op if
+  absent).
 
-### Line-by-Line File Reading (11b.4) — Python toolchain only
+### Line-by-Line File Reading (11b.4)
 
 ```meme
 define lines: List<String> as read lines from file "cards.csv"
@@ -1009,9 +1002,10 @@ if loaded is not nothing:
   mismatch safely returns `nothing`.
 - **Reading record list:** `read json records <RecordType> from file <path> or
   else nothing` → `Optional<List<RecordType>>`.
-- **Writing:** `write <record-expr> as json to file <path>` (single record;
-  lists of records via `write <list-of-records> as json to file <path>` —
-  Python toolchain only).
+- **Writing:** `write <record-expr> as json to file <path>` and
+  `write <list-of-records> as json to file <path>` (both native).
+- **Reading primitive lists:** `read json file <path> as List<Int|Float|String|Bool>`
+  (with optional `or else nothing` / `or else <default>` — native).
 - **Field mappings:** primitives, collection fields, nested records, optional
   records, and collections of records, with proper escaping and recursive
   composition across all six reference targets.
@@ -1021,7 +1015,7 @@ if loaded is not nothing:
 
 ---
 
-## 11i. System Clock and Environment Variables — Python toolchain only
+## 11i. System Clock and Environment Variables
 
 ```meme
 define now: Int as current epoch seconds
@@ -1033,9 +1027,12 @@ print port
 ```
 
 - **`current epoch seconds`** — `Int` POSIX epoch timestamp (seconds since
-  1970-01-01T00:00:00Z UTC).
+  1970-01-01T00:00:00Z UTC; native).
 - **`environment variable <name-expr>`** — `Optional<String>`; `optional <val>`
-  if set, `nothing` if unset.
+  if set, `nothing` if unset (native).
+- **`set environment variable <name> to <value>`** — mutates the process
+  environment in place so subsequent `environment variable` lookups and child
+  processes observe the new value (section 11m).
 
 ---
 
@@ -1060,7 +1057,7 @@ if lines is nothing:
   `read string from file <path> or else "default"` (**lazy** — the default is
   evaluated only when absent).
 - **Lines reader:** `read lines from file <path> or else nothing` →
-  `Optional<List<String>>` (**Python toolchain only**).
+  `Optional<List<String>>` (native; also supports `or else <default>`).
 
 ---
 
@@ -1076,7 +1073,7 @@ add "apple" to set fruits
 print length of fruits
 if fruits contains "apple":
     print "has apple"
-remove "apple" from set fruits          # Python toolchain only
+remove "apple" from set fruits
 for each item in fruits:                # always sorted order
     print item
 ```
@@ -1085,7 +1082,7 @@ for each item in fruits:                # always sorted order
 - **Declaration:** `define <name> as empty set of <T>` or
   `define <name>: Set<T> as empty Set<T>`.
 - **Operations:** `add <expr> to set <name>` (idempotent);
-  `remove <expr> from set <name>` (no-op if absent — Python toolchain only);
+  `remove <expr> from set <name>` (no-op if absent, native);
   `<name> contains <expr>` (structural equality for records);
   `length of <name>`.
 - **Deterministic sorted iteration:** sets always visit elements in sorted order
@@ -1119,6 +1116,64 @@ for each row in grid:
 
 ---
 
+## 11m. Subprocess Execution and Process Control
+
+Spawn external commands safely without shell injection, inspect and change the
+working directory, update environment variables, and read EOF-aware lines from
+stdin:
+
+```meme
+define res_opt: Optional<ProcessResult> as run command ["printf", "%s", "ok"]
+if res_opt is not nothing:
+    define res: ProcessResult as value of res_opt
+    print res.exit_code, res.stdout, res.stderr
+
+define rc_opt: Optional<Int> as run interactive ["true"]
+print rc_opt or else -1
+
+define cwd: String as current directory
+if try change directory "/tmp":
+    change directory cwd
+
+set environment variable "MEME_APP_MODE" to "prod"
+define line_opt: Optional<String> as read line or else nothing
+```
+
+### Built-in `ProcessResult` Record
+- `ProcessResult` has fields `exit_code: Int`, `stdout: String`, `stderr: String`.
+- Always available without declaration; redefining `record ProcessResult:` is
+  rejected statically (`cannot redefine built-in record ProcessResult`).
+
+### Static Rules & Parity Semantics
+- **`run command <argv>`** (`List<String>` → `Optional<ProcessResult>`):
+  executes `argv[0]` directly with no shell invocation (`execvp` / `spawn`,
+  redirecting child stdin to `/dev/null`). Returns `nothing` if `argv` is empty,
+  `argv[0]` is empty, any argument contains an interior NUL byte, or spawning
+  fails (`ENOENT`, `EACCES`, etc.). Spawned processes with non-zero exit codes
+  still return `optional ProcessResult(...)`; signal terminations normalize to
+  `128 + signal`.
+- **`run interactive <argv>`** (`List<String>` → `Optional<Int>`): executes
+  `argv` directly while inheriting parent stdin, stdout, and stderr. Returns
+  `nothing` on empty/unspawnable `argv`, or `optional <exit_code>` (`128 + signal`
+  on signal termination).
+- **`current directory`** (→ `String`): returns the process's real OS working
+  directory (`getcwd`), or exits 1 with `Error getting current directory`.
+- **`change directory <path>`** (statement): trims `<path>`, calls `chdir`, and
+  exits 1 with `Error changing directory: <path>` on failure.
+- **`try change directory <path>`** (→ `Bool`): trims `<path>`, calls `chdir`,
+  and returns `true` on success or `false` on failure without exiting.
+- **`set environment variable <name> to <value>`** (statement): rejects empty
+  `<name>`, `'='`, or interior NUL bytes with exit 1 and
+  `Error setting environment variable: <name>`. Updates the process environment
+  in place for subsequent lookups and child processes.
+- **`read line or else nothing`** (→ `Optional<String>`) and
+  **`read line or else <default>`** (→ `String`): reads one line from stdin
+  without over-buffering ahead of `run interactive`. A blank line (`"\n"` or
+  `"\r\n"`) returns `optional ""` / `""`; immediate EOF returns `nothing` or
+  lazily evaluates `<default>`.
+
+---
+
 ## 12. CLI Cheat Sheet
 
 **Native driver** (the shipped compiler — Canonical Structured English):
@@ -1127,7 +1182,7 @@ for each row in grid:
 ./memelang run app.meme                  # compile & run (args after the file become argv)
 ./memelang run app.meme hello world      # argv forwarded to the program
 ./memelang build app.meme -o app         # standalone native executable (cc -O2 -lm)
-./memelang transpile app.meme -o app.c   # C11 source only (+ one .c per imported module)
+./memelang transpile app.meme -o app.c   # single amalgamated C11 source file (includes imported modules)
 ./memelang check app.meme [more.meme]    # static type-check only
 MEMELANG_CC=clang ./memelang build app.meme -o app             # choose the C compiler
 MEMELANG_CFLAGS="-O0 -g -lm" ./memelang build app.meme -o app  # custom compile flags
@@ -1251,22 +1306,22 @@ the `heuristic` provider or an LLM provider).
 | Reassign a variable | `set x to <expr>` *(always `set ... to`, never `set ... as`)* | **native** |
 | Compound assignment | `add <expr> to x` / `subtract <expr> from x` / `multiply x by <expr>` / `divide x by <expr>` | **native** |
 | Declare an empty list | `define xs: List<Int> as empty List<Int>` | **native** |
-| Empty collection expressions | `empty List<T>` / `empty Set<T>` / `empty set of <T>` / `empty Map<K, V>` | **native** (maps themselves: Python toolchain) |
+| Empty collection expressions | `empty List<T>` / `empty Set<T>` / `empty set of <T>` / `empty Map<K, V>` | **native** |
 | Read input | `define x: <Type> as read <Int\|Float\|Bool\|String> with prompt "Prompt? "` | **native** |
 | Print to stdout | `print x` / `print "a, ", b` | **native** |
 | Print to stderr | `print error "..."` | **native** |
 | Branch | `if <cond>:` / `else if <cond>:` / `else:` (indentation) | **native** |
-| Match / Switch | `match <expr>:` / `when <literal>:` / `otherwise:` | Python toolchain only |
+| Match / Switch | `match <expr>:` / `when <literal>:` / `otherwise:` | **native** |
 | Count 1..N inclusive | `for i from 1 to N:` | **native** |
-| Iterate a collection expression | `for each x in <col-expr>:` *(collection can be `t.deps`, `get_items()`, `grid[0]`; sorted keys on `Map<K, V>`)* | **native** (maps: Python toolchain) |
+| Iterate a collection expression | `for each x in <col-expr>:` *(collection can be `t.deps`, `get_items()`, `grid[0]`; sorted keys on `Map<K, V>`)* | **native** |
 | Iterate with 0-based index | `for each index i item x in <col>:` / `for each i, x in <col>:` | **native** |
 | Repeat while | `while <cond>:` | **native** |
 | Exit loop early / skip iteration | `break` / `continue` | **native** |
-| Sort in place | `sort list ascending` / `sort list descending` | Python toolchain only |
-| Filter (in-place) | `filter list where item >= 0` | Python toolchain only |
+| Sort in place | `sort list ascending` / `sort list descending` *(copy-sort `sort A into B`: Python toolchain only)* | **native** |
+| Filter (in-place) | `filter list where item >= 0` | **native** |
 | Append to list | `add x to list` / `append x to list` | **native** |
-| Remove element | `remove last item from list` **native**; `remove item <i> from list` / `remove <v> from set s` Python toolchain only | mixed |
-| Index an element | `list[0]` (0-based) / `list item 1` (1-based, Python toolchain only) | **native** |
+| Remove element | `remove last item from list` / `remove item <i> from list` / `remove <v> from set s` | **native** |
+| Index an element | `list[0]` (0-based) **native**; `list item 1` (1-based) Python toolchain only | mixed |
 | Mutate an element | `set list[i] to v` | **native** |
 | List length | `length of list` | **native** |
 | String length | `length of string s` | **native** |
@@ -1284,8 +1339,8 @@ the `heuristic` provider or an LLM provider).
 | Define a record | `record User:` + typed fields (incl. recursive `Optional<Record>`) | **native** |
 | Instantiate a record | `define u as User(id=1, name="Alice")` | **native** |
 | Access / mutate record field | `u.name` / `set u.name to "Bob"` | **native** |
-| Define a map | `define m as {"a": 1}` / `empty Map<K, V>` | Python toolchain only |
-| Map lookup / default / key test / mutate | `m["a"]` / `m["c"] default 0` / `m has key "a"` / `set m["a"] to 10` | Python toolchain only |
+| Define a map | `define m as {"a": 1}` / `empty Map<K, V>` | **native** |
+| Map lookup / default / key test / mutate | `m["a"]` / `m["c"] default 0` / `m has key "a"` / `set m["a"] to 10` | **native** |
 | Declare an optional | `define x: Optional<Int> as nothing` / `as optional 42` | **native** |
 | Test optional presence | `x is nothing` / `x is not nothing` | **native** |
 | Safe unwrap with default | `value of x or else <default>` *(default evaluated only if absent)* | **native** |
@@ -1297,23 +1352,29 @@ the `heuristic` provider or an LLM provider).
 | Format float | `format <expr> with <N> decimals` *(half-away-from-zero)* | **native** |
 | Check file exists | `file exists path` / `not (file exists path)` | **native** |
 | Write file (overwrite) | `write file path with content` | **native** |
-| Append to file | `append content to file path` | Python toolchain only |
+| Append to file | `append content to file path` | **native** |
 | Read text file | `read string from file path` / `... or else nothing` / `... or else "default"` | **native** |
-| Read lines | `read lines from file path or else nothing` | Python toolchain only |
-| Read typed JSON list | `read json file path as List<Int\|Float\|String\|Bool>` | Python toolchain only |
+| Read lines | `read lines from file path` / `... or else nothing` | **native** |
+| Read typed JSON list | `read json file path as List<Int\|Float\|String\|Bool>` | **native** |
 | Read JSON record(s) | `read json record <T> from file path or else nothing` / `read json records <T> ...` | **native** |
-| Write JSON | `write <record-expr> as json to file path` *(single record; lists: Python toolchain)* | **native** |
-| File management | `copy file a to b` / `move file a to b` / `rename file a to b` / `create directory p` / `list files in p` | Python toolchain only |
+| Write JSON | `write <record-expr> as json to file path` / `write <list-of-records> as json to file path` | **native** |
+| File management | `copy file a to b` / `move file a to b` / `rename file a to b` / `create directory p` / `list files in p` | **native** |
 | Delete file | `delete file p` | **native** |
-| Current epoch seconds | `current epoch seconds` | Python toolchain only |
-| Read environment variable | `environment variable <name>` | Python toolchain only |
+| Current epoch seconds | `current epoch seconds` | **native** |
+| Read environment variable | `environment variable <name>` | **native** |
+| Set environment variable | `set environment variable <name> to <value>` | **native** |
+| Run subprocess (captured) | `run command <argv>` *(returns `Optional<ProcessResult>`)* | **native** |
+| Run subprocess (interactive) | `run interactive <argv>` *(returns `Optional<Int>`)* | **native** |
+| Current working directory | `current directory` *(returns `String`)* | **native** |
+| Change directory | `change directory <path>` *(exits 1)* / `try change directory <path>` *(returns `Bool`)* | **native** |
+| Read stdin line (EOF-aware) | `read line or else nothing` / `read line or else <default>` | **native** |
 | Define empty set | `define s as empty set of <T>` / `define s: Set<T> as empty Set<T>` | **native** |
 | Add to set / membership / length | `add <item> to set s` / `s contains <item>` / `length of s` | **native** |
-| Remove from set | `remove <item> from set s` | Python toolchain only |
+| Remove from set | `remove <item> from set s` | **native** |
 | Set literal | `define s: Set<Int> as {5, 1}` | Python toolchain only |
 | 2D list | `define grid as [[1, 2], [3, 4]]` / `grid[i][j]` / `set grid[i][j] to v` | **native** |
 | Argument count / argv | `argument count` *(includes program name at index 0)* / `argument n` *(1-based)* | **native** |
-| Fail (exits code 1) | `fail with "error message"` | Python toolchain only |
+| Fail (exits code 1) | `fail with "error message"` | **native** |
 | Exit with status code | `exit with code <int-expr>` *(`code & 0xFF` wrap to `0..255`)* | **native** |
 | Comment | `# this is ignored` / `define x as 1 # inline comment` | **native** |
 

@@ -18,17 +18,20 @@ from memelang.ir.schema import (
     ArgCountExpr,
     AssertStmt,
     AssignStmt,
+    BUILTIN_RECORDS,
     BinaryOpExpr,
     BinaryOperator,
     BreakStmt,
     CallExpr,
     CallStmt,
+    ChangeDirStmt,
     CharacterOfExpr,
     ClampCollectionStmt,
     CompoundAssignStmt,
     ContinueStmt,
     CopyFileStmt,
     CreateDirectoryStmt,
+    CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptySetExpr,
@@ -87,6 +90,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldDef,
@@ -95,8 +99,11 @@ from memelang.ir.schema import (
     RecordLiteralExpr,
     RecordSetFieldStmt,
     ReturnStmt,
+    RunCommandExpr,
+    RunInteractiveExpr,
     SetAddStmt,
     SetContainsExpr,
+    SetEnvVarStmt,
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
@@ -120,6 +127,7 @@ from memelang.ir.schema import (
     SynthesisItem,
     SynthesisResult,
     TestBlockStmt,
+    TryChangeDirExpr,
     UnaryOpExpr,
     VarDeclStmt,
     VarRefExpr,
@@ -324,9 +332,47 @@ class _ExprParser:
             raise LLMProviderError(f"Unexpected trailing token in expression: {rem.val!r}")
         return expr
 
+    def _is_unshadowed_keyword(self, tok: _Tok) -> bool:
+        return (
+            tok.val not in self.symbols
+            and not (self.func_returns and tok.val in self.func_returns)
+            and not (self.records and tok.val in self.records)
+        )
+
+    def _parse_optional_read_prompt(self) -> str:
+        if (
+            (p1 := self.peek())
+            and p1.kind == "IDENT"
+            and p1.val.lower() == "with"
+            and self.pos + 2 < len(self.tokens)
+            and self.tokens[self.pos + 1].kind == "IDENT"
+            and self.tokens[self.pos + 1].val.lower() == "prompt"
+            and self.tokens[self.pos + 2].kind == "STRING"
+        ):
+            self.consume("IDENT")
+            self.consume("IDENT")
+            return self.consume("STRING").val
+        return ""
+
+    def _peek_or_else(self) -> bool:
+        t = self.peek()
+        return (
+            t is not None
+            and t.kind == "IDENT"
+            and t.val.lower() == "or"
+            and self.pos + 1 < len(self.tokens)
+            and self.tokens[self.pos + 1].kind == "IDENT"
+            and self.tokens[self.pos + 1].val.lower() == "else"
+        )
+
     def parse_or(self) -> IRExpr:
         left = self.parse_and()
-        while (t := self.peek()) and t.kind == "IDENT" and t.val == "or":
+        while (
+            (t := self.peek())
+            and t.kind == "IDENT"
+            and t.val == "or"
+            and not self._peek_or_else()
+        ):
             self.consume()
             right = self.parse_and()
             left = BinaryOpExpr(op="or", left=left, right=right)
@@ -348,7 +394,7 @@ class _ExprParser:
         return self.parse_comparison()
 
     def parse_comparison(self) -> IRExpr:
-        left = self.parse_add()
+        left = self.parse_or_else()
         t = self.peek()
         if (
             t
@@ -384,7 +430,7 @@ class _ExprParser:
                 self.consume("IDENT")
                 self.consume("IDENT")
                 self.consume("IDENT")
-                right = self.parse_add()
+                right = self.parse_or_else()
                 return BinaryOpExpr(op="==", left=left, right=right)
             if (
                 self.tokens[self.pos + 1].kind == "IDENT"
@@ -392,21 +438,21 @@ class _ExprParser:
             ):
                 self.consume("IDENT")
                 self.consume("IDENT")
-                right = self.parse_add()
+                right = self.parse_or_else()
                 return BinaryOpExpr(op="!=", left=left, right=right)
             self.consume("IDENT")
-            right = self.parse_add()
+            right = self.parse_or_else()
             return BinaryOpExpr(op="==", left=left, right=right)
         if t and t.kind == "IDENT" and t.val == "has":
             self.consume("IDENT", "has")
             if (nxt := self.peek()) and nxt.kind == "IDENT" and nxt.val == "key":
                 self.consume("IDENT", "key")
-            key_expr = self.parse_add()
+            key_expr = self.parse_or_else()
             left = MapHasKeyExpr(target=left, key=key_expr)
             t = self.peek()
         elif t and t.kind == "IDENT" and t.val.lower() == "contains":
             self.consume("IDENT")
-            sub_expr = self.parse_add()
+            sub_expr = self.parse_or_else()
             if isinstance(left, VarRefExpr) and self.symbols.get(left.name, "").startswith("Set<"):
                 left = SetContainsExpr(target=left, value=sub_expr)
             elif _guess_expr_type(left, self.symbols, self.func_returns, self.records).startswith("Set<"):
@@ -416,7 +462,7 @@ class _ExprParser:
             t = self.peek()
         elif t and t.kind == "IDENT" and t.val.lower() == "starts_with":
             self.consume("IDENT")
-            pref_expr = self.parse_add()
+            pref_expr = self.parse_or_else()
             left = StrStartsWithExpr(target=left, prefix=pref_expr)
             t = self.peek()
         elif (
@@ -429,12 +475,12 @@ class _ExprParser:
         ):
             self.consume("IDENT")
             self.consume("IDENT")
-            pref_expr = self.parse_add()
+            pref_expr = self.parse_or_else()
             left = StrStartsWithExpr(target=left, prefix=pref_expr)
             t = self.peek()
         elif t and t.kind == "IDENT" and t.val.lower() == "ends_with":
             self.consume("IDENT")
-            suf_expr = self.parse_add()
+            suf_expr = self.parse_or_else()
             left = StrEndsWithExpr(target=left, suffix=suf_expr)
             t = self.peek()
         elif (
@@ -447,14 +493,27 @@ class _ExprParser:
         ):
             self.consume("IDENT")
             self.consume("IDENT")
-            suf_expr = self.parse_add()
+            suf_expr = self.parse_or_else()
             left = StrEndsWithExpr(target=left, suffix=suf_expr)
             t = self.peek()
         if t and t.kind == "OP" and t.val in ("==", "!=", "<", "<=", ">", ">="):
             op = cast(BinaryOperator, self.consume().val)
-            right = self.parse_add()
+            right = self.parse_or_else()
             return BinaryOpExpr(op=op, left=left, right=right)
         return left
+
+    def parse_or_else(self) -> IRExpr:
+        left = self.parse_add()
+        if self._peek_or_else():
+            self.consume("IDENT")
+            self.consume("IDENT")
+            right = self.parse_or_else()
+            return OptionalUnwrapOrDefaultExpr(target=left, default_val=right)
+        return left
+
+    def _parse_prefix_arg(self) -> IRExpr:
+        """Parse a prefix-expression operand, stopping before `or else`, comparisons, and logical ops."""
+        return self.parse_add()
 
     def parse_add(self) -> IRExpr:
         left = self.parse_mul()
@@ -713,17 +772,10 @@ class _ExprParser:
                 self.consume("IDENT", "value")
                 self.consume("IDENT")
                 tgt_e = self.parse_unary()
-                if (
-                    (nxt := self.peek())
-                    and nxt.kind == "IDENT"
-                    and nxt.val.lower() == "or"
-                    and self.pos + 1 < len(self.tokens)
-                    and self.tokens[self.pos + 1].kind == "IDENT"
-                    and self.tokens[self.pos + 1].val.lower() == "else"
-                ):
+                if self._peek_or_else():
                     self.consume("IDENT")
                     self.consume("IDENT")
-                    dflt_e = self.parse_add()
+                    dflt_e = self.parse_or_else()
                     return OptionalUnwrapOrDefaultExpr(target=tgt_e, default_val=dflt_e)
                 return OptionalUnwrapExpr(target=tgt_e)
             if (
@@ -925,17 +977,10 @@ class _ExprParser:
                 self.consume("IDENT")
                 v_expr = self.parse_postfix()
                 dflt = None
-                if (
-                    (nxt := self.peek())
-                    and nxt.kind == "IDENT"
-                    and nxt.val.lower() == "or"
-                    and self.pos + 1 < len(self.tokens)
-                    and self.tokens[self.pos + 1].kind == "IDENT"
-                    and self.tokens[self.pos + 1].val.lower() == "else"
-                ):
+                if self._peek_or_else():
                     self.consume("IDENT")
                     self.consume("IDENT")
-                    dflt = self.parse_add()
+                    dflt = self.parse_or_else()
                 return EnvVarExpr(var_name=v_expr, default_val=dflt)
 
             if t.val in ("true", "True"):
@@ -1144,14 +1189,7 @@ class _ExprParser:
                         f"Unsupported JSON list element type {el_tok.val!r}; expected Int, Float, String, or Bool"
                     )
                 dflt = None
-                if (
-                    (nxt := self.peek())
-                    and nxt.kind == "IDENT"
-                    and nxt.val.lower() == "or"
-                    and self.pos + 1 < len(self.tokens)
-                    and self.tokens[self.pos + 1].kind == "IDENT"
-                    and self.tokens[self.pos + 1].val.lower() == "else"
-                ):
+                if self._peek_or_else():
                     self.consume("IDENT")
                     self.consume("IDENT")
                     dflt = self.parse_add()
@@ -1183,14 +1221,7 @@ class _ExprParser:
                     raise LLMProviderError(f"Expected 'file' after 'from', got {file_tok.val!r}")
                 fp = self.parse_postfix()
                 dflt = None
-                if (
-                    (nxt := self.peek())
-                    and nxt.kind == "IDENT"
-                    and nxt.val.lower() == "or"
-                    and self.pos + 1 < len(self.tokens)
-                    and self.tokens[self.pos + 1].kind == "IDENT"
-                    and self.tokens[self.pos + 1].val.lower() == "else"
-                ):
+                if self._peek_or_else():
                     self.consume("IDENT")
                     self.consume("IDENT")
                     dflt = self.parse_add()
@@ -1215,14 +1246,7 @@ class _ExprParser:
                 self.consume("IDENT", "file")
                 fp = self.parse_postfix()
                 dflt = None
-                if (
-                    (nxt := self.peek())
-                    and nxt.kind == "IDENT"
-                    and nxt.val.lower() == "or"
-                    and self.pos + 1 < len(self.tokens)
-                    and self.tokens[self.pos + 1].kind == "IDENT"
-                    and self.tokens[self.pos + 1].val.lower() == "else"
-                ):
+                if self._peek_or_else():
                     self.consume("IDENT")
                     self.consume("IDENT")
                     dflt = self.parse_add()
@@ -1244,18 +1268,80 @@ class _ExprParser:
                 self.consume("IDENT", "file")
                 fp = self.parse_postfix()
                 dflt = None
-                if (
-                    (nxt := self.peek())
-                    and nxt.kind == "IDENT"
-                    and nxt.val.lower() == "or"
-                    and self.pos + 1 < len(self.tokens)
-                    and self.tokens[self.pos + 1].kind == "IDENT"
-                    and self.tokens[self.pos + 1].val.lower() == "else"
-                ):
+                if self._peek_or_else():
                     self.consume("IDENT")
                     self.consume("IDENT")
                     dflt = self.parse_add()
                 return ReadFileLinesExpr(filepath=fp, default_val=dflt)
+
+            if (
+                self._is_unshadowed_keyword(t)
+                and t.val.lower() == "read"
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+            ):
+                nxt_tok = self.tokens[self.pos + 1]
+                if nxt_tok.val.lower() == "line":
+                    self.consume("IDENT")
+                    self.consume("IDENT")
+                    if self._peek_or_else():
+                        self.consume("IDENT")
+                        self.consume("IDENT")
+                        return ReadLineOptExpr(prompt="", default_val=self.parse_or_else())
+                    return ReadInputExpr(
+                        prompt=self._parse_optional_read_prompt(),
+                        target_type="String",
+                    )
+                if nxt_tok.val in ("Int", "Float", "Bool", "String"):
+                    self.consume("IDENT")
+                    t_type = cast(
+                        Literal["Int", "Float", "Bool", "String"],
+                        self.consume("IDENT").val,
+                    )
+                    return ReadInputExpr(
+                        prompt=self._parse_optional_read_prompt(),
+                        target_type=t_type,
+                    )
+
+            if (
+                self._is_unshadowed_keyword(t)
+                and t.val.lower() == "run"
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() in ("command", "interactive")
+            ):
+                self.consume("IDENT")
+                mode = self.consume("IDENT").val.lower()
+                argv_expr = self._parse_prefix_arg()
+                if mode == "command":
+                    return RunCommandExpr(argv=argv_expr)
+                return RunInteractiveExpr(argv=argv_expr)
+
+            if (
+                self._is_unshadowed_keyword(t)
+                and t.val.lower() == "current"
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "directory"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                return CurrentDirExpr()
+
+            if (
+                self._is_unshadowed_keyword(t)
+                and t.val.lower() == "try"
+                and self.pos + 2 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "change"
+                and self.tokens[self.pos + 2].kind == "IDENT"
+                and self.tokens[self.pos + 2].val.lower() == "directory"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                self.consume("IDENT")
+                path_expr = self._parse_prefix_arg()
+                return TryChangeDirExpr(path=path_expr)
 
             if (
                 t.val == "list"
@@ -1604,6 +1690,117 @@ def _split_unquoted_colon(text: str) -> tuple[str, str | None]:
     return "".join(cur).strip(), None
 
 
+def _split_top_level_to(text: str) -> tuple[str, str] | None:
+    """Split `<lhs> to <rhs>` at depth 0 outside strings and `slice ... from ... to ...`."""
+    depth = 0
+    in_str: str | None = None
+    escape = False
+    slice_skip = 0
+    idx = 0
+    n = len(text)
+    while idx < n:
+        ch = text[idx]
+        if in_str is not None:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == in_str:
+                in_str = None
+            idx += 1
+            continue
+        if ch in ('"', "'"):
+            in_str = ch
+            idx += 1
+            continue
+        if ch in "([{":
+            depth += 1
+            idx += 1
+            continue
+        if ch in ")]}":
+            depth = max(0, depth - 1)
+            idx += 1
+            continue
+        if (
+            depth == 0
+            and (ch.isalpha() or ch == "_")
+            and (idx == 0 or not (text[idx - 1].isalnum() or text[idx - 1] == "_"))
+        ):
+            end = idx + 1
+            while end < n and (text[end].isalnum() or text[end] == "_"):
+                end += 1
+            word = text[idx:end].lower()
+            is_dot_member = text[:idx].rstrip().endswith(".")
+            if word == "slice" and not is_dot_member:
+                slice_skip += 1
+            elif word == "to" and not is_dot_member:
+                if slice_skip > 0:
+                    slice_skip -= 1
+                else:
+                    lhs = text[:idx].strip()
+                    rhs = text[end:].strip()
+                    return (lhs, rhs) if (lhs and rhs) else None
+            idx = end
+            continue
+        idx += 1
+    return None
+
+
+def _parse_set_indexed_lhs(lhs: str) -> tuple[str, str, str | None] | None:
+    """Parse `<ident>[<idx1>]` or `<ident>[<idx1>][<idx2>]` with balanced brackets."""
+    m_head = re.match(r"([A-Za-z_]\w*)\s*\[", lhs)
+    if not m_head:
+        return None
+    tgt = m_head.group(1)
+    pos = m_head.end() - 1
+
+    def _scan_bracket(start: int) -> tuple[str, int] | None:
+        if start >= len(lhs) or lhs[start] != "[":
+            return None
+        depth = 0
+        in_str: str | None = None
+        escape = False
+        for i in range(start, len(lhs)):
+            ch = lhs[i]
+            if in_str is not None:
+                if escape:
+                    escape = False
+                elif ch == "\\":
+                    escape = True
+                elif ch == in_str:
+                    in_str = None
+                continue
+            if ch in ('"', "'"):
+                in_str = ch
+            elif ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+                if depth == 0:
+                    if ch != "]":
+                        return None
+                    inner = lhs[start + 1 : i].strip()
+                    return (inner, i + 1) if inner else None
+        return None
+
+    first = _scan_bracket(pos)
+    if first is None:
+        return None
+    idx1, next_pos = first
+    rest = lhs[next_pos:].strip()
+    if not rest:
+        return tgt, idx1, None
+    if not rest.startswith("["):
+        return None
+    second = _scan_bracket(lhs.find("[", next_pos))
+    if second is None:
+        return None
+    idx2, end_pos = second
+    if lhs[end_pos:].strip():
+        return None
+    return tgt, idx1, idx2
+
+
 def _map_types_of(map_type: str) -> tuple[str, str] | None:
     if map_type.startswith("Map<") and map_type.endswith(">"):
         inner = map_type[4:-1]
@@ -1682,6 +1879,18 @@ def _guess_expr_type(
     if isinstance(expr, CurrentEpochExpr):
         return "Int"
     if isinstance(expr, EnvVarExpr):
+        if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
+            return "String"
+        return "Optional<String>"
+    if isinstance(expr, RunCommandExpr):
+        return "Optional<ProcessResult>"
+    if isinstance(expr, RunInteractiveExpr):
+        return "Optional<Int>"
+    if isinstance(expr, CurrentDirExpr):
+        return "String"
+    if isinstance(expr, TryChangeDirExpr):
+        return "Bool"
+    if isinstance(expr, ReadLineOptExpr):
         if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
             return "String"
         return "Optional<String>"
@@ -1840,7 +2049,10 @@ class HeuristicProvider:
 
         symbols: dict[str, MemeType] = {}
         self._func_returns: dict[str, MemeType] = {}
-        self._records: dict[str, dict[str, MemeType]] = {}
+        self._records: dict[str, dict[str, MemeType]] = {
+            name: {fn: ft for fn, ft in fields}
+            for name, fields in BUILTIN_RECORDS.items()
+        }
 
         # Pre-scan top-level records and function signatures to support forward references / mutual recursion
         base_ind = lines[0].indent
@@ -1867,7 +2079,8 @@ class HeuristicProvider:
                         fn, _, ft = fl.partition(":")
                         fields[fn.strip()] = cast(MemeType, _normalize_type(ft.strip()))
                     j += 1
-                self._records[rec_name] = fields
+                if rec_name not in BUILTIN_RECORDS:
+                    self._records[rec_name] = fields
 
         items, _ = self._parse_block(lines, 0, lines[0].indent, symbols, top_level=True)
 
@@ -2088,7 +2301,8 @@ class HeuristicProvider:
             m_rec = re.fullmatch(r"record\s+([A-Za-z_]\w*)\s*:?", text, flags=re.IGNORECASE)
             if m_rec:
                 rec_name = m_rec.group(1)
-                self._records[rec_name] = {}
+                if rec_name not in BUILTIN_RECORDS:
+                    self._records[rec_name] = {}
                 if i + 1 >= len(lines) or lines[i + 1].indent <= base_indent:
                     raise LLMProviderError(f"Expected indented block after line {line.lineno}")
                 rec_indent = lines[i + 1].indent
@@ -2107,7 +2321,8 @@ class HeuristicProvider:
                         rec_fields.append(RecordFieldDef(name=fn_p, field_type=ft_p))
                     curr += 1
                 i = curr
-                self._records[rec_name] = {f.name: f.field_type for f in rec_fields}
+                if rec_name not in BUILTIN_RECORDS:
+                    self._records[rec_name] = {f.name: f.field_type for f in rec_fields}
                 items.append(
                     RecordDefStmt(name=rec_name, fields=rec_fields, source_line=line.lineno)
                 )
@@ -2343,57 +2558,66 @@ class HeuristicProvider:
             symbols[name] = v_type
             return VarDeclStmt(name=name, var_type=v_type, value=val, source_line=line.lineno)
 
-        # `set <target>.<field> to <expr>`
-        m_set_field = re.fullmatch(
-            r"set\s+([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s+to\s+(.+)",
+        # `set environment variable <name> to <value>` (must precede generic `set <target> to <expr>`)
+        m_set_env = re.fullmatch(
+            r"set\s+environment\s+(?:variable|var)\s+(.+)",
             text,
             flags=re.IGNORECASE,
         )
-        if m_set_field:
-            return RecordSetFieldStmt(
-                target=m_set_field.group(1),
-                field_name=m_set_field.group(2),
-                value=_pe(m_set_field.group(3)),
-                source_line=line.lineno,
-            )
-
-        # `set <target>[<index>] to <expr>` (optionally nested: `set t[i][j] to v`)
-        m_set_idx = re.fullmatch(
-            r"set\s+([A-Za-z_]\w*)\s*\[\s*(.+?)\s*\]\s*(?:\[\s*(.+?)\s*\])?\s+to\s+(.+)",
-            text,
-            flags=re.IGNORECASE,
-        )
-        if m_set_idx:
-            tgt = m_set_idx.group(1)
-            idx_e = _pe(m_set_idx.group(2))
-            nested_e = (
-                _pe(m_set_idx.group(3)) if m_set_idx.group(3) is not None else None
-            )
-            val_e = _pe(m_set_idx.group(4))
-            tgt_t = symbols.get(tgt, "")
-            if tgt_t.startswith("Map<") and nested_e is None:
-                return MapSetStmt(
-                    target=tgt,
-                    key=idx_e,
-                    value=val_e,
-                    source_line=line.lineno,
+        if m_set_env:
+            split_res = _split_top_level_to(m_set_env.group(1))
+            if split_res is None:
+                raise LLMProviderError(
+                    f"Expected 'to' in set environment variable statement at line {line.lineno}"
                 )
-            return ListSetIndexStmt(
-                target=tgt,
-                index=idx_e,
-                nested_index=nested_e,
-                value=val_e,
+            var_s, val_s = split_res
+            return SetEnvVarStmt(
+                var_name=_pe(var_s),
+                value=_pe(val_s),
                 source_line=line.lineno,
             )
 
-        # `set <name> to <expr>`
-        m_set = re.fullmatch(r"set\s+([A-Za-z_]\w*)\s+to\s+(.+)", text, flags=re.IGNORECASE)
-        if m_set:
-            return AssignStmt(
-                name=m_set.group(1),
-                value=_pe(m_set.group(2)),
-                source_line=line.lineno,
-            )
+        # `set <target>.<field> to <expr>`, `set <target>[<index>] to <expr>`, `set <name> to <expr>`
+        m_set_any = re.fullmatch(r"set\s+(.+)", text, flags=re.IGNORECASE)
+        if m_set_any:
+            split_res = _split_top_level_to(m_set_any.group(1))
+            if split_res is not None:
+                lhs, rhs = split_res
+                m_lhs_field = re.fullmatch(r"([A-Za-z_]\w*)\.([A-Za-z_]\w*)", lhs)
+                if m_lhs_field:
+                    return RecordSetFieldStmt(
+                        target=m_lhs_field.group(1),
+                        field_name=m_lhs_field.group(2),
+                        value=_pe(rhs),
+                        source_line=line.lineno,
+                    )
+                idx_parts = _parse_set_indexed_lhs(lhs)
+                if idx_parts is not None:
+                    tgt, idx_s, nested_s = idx_parts
+                    idx_e = _pe(idx_s)
+                    nested_e = _pe(nested_s) if nested_s is not None else None
+                    val_e = _pe(rhs)
+                    tgt_t = symbols.get(tgt, "")
+                    if tgt_t.startswith("Map<") and nested_e is None:
+                        return MapSetStmt(
+                            target=tgt,
+                            key=idx_e,
+                            value=val_e,
+                            source_line=line.lineno,
+                        )
+                    return ListSetIndexStmt(
+                        target=tgt,
+                        index=idx_e,
+                        nested_index=nested_e,
+                        value=val_e,
+                        source_line=line.lineno,
+                    )
+                if re.fullmatch(r"[A-Za-z_]\w*", lhs):
+                    return AssignStmt(
+                        name=lhs,
+                        value=_pe(rhs),
+                        source_line=line.lineno,
+                    )
 
         # `sort <target> [ascending|descending]`
         m_sort = re.fullmatch(
@@ -2464,48 +2688,47 @@ class HeuristicProvider:
             )
 
         # `append|add <content> to file <path>`
-        m_append_file = re.fullmatch(
-            r"(?:append|add)\s+(.+?)\s+to\s+file\s+(.+)", text, flags=re.IGNORECASE
+        m_append_file_cand = re.fullmatch(
+            r"(?:append|add)\s+(.+)", text, flags=re.IGNORECASE
         )
-        if m_append_file:
-            return AppendFileStmt(
-                filepath=_pe(m_append_file.group(2)),
-                content=_pe(m_append_file.group(1)),
-                source_line=line.lineno,
-            )
+        if m_append_file_cand:
+            split_res = _split_top_level_to(m_append_file_cand.group(1))
+            if split_res is not None:
+                content_s, rhs_s = split_res
+                m_file_rhs = re.fullmatch(r"file\s+(.+)", rhs_s, flags=re.IGNORECASE)
+                if m_file_rhs:
+                    return AppendFileStmt(
+                        filepath=_pe(m_file_rhs.group(1)),
+                        content=_pe(content_s),
+                        source_line=line.lineno,
+                    )
 
-        # `copy file <src> to <dst>`
-        m_copy_file = re.fullmatch(
-            r"copy\s+file\s+(.+?)\s+to\s+(.+)", text, flags=re.IGNORECASE
+        # `copy file <src> to <dst>`, `move file <src> to <dst>`, `rename file <path> to <new-name>`
+        m_file_to_op = re.fullmatch(
+            r"(copy|move|rename)\s+file\s+(.+)", text, flags=re.IGNORECASE
         )
-        if m_copy_file:
-            return CopyFileStmt(
-                src=_pe(m_copy_file.group(1)),
-                dst=_pe(m_copy_file.group(2)),
-                source_line=line.lineno,
-            )
-
-        # `move file <src> to <dst>`
-        m_move_file = re.fullmatch(
-            r"move\s+file\s+(.+?)\s+to\s+(.+)", text, flags=re.IGNORECASE
-        )
-        if m_move_file:
-            return MoveFileStmt(
-                src=_pe(m_move_file.group(1)),
-                dst=_pe(m_move_file.group(2)),
-                source_line=line.lineno,
-            )
-
-        # `rename file <path> to <new-name>`
-        m_rename_file = re.fullmatch(
-            r"rename\s+file\s+(.+?)\s+to\s+(.+)", text, flags=re.IGNORECASE
-        )
-        if m_rename_file:
-            return RenameFileStmt(
-                path=_pe(m_rename_file.group(1)),
-                new_name=_pe(m_rename_file.group(2)),
-                source_line=line.lineno,
-            )
+        if m_file_to_op:
+            split_res = _split_top_level_to(m_file_to_op.group(2))
+            if split_res is not None:
+                lhs_s, rhs_s = split_res
+                verb = m_file_to_op.group(1).lower()
+                if verb == "copy":
+                    return CopyFileStmt(
+                        src=_pe(lhs_s),
+                        dst=_pe(rhs_s),
+                        source_line=line.lineno,
+                    )
+                if verb == "move":
+                    return MoveFileStmt(
+                        src=_pe(lhs_s),
+                        dst=_pe(rhs_s),
+                        source_line=line.lineno,
+                    )
+                return RenameFileStmt(
+                    path=_pe(lhs_s),
+                    new_name=_pe(rhs_s),
+                    source_line=line.lineno,
+                )
 
         # `delete file <path>`
         m_delete_file = re.fullmatch(
@@ -2524,6 +2747,16 @@ class HeuristicProvider:
         if m_create_dir:
             return CreateDirectoryStmt(
                 path=_pe(m_create_dir.group(1)),
+                source_line=line.lineno,
+            )
+
+        # `change directory <path>`
+        m_change_dir = re.fullmatch(
+            r"change\s+directory\s+(.+)", text, flags=re.IGNORECASE
+        )
+        if m_change_dir:
+            return ChangeDirStmt(
+                path=_pe(m_change_dir.group(1)),
                 source_line=line.lineno,
             )
 
@@ -2800,7 +3033,8 @@ class HeuristicProvider:
                         fn, _, ft = fl.partition(":")
                         fields[fn.strip()] = cast(MemeType, _normalize_type(ft.strip()))
                     i += 1
-                self._records[rec_name] = fields
+                if rec_name not in BUILTIN_RECORDS:
+                    self._records[rec_name] = fields
                 continue
             i += 1
 
@@ -2951,6 +3185,18 @@ class HeuristicProvider:
             ) or HeuristicProvider._find_free_var(expr.value, symbols)
         if isinstance(expr, SetLengthExpr):
             return HeuristicProvider._find_free_var(expr.target, symbols)
+        if isinstance(expr, (RunCommandExpr, RunInteractiveExpr)):
+            return HeuristicProvider._find_free_var(expr.argv, symbols)
+        if isinstance(expr, CurrentDirExpr):
+            return None
+        if isinstance(expr, TryChangeDirExpr):
+            return HeuristicProvider._find_free_var(expr.path, symbols)
+        if isinstance(expr, ReadLineOptExpr):
+            return (
+                HeuristicProvider._find_free_var(expr.default_val, symbols)
+                if expr.default_val is not None
+                else None
+            )
         return None
 
     @staticmethod

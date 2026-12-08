@@ -62,9 +62,9 @@ Design spec: [2026-11-30-post-v050-roadmap-and-batch-c1-design.md](superpowers/s
 ### v0.6 — Native Compiler Parity & Systems Primitives (Track 1)
 
 - [x] Native parity Batch C1: correctness fixes (list bounds checking, `check` opaque refusal, `List` `contains` static rejection), string/char builtins (`starts with`, `ends with`, `upper`, `lower`, `replace`, `is digit`, `is upper`, `is lower`, `number of`, `character of`), `integer value of` (+ `or else`), `float of`, compound assignments (`subtract`/`multiply`/`divide`) — 21/21 C oracle + 9-module reflexive proof + Python transpiler sync
-- [ ] Native parity Batch C2: `Map<K, V>` end-to-end, set literals + `remove from set`, `read json file ... as List<T>`, `write List<Record> as json`, `sort`, `filter`, `match`/`when`/`otherwise`
-- [ ] Native parity Batch C3: filesystem, env & time (`environment variable`, `current epoch seconds`, `read lines from file`, `append`/`copy`/`move`/`rename file`, `create directory`, `list files in`, `fail with`), keyword-named functions
-- [ ] Systems Wave S1 (7-artifact rule + native, for Memeshell): subprocess execution (captured stdout/stderr/exit + passthrough), `current directory` / `change directory`, `set environment variable`, EOF-aware `read line`
+- [x] Native parity Batch C2: `Map<K, V>` end-to-end, `empty Set<T>` + `remove from set` (set literals statically refused), `read json file ... as List<T>`, `write List<Record> as json`, `sort`, `filter`, `match`/`when`/`otherwise` — C oracle + Python transpiler sync + COW lists
+- [x] Native parity Batch C3: filesystem, env & time (`environment variable`, `current epoch seconds`, `read lines from file`, `append`/`copy`/`move`/`rename file`, `create directory`, `list files in`, `fail with`), keyword-named functions — 76/76 C oracle + 11/11 Python C3 oracle + 2GB-capped Stage 1/2 reflexive proof + Python transpiler sync
+- [x] Systems Wave S1 (7-artifact rule + native, for Memeshell): subprocess execution (`run command` / `ProcessResult` + `run interactive`), `current directory` / `change directory` / `try change directory`, `set environment variable`, EOF-aware `read line or else ...` — 133/133 Wave S1 targeted tests + 95/95 C oracle + 19/19 Python Wave S1 oracle + 6/6 `meme-transpiler` `meme test` + 2GB-capped Stage 1/2 reflexive proof + Python transpiler sync
 
 ### v0.7 — Memeshell (`memesh`, Track 2)
 

@@ -52,6 +52,7 @@ Translate the user's English `.meme` source file into a strict JSON object match
 
 ### Allowed Static Types (`MemeType`)
 `"Int"`, `"Float"`, `"Bool"`, `"String"`, `"List<Int>"`, `"List<Float>"`, `"List<Bool>"`, `"List<String>"`, `"List<List<Int>>"`, `"List<List<Float>>"`, `"List<List<Bool>>"`, `"List<List<String>>"`, `"Map<K, V>"` (where `K` is `"Int"`, `"Bool"`, or `"String"`), `"Optional<T>"` (where `T` is any scalar, record, `List`, or `Map`), `<RecordName>`, `"List<<RecordName>>"`, `"Void"`.
+Built-in record (always available without `record_def`; never redefine): `ProcessResult(exit_code: Int, stdout: String, stderr: String)`.
 
 ### Allowed Expressions (`expr_type` REQUIRED on every expression)
 - `{"expr_type": "literal", "value": 10, "data_type": "Int"}` (also `"Float"`, `"Bool"`, `"String"`)
@@ -98,6 +99,11 @@ Translate the user's English `.meme` source file into a strict JSON object match
 - `{"expr_type": "arg_at", "index": <Int expr>}` (`argument <n>`, returns `"String"`, 1-based for user CLI args where 0 is program name)
 - `{"expr_type": "current_epoch"}` (`current epoch seconds`, returns `"Int"`)
 - `{"expr_type": "env_var", "var_name": <String expr>, "default_val": <optional default expr>}` (`environment variable "<NAME>" or else <fallback>`, returns `"String"` if default_val provided, else `"Optional<String>"`)
+- `{"expr_type": "run_command", "argv": <List<String> expr>}` (`run command <argv>`, executes `argv` directly without shell, returns `"Optional<ProcessResult>"` where `ProcessResult` has `exit_code: Int`, `stdout: String`, `stderr: String`)
+- `{"expr_type": "run_interactive", "argv": <List<String> expr>}` (`run interactive <argv>`, runs `argv` inheriting stdin/stdout/stderr without shell, returns `"Optional<Int>"`)
+- `{"expr_type": "current_dir"}` (`current directory`, returns `"String"`)
+- `{"expr_type": "try_change_dir", "path": <String expr>}` (`try change directory <path>`, changes process cwd and returns `"Bool"`)
+- `{"expr_type": "read_line_opt", "prompt": "", "default_val": <optional default expr>}` (`read line or else nothing` -> `"Optional<String>"`, or `read line or else <fallback>` -> `"String"`, EOF-aware single-line stdin read)
 - `{"expr_type": "read_json_list", "filepath": <String expr>, "element_type": "Float", "default_val": <optional default expr>}` (`read json file <path> as List<T> or else nothing` where `element_type` is `"Int"`, `"Float"`, `"String"`, or `"Bool"`, or `read JSON number list from <path>` defaulting to `"Float"`)
 - `{"expr_type": "read_json_record", "record_name": "User", "filepath": <String expr>, "default_val": <optional default expr>}` (`read json record <RecordName> from file <path> or else nothing`, returns `"Optional<RecordName>"`)
 - `{"expr_type": "read_json_records", "record_name": "User", "filepath": <String expr>, "default_val": <optional default expr>}` (`read json records <RecordName> from file <path> or else nothing`, returns `"Optional<List<RecordName>>"`)
@@ -149,6 +155,8 @@ Translate the user's English `.meme` source file into a strict JSON object match
 - `{"op": "rename_file", "path": <String expr>, "new_name": <String expr>}` (`rename file <path> to <new-name>`)
 - `{"op": "delete_file", "path": <String expr>}` (`delete file <path>`)
 - `{"op": "create_directory", "path": <String expr>}` (`create directory <path>`, idempotent mkdir -p)
+- `{"op": "change_dir", "path": <String expr>}` (`change directory <path>`, changes process cwd or prints error and exits 1)
+- `{"op": "set_env_var", "var_name": <String expr>, "value": <String expr>}` (`set environment variable <name> to <value>`, updates env var in-place or exits 1 on invalid name)
 - `{"op": "import_stmt", "module": "math_utils"}` (`use <module-name>`, bare identifier, top-level only)
 - `{"op": "test_block_stmt", "name": "my_test", "body": [...]}` (`test <name>:` top-level test block with assertions, skipped during normal execution, runnable via `--meme-test <name>`)
 

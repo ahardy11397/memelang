@@ -18,7 +18,7 @@ import math
 import re
 from typing import Any
 
-from memelang.codegen.base import BaseGen, _get_transitive_json_records, _set_types_of, validate_ident
+from memelang.codegen.base import BaseGen, _get_transitive_json_records, _set_types_of, used_builtin_records, validate_ident
 from memelang.ir.canonical import format_expr
 from memelang.ir.schema import (
     AppendFileStmt,
@@ -30,12 +30,14 @@ from memelang.ir.schema import (
     BreakStmt,
     CallExpr,
     CallStmt,
+    ChangeDirStmt,
     CharacterOfExpr,
     ClampCollectionStmt,
     CompoundAssignStmt,
     ContinueStmt,
     CopyFileStmt,
     CreateDirectoryStmt,
+    CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
     EnvVarExpr,
@@ -98,6 +100,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldDef,
@@ -106,6 +109,9 @@ from memelang.ir.schema import (
     RecordLiteralExpr,
     RecordSetFieldStmt,
     ReturnStmt,
+    RunCommandExpr,
+    RunInteractiveExpr,
+    SetEnvVarStmt,
     Sha256Expr,
     SortCollectionStmt,
     StrContainsExpr,
@@ -124,6 +130,7 @@ from memelang.ir.schema import (
     SwitchCase,
     SwitchStmt,
     TestBlockStmt,
+    TryChangeDirExpr,
     UnaryOpExpr,
     VarDeclStmt,
     VarRefExpr,
@@ -224,6 +231,12 @@ class _TSGen(BaseGen):
         self.json_record_lists_read: set[str] = set()
         self.json_records_write: set[str] = set()
         self._match_counter = 0
+        self.uses_run_command = False
+        self.uses_run_interactive = False
+        self.uses_current_dir = False
+        self.uses_change_dir = False
+        self.uses_set_env_var = False
+        self.uses_read_line_opt = False
 
     # TypeScript-specific type-inference fallbacks and refined binary-op
     # inference live here; everything else is inherited from BaseGen.
@@ -572,6 +585,30 @@ class _TSGen(BaseGen):
         if isinstance(expr, SetLengthExpr):
             return f"({self.gen_expr(expr.target, scope)}).length"
 
+        if isinstance(expr, RunCommandExpr):
+            self.uses_run_command = True
+            return f"_meme_run_command({self.gen_expr(expr.argv, scope)})"
+
+        if isinstance(expr, RunInteractiveExpr):
+            self.uses_run_interactive = True
+            return f"_meme_run_interactive({self.gen_expr(expr.argv, scope)})"
+
+        if isinstance(expr, CurrentDirExpr):
+            self.uses_current_dir = True
+            return "_meme_current_dir()"
+
+        if isinstance(expr, TryChangeDirExpr):
+            self.uses_change_dir = True
+            return f"_meme_try_change_dir({self.gen_expr(expr.path, scope)})"
+
+        if isinstance(expr, ReadLineOptExpr):
+            self.uses_read_line_opt = True
+            call = f"_meme_read_line_opt({json.dumps(expr.prompt)})"
+            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
+                d = self.gen_expr(expr.default_val, scope)
+                return f"_meme_unwrap_or_else({call}, () => {d})"
+            return call
+
         raise TypeError(f"Unsupported IRExpr: {type(expr)!r}")
 
     def gen_stmt(self, stmt: IRStatement, scope: dict[str, MemeType], indent: int = 1) -> list[str]:
@@ -915,6 +952,17 @@ class _TSGen(BaseGen):
             p = self.gen_expr(stmt.path, scope)
             return [f"{pad}_meme_create_directory({p});"]
 
+        if isinstance(stmt, ChangeDirStmt):
+            self.uses_change_dir = True
+            p = self.gen_expr(stmt.path, scope)
+            return [f"{pad}_meme_change_dir({p});"]
+
+        if isinstance(stmt, SetEnvVarStmt):
+            self.uses_set_env_var = True
+            n = self.gen_expr(stmt.var_name, scope)
+            v = self.gen_expr(stmt.value, scope)
+            return [f"{pad}_meme_set_env_var({n}, {v});"]
+
         if isinstance(stmt, (RecordDefStmt, FuncDefStmt, ImportStmt, TestBlockStmt)):
             return []
 
@@ -1169,7 +1217,7 @@ def generate_ts(ir: ProgramIR) -> str:
     test_blocks: list[TestBlockStmt] = []
     main_stmts: list[IRStatement] = []
 
-    all_stmts = [*ir.imported_definitions, *ir.statements]
+    all_stmts = [*used_builtin_records(ir), *ir.imported_definitions, *ir.statements]
     for stmt in all_stmts:
         if isinstance(stmt, RecordDefStmt):
             gen.records[stmt.name] = {f.name: f.field_type for f in stmt.fields}
@@ -1195,6 +1243,8 @@ def generate_ts(ir: ProgramIR) -> str:
         "    env: Record<string, string | undefined>;",
         "    stdout: { write(str: string): boolean };",
         "    stderr: { write(str: string): boolean };",
+        "    cwd(): string;",
+        "    chdir(directory: string): void;",
         "};",
         "declare const Buffer: any;",
         "declare function require(name: string): any;",
@@ -1516,6 +1566,19 @@ def generate_ts(ir: ProgramIR) -> str:
         "}",
         "",
         "let _memeTmpSeq = 0;",
+        "function _meme_has_symlink_ancestor(p: string): boolean {",
+        "    if (!p) return false;",
+        "    for (let i = 1; i < p.length; i++) {",
+        "        if (p[i] === \"/\" && p[i - 1] !== \"/\") {",
+        "            try {",
+        "                if (_fs.lstatSync(p.slice(0, i)).isSymbolicLink()) {",
+        "                    return true;",
+        "                }",
+        "            } catch {}",
+        "        }",
+        "    }",
+        "    return false;",
+        "}",
         "function _meme_check_writable_target(p: string): void {",
         "    try {",
         "        const lst = _fs.lstatSync(p);",
@@ -1532,7 +1595,7 @@ def generate_ts(ir: ProgramIR) -> str:
         "    let tmp: string | null = null;",
         "    let fd: number | null = null;",
         "    try {",
-        "        if (!p) throw new Error(\"empty path\");",
+        "        if (!p || p.endsWith(\"/\") || _meme_has_symlink_ancestor(p)) throw new Error(\"invalid path\");",
         "        _meme_check_writable_target(p);",
         "        const dir = _path.dirname(p) || \".\";",
         "        const noFollow = (_fs.constants && _fs.constants.O_NOFOLLOW) ? _fs.constants.O_NOFOLLOW : 0;",
@@ -1567,10 +1630,11 @@ def generate_ts(ir: ProgramIR) -> str:
         "    const p = filePath.trim();",
         "    let fd: number | null = null;",
         "    try {",
-        "        if (!p) throw new Error(\"empty path\");",
+        "        if (!p || p.endsWith(\"/\") || _meme_has_symlink_ancestor(p)) throw new Error(\"invalid path\");",
         "        _meme_check_writable_target(p);",
         "        const noFollow = (_fs.constants && _fs.constants.O_NOFOLLOW) ? _fs.constants.O_NOFOLLOW : 0;",
         "        fd = _fs.openSync(p, _fs.constants.O_WRONLY | _fs.constants.O_CREAT | _fs.constants.O_APPEND | noFollow, 0o644);",
+        "        if (!_fs.fstatSync(fd).isFile()) throw new Error(\"not a regular file\");",
         "        _fs.writeFileSync(fd, content, \"utf-8\");",
         "        _fs.closeSync(fd);",
         "        fd = null;",
@@ -1583,7 +1647,7 @@ def generate_ts(ir: ProgramIR) -> str:
         "",
         "function _meme_safe_copy_bytes(sp: string, dst: string): void {",
         "    const p = dst.trim();",
-        "    if (!p) throw new Error(\"empty path\");",
+        "    if (!p || p.endsWith(\"/\") || _meme_has_symlink_ancestor(p)) throw new Error(\"invalid path\");",
         "    _meme_check_writable_target(p);",
         "    const data = _fs.readFileSync(sp);",
         "    const dir = _path.dirname(p) || \".\";",
@@ -1634,16 +1698,18 @@ def generate_ts(ir: ProgramIR) -> str:
         "function _meme_move_file(src: string, dst: string): void {",
         "    const sp = src.trim();",
         "    try {",
+        "        if (!sp || sp.endsWith(\"/\") || _meme_has_symlink_ancestor(sp)) throw new Error(\"invalid source\");",
         "        if (!_fs.statSync(sp).isFile()) {",
         "            console.log(`Error moving file: ${src}`);",
         "            process.exit(1);",
         "        }",
         "        const target = dst.trim();",
-        "        if (!target) throw new Error(\"empty path\");",
+        "        if (!target || target.endsWith(\"/\") || _meme_has_symlink_ancestor(target)) throw new Error(\"invalid target\");",
         "        _meme_check_writable_target(target);",
         "        try {",
         "            _fs.renameSync(sp, target);",
-        "        } catch {",
+        "        } catch (e: any) {",
+        "            if (!e || e.code !== \"EXDEV\") throw e;",
         "            _meme_safe_copy_bytes(sp, target);",
         "            _fs.unlinkSync(sp);",
         "        }",
@@ -1656,18 +1722,23 @@ def generate_ts(ir: ProgramIR) -> str:
         "function _meme_rename_file(filePath: string, newName: string): void {",
         "    const sp = filePath.trim();",
         "    try {",
+        "        if (!sp || sp.endsWith(\"/\") || _meme_has_symlink_ancestor(sp)) throw new Error(\"invalid source\");",
         "        if (!_fs.statSync(sp).isFile()) {",
         "            console.log(`Error renaming file: ${filePath}`);",
         "            process.exit(1);",
         "        }",
-        "        const dir = _path.dirname(sp);",
-        "        const nn = _path.basename(newName.trim());",
-        "        const target = dir === \".\" || dir === \"\" ? nn : _path.join(dir, nn);",
+        "        const nn = newName.trim();",
+        "        if (!nn || nn === \".\" || nn === \"..\" || nn.includes(\"/\") || nn.includes(\"\\\\\")) {",
+        "            throw new Error(\"invalid new name\");",
+        "        }",
+        "        const slash = sp.lastIndexOf(\"/\");",
+        "        const target = slash >= 0 ? sp.slice(0, slash + 1) + nn : nn;",
         "        if (!target) throw new Error(\"empty path\");",
         "        _meme_check_writable_target(target);",
         "        try {",
         "            _fs.renameSync(sp, target);",
-        "        } catch {",
+        "        } catch (e: any) {",
+        "            if (!e || e.code !== \"EXDEV\") throw e;",
         "            _meme_safe_copy_bytes(sp, target);",
         "            _fs.unlinkSync(sp);",
         "        }",
@@ -1678,22 +1749,57 @@ def generate_ts(ir: ProgramIR) -> str:
         "}",
         "",
         "function _meme_delete_file(filePath: string): void {",
-        "    const sp = filePath.trim();",
+        "    const p = filePath.trim();",
         "    try {",
-        "        if (!_fs.statSync(sp).isFile()) {",
+        "        if (!p || p.endsWith(\"/\") || _meme_has_symlink_ancestor(p)) throw new Error(\"invalid path\");",
+        "        const lst = _fs.lstatSync(p);",
+        "        if (lst.isSymbolicLink() || !lst.isFile()) {",
         "            console.log(`Error deleting file: ${filePath}`);",
         "            process.exit(1);",
         "        }",
-        "        _fs.unlinkSync(sp);",
+        "        _fs.unlinkSync(p);",
         "    } catch {",
         "        console.log(`Error deleting file: ${filePath}`);",
         "        process.exit(1);",
         "    }",
         "}",
         "",
-        "function _meme_create_directory(dirPath: string): void {",
+        "function _meme_ensure_dir_seg(seg: string): boolean {",
         "    try {",
-        "        _fs.mkdirSync(dirPath.trim(), { recursive: true });",
+        "        _fs.mkdirSync(seg, 0o755);",
+        "        return true;",
+        "    } catch (e: any) {",
+        "        if (!e || e.code !== \"EEXIST\") return false;",
+        "        try {",
+        "            const lst = _fs.lstatSync(seg);",
+        "            return !lst.isSymbolicLink() && lst.isDirectory();",
+        "        } catch {",
+        "            return false;",
+        "        }",
+        "    }",
+        "}",
+        "",
+        "function _meme_create_directory(dirPath: string): void {",
+        "    const p = dirPath.trim();",
+        "    if (!p) return;",
+        "    try {",
+        "        if (p.includes(\"\\0\") || _meme_has_symlink_ancestor(p)) {",
+        "            throw new Error(\"invalid directory\");",
+        "        }",
+        "        let target = p;",
+        "        while (target.length > 1 && target.endsWith(\"/\")) {",
+        "            target = target.slice(0, -1);",
+        "        }",
+        "        for (let i = 1; i < target.length; i++) {",
+        "            if (target[i] === \"/\" && target[i - 1] !== \"/\") {",
+        "                if (!_meme_ensure_dir_seg(target.slice(0, i))) {",
+        "                    throw new Error(\"mkdir segment failed\");",
+        "                }",
+        "            }",
+        "        }",
+        "        if (!_meme_ensure_dir_seg(target)) {",
+        "            throw new Error(\"mkdir failed\");",
+        "        }",
         "    } catch {",
         "        console.log(`Error creating directory: ${dirPath}`);",
         "        process.exit(1);",
@@ -1716,28 +1822,49 @@ def generate_ts(ir: ProgramIR) -> str:
         "    }",
         "}",
         "",
-        "function _meme_read_line(prompt: string): string {",
-        "    const q = process.env[\"MEME_QUIET_PROMPTS\"] || \"\";",
-        "    const quiet = q === \"1\" || q.toLowerCase() === \"true\" || q.toLowerCase() === \"yes\";",
+        "function _meme_read_line_opt(prompt: string): string | null {",
+        "    const q = (process.env[\"MEME_QUIET_PROMPTS\"] || \"\").trim().toLowerCase();",
+        "    const quiet = q === \"1\" || q === \"true\" || q === \"yes\";",
         "    if (prompt && !quiet) {",
         "        process.stdout.write(prompt);",
         "    }",
-        "    const buf = Buffer.alloc(1);",
-        "    let line = \"\";",
+        "    const byteBuf = Buffer.allocUnsafe(1);",
+        "    let cap = 128;",
+        "    let len = 0;",
+        "    let buf = Buffer.allocUnsafe(cap);",
         "    while (true) {",
         "        let n = 0;",
         "        try {",
-        "            n = _fs.readSync(0, buf, 0, 1, null);",
-        "        } catch {",
+        "            n = _fs.readSync(0, byteBuf, 0, 1, null);",
+        "        } catch (err: any) {",
+        "            if (err && err.code === \"EINTR\") {",
+        "                continue;",
+        "            }",
         "            break;",
         "        }",
         "        if (n === 0) break;",
-        "        const ch = String.fromCharCode(buf[0]);",
-        "        if (ch === \"\\r\") continue;",
-        "        if (ch === \"\\n\") break;",
-        "        line += ch;",
+        "        const b: number = byteBuf[0];",
+        "        if (len >= cap) {",
+        "            cap *= 2;",
+        "            const nextBuf = Buffer.allocUnsafe(cap);",
+        "            buf.copy(nextBuf, 0, 0, len);",
+        "            buf = nextBuf;",
+        "        }",
+        "        buf[len++] = b;",
+        "        if (b === 10) break;",
         "    }",
-        "    return line;",
+        "    if (len === 0) return null;",
+        "    if (len > 0 && buf[len - 1] === 10) {",
+        "        len -= 1;",
+        "    }",
+        "    if (len > 0 && buf[len - 1] === 13) {",
+        "        len -= 1;",
+        "    }",
+        "    return buf.toString(\"utf8\", 0, len);",
+        "}",
+        "",
+        "function _meme_read_line(prompt: string): string {",
+        "    return _meme_read_line_opt(prompt) ?? \"\";",
         "}",
         "",
         "function _meme_parse_int(s: string): number {",
@@ -2122,5 +2249,124 @@ def generate_ts(ir: ProgramIR) -> str:
             r_fields = gen.records.get(r_name, {})
             writer_blocks.extend(_emit_ts_json_record_writer(r_name, r_fields))
 
-    out = preamble + record_blocks + reader_blocks + writer_blocks + fn_blocks + main_lines
+    process_blocks: list[str] = []
+    if gen.uses_run_command or gen.uses_run_interactive:
+        process_blocks.extend([
+            "const _cp = require(\"node:child_process\");",
+            "const _os = require(\"node:os\");",
+            "",
+            "function _meme_valid_argv(argv: string[]): boolean {",
+            "    if (argv.length === 0 || argv[0] === \"\") return false;",
+            "    for (let i = 0; i < argv.length; i++) {",
+            "        if (argv[i].includes(\"\\0\")) return false;",
+            "    }",
+            "    return true;",
+            "}",
+            "",
+            "function _meme_spawn_exit_code(res: any): number {",
+            "    if (res.status !== null && res.status !== undefined) {",
+            "        return res.status;",
+            "    }",
+            "    if (res.signal) {",
+            "        const sigMap: Record<string, number> = (_os.constants && _os.constants.signals) || {};",
+            "        const sigNum = sigMap[res.signal];",
+            "        return 128 + (typeof sigNum === \"number\" ? sigNum : 15);",
+            "    }",
+            "    return 1;",
+            "}",
+            "",
+        ])
+
+    if gen.uses_run_command:
+        pr_type = _ts_ident("ProcessResult")
+        pr_ec = _ts_ident("exit_code")
+        pr_out = _ts_ident("stdout")
+        pr_err = _ts_ident("stderr")
+        process_blocks.extend([
+            f"function _meme_run_command(argv: string[]): {pr_type} | null {{",
+            "    if (!_meme_valid_argv(argv)) return null;",
+            "    const res = _cp.spawnSync(argv[0], argv.slice(1), {",
+            "        shell: false,",
+            "        stdio: [\"ignore\", \"pipe\", \"pipe\"],",
+            "        encoding: \"utf8\",",
+            "        maxBuffer: Infinity,",
+            "    });",
+            "    if (res.error) return null;",
+            "    return {",
+            "        _meme_type: \"ProcessResult\",",
+            f"        {pr_ec}: _meme_spawn_exit_code(res),",
+            f"        {pr_out}: res.stdout ?? \"\",",
+            f"        {pr_err}: res.stderr ?? \"\",",
+            "    };",
+            "}",
+            "",
+        ])
+
+    if gen.uses_run_interactive:
+        process_blocks.extend([
+            "function _meme_run_interactive(argv: string[]): number | null {",
+            "    if (!_meme_valid_argv(argv)) return null;",
+            "    const res = _cp.spawnSync(argv[0], argv.slice(1), {",
+            "        shell: false,",
+            "        stdio: \"inherit\",",
+            "    });",
+            "    if (res.error) return null;",
+            "    return _meme_spawn_exit_code(res);",
+            "}",
+            "",
+        ])
+
+    if gen.uses_current_dir:
+        process_blocks.extend([
+            "function _meme_current_dir(): string {",
+            "    try {",
+            "        return process.cwd();",
+            "    } catch {",
+            "        console.log(\"Error getting current directory\");",
+            "        process.exit(1);",
+            "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_change_dir:
+        process_blocks.extend([
+            "function _meme_try_change_dir(dirPath: string): boolean {",
+            "    const p = dirPath.trim();",
+            "    if (!p || p.includes(\"\\0\")) return false;",
+            "    try {",
+            "        process.chdir(p);",
+            "        return true;",
+            "    } catch {",
+            "        return false;",
+            "    }",
+            "}",
+            "",
+            "function _meme_change_dir(dirPath: string): void {",
+            "    if (!_meme_try_change_dir(dirPath)) {",
+            "        console.log(`Error changing directory: ${dirPath}`);",
+            "        process.exit(1);",
+            "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_set_env_var:
+        process_blocks.extend([
+            "function _meme_set_env_var(name: string, val: string): void {",
+            "    if (!name || name.includes(\"=\") || name.includes(\"\\0\") || val.includes(\"\\0\")) {",
+            "        console.log(`Error setting environment variable: ${name}`);",
+            "        process.exit(1);",
+            "    }",
+            "    try {",
+            "        process.env[name] = val;",
+            "    } catch {",
+            "        console.log(`Error setting environment variable: ${name}`);",
+            "        process.exit(1);",
+            "    }",
+            "}",
+            "",
+        ])
+
+    out = preamble + record_blocks + process_blocks + reader_blocks + writer_blocks + fn_blocks + main_lines
     return "\n".join(out)

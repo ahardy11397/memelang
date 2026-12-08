@@ -539,3 +539,647 @@ def test_intermediate_symlink_dir_blocked_in_verifier_and_lockfile(tmp_path: Pat
         module_files={"linked_sub/secret_mod.meme": mgr.compute_source_hash(secret_mod.read_text(encoding="utf-8"))},
     )
     assert not mgr._check_module_files(entry, str(main_file))
+
+
+def test_c_and_cpp_trigraph_escaping_prevents_code_injection() -> None:
+    payload = '??/' + ', 0); exit(42); //'
+    ir = ProgramIR(
+        statements=[
+            PrintStmt(expressions=[LiteralExpr(value=payload, data_type="String")]),
+        ]
+    )
+    for target in ("c", "cpp"):
+        code = generate_code(ir, target)
+        assert "??" not in code, f"{target} emitted raw trigraph sequence in generated source"
+    if _have_target_toolchain("c"):
+        src = 'define x: String as "??/" + ", 0); exit(42); //"\nprint x\n'
+        res = run_parity(src, "c")
+        assert res.returncode == 0, res.stderr
+        assert res.stdout.strip() == payload
+
+
+def test_c_or_else_statement_expr_does_not_shadow_user_vars() -> None:
+    if not _have_target_toolchain("c"):
+        return
+    src = (
+        'define _o: String as "safe_o"\n'
+        'define _val: Int as 77\n'
+        'define _o_int: Int as 99\n'
+        'print integer value of "bad" or else _val\n'
+        'print read string from file "nonexistent_shadow.txt" or else _o\n'
+        'print environment variable "MEME_NONEXISTENT_SHADOW" or else _o\n'
+        'define opt_i: Optional<Int> as nothing\n'
+        'print value of opt_i or else _o_int\n'
+    )
+    res = run_parity(src, "c")
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.splitlines() == ["77", "safe_o", "safe_o", "99"]
+
+
+def test_batch1_c_assert_trigraph_escaping(tmp_path: Path) -> None:
+    from memelang.ir.schema import AssertStmt, BinaryOpExpr
+
+    ir = ProgramIR(
+        statements=[
+            AssertStmt(
+                condition=BinaryOpExpr(
+                    left=LiteralExpr(value=1, data_type="Int"),
+                    op="==",
+                    right=LiteralExpr(value=2, data_type="Int"),
+                ),
+                source_line=1,
+                source_text='assert "??=" == "??)"',
+            )
+        ]
+    )
+    c_src = generate_code(ir, "c")
+    assert "??=" not in c_src
+    assert "??)" not in c_src
+
+    if _have_target_toolchain("c"):
+        import subprocess
+
+        c_file = tmp_path / "assert_trigraph.c"
+        bin_file = tmp_path / "assert_trigraph_bin"
+        c_file.write_text(c_src, encoding="utf-8")
+        comp = subprocess.run(
+            ["gcc", "-std=c11", "-trigraphs", "-Wall", "-Wextra", "-Werror", str(c_file), "-o", str(bin_file), "-lm"],
+            capture_output=True,
+            text=True,
+        )
+        assert comp.returncode == 0, comp.stderr
+        run = subprocess.run([str(bin_file)], capture_output=True, text=True)
+        assert run.returncode != 0
+        assert "??=" in (run.stdout + run.stderr)
+
+
+def test_batch1_abs_symlink_ancestor_and_delete_file_hardening(tmp_path: Path) -> None:
+    real_dir = tmp_path / "real_dir"
+    real_dir.mkdir()
+    inside = real_dir / "inside.txt"
+    inside.write_text("KEEP", encoding="utf-8")
+    dir_link = tmp_path / "dir_link"
+    os.symlink(real_dir, dir_link)
+
+    victim = tmp_path / "victim.txt"
+    victim.write_text("SAFE", encoding="utf-8")
+    file_link = tmp_path / "file_link.txt"
+    os.symlink(victim, file_link)
+
+    abs_dir_link = dir_link.as_posix()
+    bad_programs = [
+        f'write file "{abs_dir_link}/escaped.txt" with "pwned"\n',
+        f'create directory "{abs_dir_link}/nested"\n',
+        f'append "pwned" to file "{abs_dir_link}/inside.txt"\n',
+        f'delete file "{abs_dir_link}/inside.txt"\n',
+        'delete file "file_link.txt"\n',
+        'delete file "dir_link/inside.txt"\n',
+        'delete file "real_dir"\n',
+        'delete file "real_dir/"\n',
+        'delete file "   "\n',
+    ]
+
+    for target in ("c", "python"):
+        if not _have_target_toolchain(target):
+            continue
+        for prog_src in bad_programs:
+            res = run_parity(prog_src, target, cwd=tmp_path)
+            assert res.returncode != 0, f"{target} unexpectedly succeeded on {prog_src!r}"
+            assert inside.read_text(encoding="utf-8") == "KEEP"
+            assert victim.read_text(encoding="utf-8") == "SAFE"
+            assert os.path.lexists(file_link)
+            assert real_dir.exists()
+            assert not (real_dir / "escaped.txt").exists()
+            assert not (real_dir / "nested").exists()
+
+        reg = tmp_path / f"del_{target}.txt"
+        reg.write_text("bye", encoding="utf-8")
+        ok = run_parity(f'delete file "{reg.name}"\n', target, cwd=tmp_path)
+        assert ok.returncode == 0, ok.stderr
+        assert not reg.exists()
+
+        if os.path.realpath(tmp_path) == os.path.abspath(tmp_path):
+            reg_abs = tmp_path / f"del_abs_{target}.txt"
+            reg_abs.write_text("bye", encoding="utf-8")
+            ok_abs = run_parity(f'delete file "{reg_abs.as_posix()}"\n', target, cwd=tmp_path)
+            assert ok_abs.returncode == 0, ok_abs.stderr
+            assert not reg_abs.exists()
+
+
+def test_batch1_c_read_json_list_invalid_element_type_rejected() -> None:
+    bad_expr = ReadJsonListExpr.model_construct(
+        filepath=LiteralExpr(value="data.json", data_type="String"),
+        element_type="Record",
+    )
+    ir = ProgramIR(
+        statements=[
+            VarDeclStmt(name="xs", var_type="List<String>", value=bad_expr),
+        ]
+    )
+    with pytest.raises(ValueError, match="Unsupported ReadJsonList"):
+        generate_code(ir, "c")
+
+
+def _compile_target_run_cmd(ir: ProgramIR, target: TargetLang, build_dir: Path) -> list[str]:
+    import subprocess
+    from memelang.runner.executor import _TARGET_RECIPES, _format_cmd, _tsc_bin
+
+    build_dir.mkdir(parents=True, exist_ok=True)
+    code = generate_code(ir, target)
+    recipe = _TARGET_RECIPES[target]
+    src_path = build_dir / recipe.source_name
+    src_path.write_text(code, encoding="utf-8")
+    subs = {
+        "src": src_path,
+        "bin": build_dir / (recipe.bin_name or recipe.run_name),
+        "run": build_dir / recipe.run_name,
+        "tmp": build_dir,
+        "tsc": _tsc_bin(),
+    }
+    if recipe.compile_cmd is not None:
+        comp = subprocess.run(
+            _format_cmd(recipe.compile_cmd, subs),
+            capture_output=True,
+            text=True,
+            timeout=60.0,
+        )
+        assert comp.returncode == 0, f"{target} compile failed:\n{comp.stderr}\n{comp.stdout}"
+    return _format_cmd(recipe.run_cmd, subs)
+
+
+def test_batch2_fs_hardening_all_targets(tmp_path: Path) -> None:
+    import subprocess
+    from memelang.analyzer.verifier import verify_synthesis
+    from memelang.llm.heuristic import HeuristicProvider
+
+    dispatcher_src = (
+        "define op: String as argument 1\n"
+        "define p1: String as argument 2\n"
+        "define p2: String as argument 3\n"
+        'if op == "mkdir":\n'
+        "    create directory p1\n"
+        'if op == "write":\n'
+        "    write file p1 with p2\n"
+        'if op == "append":\n'
+        "    append p2 to file p1\n"
+        'if op == "copy":\n'
+        "    copy file p1 to p2\n"
+        'if op == "move":\n'
+        "    move file p1 to p2\n"
+        'if op == "rename":\n'
+        "    rename file p1 to p2\n"
+        'if op == "delete":\n'
+        "    delete file p1\n"
+    )
+    outcome = verify_synthesis(HeuristicProvider().synthesize(dispatcher_src))
+    assert outcome.program is not None
+
+    work = tmp_path / "work"
+    work.mkdir()
+    real_dir = work / "real_dir"
+    real_dir.mkdir()
+    inside = real_dir / "inside.txt"
+    inside.write_text("KEEP", encoding="utf-8")
+    dir_link = work / "dir_link"
+    os.symlink(real_dir, dir_link)
+
+    victim = work / "victim.txt"
+    victim.write_text("SAFE", encoding="utf-8")
+    link_file = work / "link_file.txt"
+    os.symlink(victim, link_file)
+
+    move_src = work / "move_src.txt"
+    move_src.write_text("payload", encoding="utf-8")
+    rename_src = work / "rename_src.txt"
+    rename_src.write_text("rn_payload", encoding="utf-8")
+
+    abs_dir_link = dir_link.as_posix()
+    bad_cases = [
+        ("mkdir", "victim.txt", ""),
+        ("mkdir", "victim.txt/sub", ""),
+        ("mkdir", "dir_link", ""),
+        ("mkdir", "dir_link/nested", ""),
+        ("mkdir", f"{abs_dir_link}/nested", ""),
+        ("write", "dir_link/escaped.txt", "pwned"),
+        ("write", f"{abs_dir_link}/escaped.txt", "pwned"),
+        ("write", "real_dir/", "pwned"),
+        ("write", "   ", "pwned"),
+        ("append", "dir_link/inside.txt", "pwned"),
+        ("append", "dir_link/escaped.txt", "pwned"),
+        ("append", f"{abs_dir_link}/inside.txt", "pwned"),
+        ("append", "real_dir/", "pwned"),
+        ("append", "link_file.txt", "pwned"),
+        ("copy", "move_src.txt", "dir_link/escaped.txt"),
+        ("copy", "move_src.txt", "real_dir/"),
+        ("copy", "move_src.txt", "link_file.txt"),
+        ("move", "move_src.txt", "link_file.txt"),
+        ("move", "move_src.txt", "dir_link/escaped.txt"),
+        ("move", "move_src.txt", "real_dir/"),
+        ("move", "dir_link/inside.txt", "moved_out.txt"),
+        ("rename", "rename_src.txt", "link_file.txt"),
+        ("rename", "rename_src.txt", "../escaped.txt"),
+        ("rename", "rename_src.txt", "/tmp/escaped.txt"),
+        ("rename", "rename_src.txt", "real_dir/escaped.txt"),
+        ("rename", "rename_src.txt", "."),
+        ("rename", "rename_src.txt", ".."),
+        ("rename", "rename_src.txt", ""),
+        ("rename", "rename_src.txt", "a\\b"),
+        ("rename", "dir_link/inside.txt", "rn2.txt"),
+        ("delete", "file_link_missing", ""),
+        ("delete", "link_file.txt", ""),
+        ("delete", "dir_link/inside.txt", ""),
+        ("delete", f"{abs_dir_link}/inside.txt", ""),
+        ("delete", "real_dir", ""),
+        ("delete", "real_dir/", ""),
+        ("delete", "   ", ""),
+    ]
+
+    builds_root = tmp_path / "builds"
+    for target in ALL_TARGETS:
+        if not _have_target_toolchain(target):
+            continue
+        run_cmd = _compile_target_run_cmd(outcome.program, target, builds_root / target)
+
+        for op, p1, p2 in bad_cases:
+            res = subprocess.run(
+                [*run_cmd, op, p1, p2],
+                cwd=work,
+                capture_output=True,
+                text=True,
+                timeout=15.0,
+            )
+            assert res.returncode != 0, f"{target} unexpectedly succeeded on {(op, p1, p2)!r}: {res.stdout}"
+            assert inside.read_text(encoding="utf-8") == "KEEP"
+            assert victim.read_text(encoding="utf-8") == "SAFE"
+            assert move_src.read_text(encoding="utf-8") == "payload"
+            assert rename_src.read_text(encoding="utf-8") == "rn_payload"
+            assert os.path.lexists(link_file)
+            assert not (real_dir / "nested").exists()
+            assert not (real_dir / "escaped.txt").exists()
+            assert not (work / "moved_out.txt").exists()
+            assert not (real_dir / "rn2.txt").exists()
+
+        # Positive round-trip per target in its own subdirectory
+        ok_dir = tmp_path / f"pos_{target}"
+        ok_dir.mkdir()
+        pos_ops = [
+            ("mkdir", "   ", ""),
+            ("mkdir", f"sub_{target}/deep", ""),
+            ("write", f"sub_{target}/deep/a.txt", "hello "),
+            ("append", f"sub_{target}/deep/a.txt", "world"),
+            ("copy", f"sub_{target}/deep/a.txt", f"sub_{target}/deep/b.txt"),
+            ("rename", f"sub_{target}/deep/b.txt", "c.txt"),
+            ("move", f"sub_{target}/deep/c.txt", f"sub_{target}/d.txt"),
+        ]
+        for op, p1, p2 in pos_ops:
+            res = subprocess.run([*run_cmd, op, p1, p2], cwd=ok_dir, capture_output=True, text=True, timeout=15.0)
+            assert res.returncode == 0, f"{target} positive {(op, p1, p2)!r} failed: {res.stdout} {res.stderr}"
+        assert (ok_dir / f"sub_{target}" / "deep" / "a.txt").read_text(encoding="utf-8") == "hello world"
+        assert (ok_dir / f"sub_{target}" / "d.txt").read_text(encoding="utf-8") == "hello world"
+        assert not (ok_dir / f"sub_{target}" / "deep" / "b.txt").exists()
+        assert not (ok_dir / f"sub_{target}" / "deep" / "c.txt").exists()
+
+        for del_target in (f"sub_{target}/deep/a.txt", f"sub_{target}/d.txt"):
+            res = subprocess.run([*run_cmd, "delete", del_target, ""], cwd=ok_dir, capture_output=True, text=True, timeout=15.0)
+            assert res.returncode == 0, f"{target} delete {del_target!r} failed: {res.stdout} {res.stderr}"
+            assert not (ok_dir / del_target).exists()
+
+
+def test_batch2_cpp_and_rust_assert_escaping(tmp_path: Path) -> None:
+    import subprocess
+    from memelang.ir.schema import AssertStmt, BinaryOpExpr
+
+    ir = ProgramIR(
+        statements=[
+            AssertStmt(
+                condition=BinaryOpExpr(
+                    left=LiteralExpr(value=1, data_type="Int"),
+                    op="==",
+                    right=LiteralExpr(value=2, data_type="Int"),
+                ),
+                source_line=1,
+                source_text='assert "??=" == "??)" \x01\x1b',
+            )
+        ]
+    )
+
+    cpp_src = generate_code(ir, "cpp")
+    assert "??=" not in cpp_src
+    assert "??)" not in cpp_src
+    if _have_target_toolchain("cpp"):
+        cpp_file = tmp_path / "assert_trigraph.cpp"
+        cpp_bin = tmp_path / "assert_trigraph_cpp_bin"
+        cpp_file.write_text(cpp_src, encoding="utf-8")
+        comp = subprocess.run(
+            ["g++", "-std=c++20", "-trigraphs", "-Wall", "-Wextra", "-Werror", str(cpp_file), "-o", str(cpp_bin)],
+            capture_output=True,
+            text=True,
+        )
+        assert comp.returncode == 0, comp.stderr
+        run = subprocess.run([str(cpp_bin)], capture_output=True, text=True)
+        assert run.returncode != 0
+        assert "??=" in (run.stdout + run.stderr)
+
+    rust_src = generate_code(ir, "rust")
+    assert "\\u0001" not in rust_src
+    assert "\\u001b" not in rust_src
+    if _have_target_toolchain("rust"):
+        rs_file = tmp_path / "assert_ctrl.rs"
+        rs_bin = tmp_path / "assert_ctrl_rs_bin"
+        rs_file.write_text(rust_src, encoding="utf-8")
+        comp = subprocess.run(
+            ["rustc", "--edition=2021", "-D", "warnings", str(rs_file), "-o", str(rs_bin)],
+            capture_output=True,
+            text=True,
+        )
+        assert comp.returncode == 0, comp.stderr
+        run = subprocess.run([str(rs_bin)], capture_output=True, text=True)
+        assert run.returncode != 0
+        assert "ASSERT FAILED" in (run.stdout + run.stderr)
+
+
+@pytest.mark.parametrize("target", ALL_TARGETS)
+def test_batch2_read_json_list_and_field_validation_all_targets(target: TargetLang) -> None:
+    bad_expr = ReadJsonListExpr.model_construct(
+        filepath=LiteralExpr(value="data.json", data_type="String"),
+        element_type="Record",
+    )
+    ir = ProgramIR(
+        statements=[
+            VarDeclStmt(name="xs", var_type="List<String>", value=bad_expr),
+        ]
+    )
+    with pytest.raises(ValueError, match="Unsupported ReadJsonList"):
+        generate_code(ir, target)
+
+    bad_rec_ir = ProgramIR.model_construct(
+        statements=[
+            RecordDefStmt.model_construct(
+                name="SafeRec",
+                fields=[RecordFieldDef.model_construct(name="bad; field", field_type="Int")],
+            ),
+            VarDeclStmt.model_construct(
+                name="r",
+                var_type="Optional<SafeRec>",
+                value=ReadJsonRecordExpr.model_construct(
+                    record_name="SafeRec",
+                    filepath=LiteralExpr(value="x.json", data_type="String"),
+                ),
+            ),
+        ]
+    )
+    with pytest.raises(ValueError, match="Invalid Memelang identifier"):
+        generate_code(bad_rec_ir, target)
+
+
+@pytest.mark.parametrize("target", ALL_TARGETS)
+def test_batch2_read_line_unbuffered_mixed_and_closed_stdin(target: TargetLang, tmp_path: Path) -> None:
+    if not _have_target_toolchain(target):
+        pytest.skip(f"{target} toolchain not installed")
+    import subprocess
+    from memelang.ir.schema import OptionalIsNothingExpr, ReadInputExpr, ReadLineOptExpr, RunInteractiveExpr
+
+    ir = verify_program(
+        ProgramIR(
+            statements=[
+                VarDeclStmt(name="a", var_type="String", value=ReadInputExpr(prompt="P1:", target_type="String")),
+                VarDeclStmt(
+                    name="rc",
+                    var_type="Optional<Int>",
+                    value=RunInteractiveExpr(
+                        argv=LiteralExpr(value="cat", data_type="String")  # replaced below
+                        if False
+                        else __import__("memelang.ir.schema", fromlist=["ListLiteralExpr"]).ListLiteralExpr(
+                            elements=[LiteralExpr(value="cat", data_type="String")],
+                            element_type="String",
+                        )
+                    ),
+                ),
+                VarDeclStmt(
+                    name="b",
+                    var_type="Optional<String>",
+                    value=ReadLineOptExpr(prompt="P2:", default_val=LiteralExpr(value="", data_type="String").model_copy() if False else __import__("memelang.ir.schema", fromlist=["OptionalNoneExpr"]).OptionalNoneExpr()),
+                ),
+                PrintStmt(expressions=[VarRefExpr(name="a")]),
+                PrintStmt(expressions=[OptionalIsNothingExpr(target=VarRefExpr(name="b"))]),
+            ]
+        )
+    )
+    res = execute_ir(ir, target, stdin_text="line1\nline2\n", quiet_prompts=True, cwd=tmp_path)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout == "line2\nline1\ntrue\n"
+
+    # Also test ReadInputExpr + ReadLineOptExpr cleanly handles closed stdin (fd 0 closed) without panic/hang
+    closed_ir = verify_program(
+        ProgramIR(
+            statements=[
+                VarDeclStmt(name="a", var_type="String", value=ReadInputExpr(prompt="", target_type="String")),
+                VarDeclStmt(
+                    name="b",
+                    var_type="Optional<String>",
+                    value=ReadLineOptExpr(
+                        prompt="",
+                        default_val=__import__("memelang.ir.schema", fromlist=["OptionalNoneExpr"]).OptionalNoneExpr(),
+                    ),
+                ),
+                PrintStmt(expressions=[VarRefExpr(name="a"), OptionalIsNothingExpr(target=VarRefExpr(name="b"))]),
+            ]
+        )
+    )
+    run_cmd = _compile_target_run_cmd(closed_ir, target, tmp_path / f"closed_{target}")
+    closed_run = subprocess.run(
+        ["sh", "-c", 'exec 0<&-; "$@"', "meme", *run_cmd],
+        capture_output=True,
+        text=True,
+        timeout=10.0,
+    )
+    assert closed_run.returncode == 0, closed_run.stderr
+    assert closed_run.stdout == " true\n"
+
+
+def test_batch2_cpp_fifo_and_spawn_closed_fd_alias(tmp_path: Path) -> None:
+    if not _have_target_toolchain("cpp"):
+        pytest.skip("g++ not installed")
+    import subprocess
+    from memelang.ir.schema import (
+        AppendFileStmt,
+        CopyFileStmt,
+        OptionalIsNothingExpr,
+        OptionalNoneExpr,
+        ReadFileStringExpr,
+        RunCommandExpr,
+        ListLiteralExpr,
+        WriteFileStmt,
+    )
+
+    fifo_path = tmp_path / "test.fifo"
+    os.mkfifo(fifo_path)
+
+    read_fifo_ir = verify_program(
+        ProgramIR(
+            statements=[
+                RecordDefStmt(name="Item", fields=[RecordFieldDef(name="n", field_type="Int")]),
+                VarDeclStmt(
+                    name="s",
+                    var_type="String",
+                    value=ReadFileStringExpr(
+                        filepath=LiteralExpr(value="test.fifo", data_type="String"),
+                        default_val=LiteralExpr(value="fifo_fb", data_type="String"),
+                    ),
+                ),
+                VarDeclStmt(
+                    name="r",
+                    var_type="Optional<Item>",
+                    value=ReadJsonRecordExpr(
+                        record_name="Item",
+                        filepath=LiteralExpr(value="test.fifo", data_type="String"),
+                        default_val=OptionalNoneExpr(),
+                    ),
+                ),
+                PrintStmt(expressions=[VarRefExpr(name="s"), OptionalIsNothingExpr(target=VarRefExpr(name="r"))]),
+            ]
+        )
+    )
+    res_read = execute_ir(read_fifo_ir, "cpp", cwd=tmp_path, timeout_sec=5.0)
+    assert res_read.returncode == 0, res_read.stderr
+    assert res_read.stdout.strip() == "fifo_fb true"
+
+    for write_stmt in (
+        AppendFileStmt(
+            filepath=LiteralExpr(value="test.fifo", data_type="String"),
+            content=LiteralExpr(value="x", data_type="String"),
+        ),
+        CopyFileStmt(
+            src=LiteralExpr(value="test.fifo", data_type="String"),
+            dst=LiteralExpr(value="out.txt", data_type="String"),
+        ),
+    ):
+        res_w = execute_ir(verify_program(ProgramIR(statements=[write_stmt])), "cpp", cwd=tmp_path, timeout_sec=5.0)
+        assert res_w.returncode != 0
+        assert not (tmp_path / "out.txt").exists()
+
+    # Closed fd 0 and fd 2 forces out_pipe[1] / err_pipe[1] aliasing with stdio unless _meme_dup_above_stdio shifts them
+    spawn_ir = verify_program(
+        ProgramIR(
+            statements=[
+                VarDeclStmt(
+                    name="res",
+                    var_type="Optional<ProcessResult>",
+                    value=RunCommandExpr(
+                        argv=ListLiteralExpr(
+                            elements=[
+                                LiteralExpr(value="sh", data_type="String"),
+                                LiteralExpr(value="-c", data_type="String"),
+                                LiteralExpr(value="printf out_ok; printf err_ok >&2", data_type="String"),
+                            ],
+                            element_type="String",
+                        )
+                    ),
+                ),
+                WriteFileStmt(
+                    filepath=LiteralExpr(value="spawn_out.txt", data_type="String"),
+                    content=__import__("memelang.ir.schema", fromlist=["RecordFieldExpr"]).RecordFieldExpr(
+                        target=__import__("memelang.ir.schema", fromlist=["OptionalUnwrapExpr"]).OptionalUnwrapExpr(
+                            target=VarRefExpr(name="res")
+                        ),
+                        field_name="stdout",
+                    ),
+                ),
+                WriteFileStmt(
+                    filepath=LiteralExpr(value="spawn_err.txt", data_type="String"),
+                    content=__import__("memelang.ir.schema", fromlist=["RecordFieldExpr"]).RecordFieldExpr(
+                        target=__import__("memelang.ir.schema", fromlist=["OptionalUnwrapExpr"]).OptionalUnwrapExpr(
+                            target=VarRefExpr(name="res")
+                        ),
+                        field_name="stderr",
+                    ),
+                ),
+            ]
+        )
+    )
+    cpp_cmd = _compile_target_run_cmd(spawn_ir, "cpp", tmp_path / "cpp_alias_build")
+    alias_run = subprocess.run(
+        ["sh", "-c", 'exec 0<&- 2>&-; "$@"', "meme", *cpp_cmd],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=10.0,
+    )
+    assert alias_run.returncode == 0, alias_run.stderr
+    assert (tmp_path / "spawn_out.txt").read_text(encoding="utf-8") == "out_ok"
+    assert (tmp_path / "spawn_err.txt").read_text(encoding="utf-8") == "err_ok"
+
+
+def test_batch2_ts_nonblocking_eagain_and_maxbuffer(tmp_path: Path) -> None:
+    if not _have_target_toolchain("ts"):
+        pytest.skip("node/tsc not installed")
+    import subprocess
+    from memelang.ir.schema import ListLiteralExpr, OptionalIsNothingExpr, OptionalNoneExpr, ReadLineOptExpr, RunCommandExpr
+
+    ir_read = verify_program(
+        ProgramIR(
+            statements=[
+                VarDeclStmt(
+                    name="ln",
+                    var_type="Optional<String>",
+                    value=ReadLineOptExpr(prompt="", default_val=OptionalNoneExpr()),
+                ),
+                PrintStmt(expressions=[OptionalIsNothingExpr(target=VarRefExpr(name="ln"))]),
+            ]
+        )
+    )
+    ts_cmd = _compile_target_run_cmd(ir_read, "ts", tmp_path / "ts_eagain")
+
+    # Pass a non-blocking pipe read-end (empty, writer kept open in parent) on fd 0 -> readSync gets EAGAIN.
+    r_fd, w_fd = os.pipe()
+    os.set_blocking(r_fd, False)
+    try:
+        res = subprocess.run(
+            ts_cmd,
+            stdin=r_fd,
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+        )
+        assert res.returncode == 0, res.stderr
+        assert res.stdout.strip() == "true"
+    finally:
+        os.close(r_fd)
+        os.close(w_fd)
+
+    # Verify maxBuffer: Infinity handles >64 MiB output without ENOBUFS spoofing `nothing`
+    ir_cmd = verify_program(
+        ProgramIR(
+            statements=[
+                VarDeclStmt(
+                    name="r",
+                    var_type="Optional<ProcessResult>",
+                    value=RunCommandExpr(
+                        argv=ListLiteralExpr(
+                            elements=[
+                                LiteralExpr(value="node", data_type="String"),
+                                LiteralExpr(
+                                    value="-e",
+                                    data_type="String",
+                                ),
+                                LiteralExpr(
+                                    value="process.stdout.write(Buffer.alloc(65 * 1024 * 1024, 65))",
+                                    data_type="String",
+                                ),
+                            ],
+                            element_type="String",
+                        )
+                    ),
+                ),
+                PrintStmt(expressions=[OptionalIsNothingExpr(target=VarRefExpr(name="r"))]),
+            ]
+        )
+    )
+    ts_src = generate_code(ir_cmd, "ts")
+    assert "maxBuffer: Infinity" in ts_src
+    res_big = execute_ir(ir_cmd, "ts", cwd=tmp_path, timeout_sec=15.0)
+    assert res_big.returncode == 0, res_big.stderr
+    assert res_big.stdout.strip() == "false"
+
+
+

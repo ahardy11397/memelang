@@ -343,5 +343,29 @@ def test_seed_examples_have_valid_lockfiles_and_are_retrievable():
     assert "001_hello_banner" in results[0].slug
 
 
+def test_advanced_manifest_integrity():
+    import json
+    rc = _load_runner_module()
+    adv_path = REPO_ROOT / "tests" / "corpus" / "advanced_manifest.json"
+    raw = json.loads(adv_path.read_text(encoding="utf-8"))
+    manifest = rc.CorpusManifest.model_validate(raw)
+    assert manifest.total_scripts == len(manifest.scripts)
+    assert len({s.id for s in manifest.scripts}) == manifest.total_scripts
+    assert len({s.slug for s in manifest.scripts}) == manifest.total_scripts
+
+    specs = rc.get_advanced_and_root_specs()
+    assert len(specs) == manifest.total_scripts
+    for s in specs:
+        assert (REPO_ROOT / s.path).is_file(), f"Missing advanced script {s.path}"
+
+    by_id = {s.id: s for s in specs}
+    assert 538 in by_id
+    s538 = by_id[538]
+    assert s538.slug == "542_subprocess_and_process_control"
+    assert s538.path == "examples/advanced/542_subprocess_and_process_control.meme"
+    assert s538.expected_status == "ok"
+    assert s538.expected_stdout_contains == "eof fallback: eof-default"
+
+
 
 

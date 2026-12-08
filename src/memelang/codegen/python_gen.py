@@ -5,7 +5,14 @@ from __future__ import annotations
 import json
 import keyword
 
-from memelang.codegen.base import BaseGen, _get_transitive_json_records, _map_types_of, _set_type_of, validate_ident
+from memelang.codegen.base import (
+    BaseGen,
+    _get_transitive_json_records,
+    _map_types_of,
+    _set_type_of,
+    used_builtin_records,
+    validate_ident,
+)
 from memelang.ir.canonical import format_expr
 from memelang.ir.schema import (
     AppendFileStmt,
@@ -17,12 +24,14 @@ from memelang.ir.schema import (
     BreakStmt,
     CallExpr,
     CallStmt,
+    ChangeDirStmt,
     CharacterOfExpr,
     ClampCollectionStmt,
     CompoundAssignStmt,
     ContinueStmt,
     CopyFileStmt,
     CreateDirectoryStmt,
+    CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptySetExpr,
@@ -80,6 +89,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldDef,
@@ -88,8 +98,11 @@ from memelang.ir.schema import (
     RecordLiteralExpr,
     RecordSetFieldStmt,
     ReturnStmt,
+    RunCommandExpr,
+    RunInteractiveExpr,
     SetAddStmt,
     SetContainsExpr,
+    SetEnvVarStmt,
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
@@ -110,6 +123,7 @@ from memelang.ir.schema import (
     SwitchCase,
     SwitchStmt,
     TestBlockStmt,
+    TryChangeDirExpr,
     UnaryOpExpr,
     VarDeclStmt,
     VarRefExpr,
@@ -121,7 +135,7 @@ from memelang.ir.schema import (
 
 def _py_ident(name: str) -> str:
     validate_ident(name)
-    return f"meme_{name}" if keyword.iskeyword(name) or name.startswith("_meme_") else name
+    return f"meme_{name}" if keyword.iskeyword(name) or name.startswith("_meme_") or name == "main" else name
 
 
 class _PyGen(BaseGen):
@@ -153,6 +167,12 @@ class _PyGen(BaseGen):
         self.uses_optional_helpers = False
         self.uses_json_records = False
         self.uses_json_write = False
+        self.uses_run_command = False
+        self.uses_run_interactive = False
+        self.uses_current_dir = False
+        self.uses_change_dir = False
+        self.uses_set_env_var = False
+        self.uses_read_line_opt = False
         self.json_records_read: set[str] = set()
         self.json_record_lists_read: set[str] = set()
         self.json_records_write: set[str] = set()
@@ -160,6 +180,15 @@ class _PyGen(BaseGen):
         self.symbols: dict[str, MemeType] = {}
         self.func_returns: dict[str, MemeType] = {}
         self.records: dict[str, dict[str, MemeType]] = {}
+
+    def _emit_opt_or_else(
+        self, call: str, default_val: IRExpr | None, scope: dict[str, MemeType]
+    ) -> str:
+        if default_val is not None and not isinstance(default_val, OptionalNoneExpr):
+            self.uses_optional_helpers = True
+            d = self.gen_expr(default_val, scope)
+            return f"_meme_unwrap_or_else({call}, lambda: {d})"
+        return call
 
     def gen_expr(self, expr: IRExpr, scope: dict[str, MemeType]) -> str:
         if isinstance(expr, LiteralExpr):
@@ -260,7 +289,7 @@ class _PyGen(BaseGen):
 
         if isinstance(expr, Sha256Expr):
             self.uses_sha256 = True
-            return f"_hashlib.sha256(({self.gen_expr(expr.target, scope)}).encode('utf-8')).hexdigest()"
+            return f"_meme_hashlib.sha256(({self.gen_expr(expr.target, scope)}).encode('utf-8')).hexdigest()"
 
         if isinstance(expr, StringSplitExpr):
             self.uses_str_split = True
@@ -337,10 +366,7 @@ class _PyGen(BaseGen):
         if isinstance(expr, EnvVarExpr):
             self.uses_env = True
             v = self.gen_expr(expr.var_name, scope)
-            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
-                d = self.gen_expr(expr.default_val, scope)
-                return f"_meme_os.environ.get({v}, {d})"
-            return f"_meme_os.environ.get({v})"
+            return self._emit_opt_or_else(f"_meme_os.environ.get({v})", expr.default_val, scope)
 
         if isinstance(expr, ReadJsonListExpr):
             if expr.element_type not in ("Int", "Float", "String", "Bool"):
@@ -348,10 +374,7 @@ class _PyGen(BaseGen):
             self.uses_json_io = True
             if expr.default_val is not None:
                 call = f"_meme_read_json_list_opt({self.gen_expr(expr.filepath, scope)}, {repr(expr.element_type)})"
-                if not isinstance(expr.default_val, OptionalNoneExpr):
-                    d = self.gen_expr(expr.default_val, scope)
-                    return f"((lambda _r: _r if _r is not None else {d})({call}))"
-                return call
+                return self._emit_opt_or_else(call, expr.default_val, scope)
             return f"_meme_read_json_list({self.gen_expr(expr.filepath, scope)}, {repr(expr.element_type)})"
 
         if isinstance(expr, ReadJsonRecordExpr):
@@ -359,20 +382,14 @@ class _PyGen(BaseGen):
             self.json_records_read.add(expr.record_name)
             p = self.gen_expr(expr.filepath, scope)
             call = f"_meme_read_json_record_{_py_ident(expr.record_name)}({p})"
-            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
-                d = self.gen_expr(expr.default_val, scope)
-                return f"((lambda _r: _r if _r is not None else {d})({call}))"
-            return call
+            return self._emit_opt_or_else(call, expr.default_val, scope)
 
         if isinstance(expr, ReadJsonRecordsExpr):
             self.uses_json_records = True
             self.json_record_lists_read.add(expr.record_name)
             p = self.gen_expr(expr.filepath, scope)
             call = f"_meme_read_json_records_{_py_ident(expr.record_name)}({p})"
-            if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
-                d = self.gen_expr(expr.default_val, scope)
-                return f"((lambda _r: _r if _r is not None else {d})({call}))"
-            return call
+            return self._emit_opt_or_else(call, expr.default_val, scope)
 
         if isinstance(expr, FileExistsExpr):
             self.uses_file_io = True
@@ -382,20 +399,14 @@ class _PyGen(BaseGen):
             self.uses_file_io = True
             if expr.default_val is not None:
                 call = f"_meme_read_file_string_opt({self.gen_expr(expr.filepath, scope)})"
-                if not isinstance(expr.default_val, OptionalNoneExpr):
-                    d = self.gen_expr(expr.default_val, scope)
-                    return f"((lambda _r: _r if _r is not None else {d})({call}))"
-                return call
+                return self._emit_opt_or_else(call, expr.default_val, scope)
             return f"_meme_read_file_string({self.gen_expr(expr.filepath, scope)})"
 
         if isinstance(expr, ReadFileLinesExpr):
             self.uses_file_io = True
             if expr.default_val is not None:
                 call = f"_meme_read_file_lines_opt({self.gen_expr(expr.filepath, scope)})"
-                if not isinstance(expr.default_val, OptionalNoneExpr):
-                    d = self.gen_expr(expr.default_val, scope)
-                    return f"((lambda _r: _r if _r is not None else {d})({call}))"
-                return call
+                return self._emit_opt_or_else(call, expr.default_val, scope)
             return f"_meme_read_file_lines({self.gen_expr(expr.filepath, scope)})"
 
         if isinstance(expr, ListFilesExpr):
@@ -464,13 +475,34 @@ class _PyGen(BaseGen):
             return f"_meme_unwrap_or_else({tgt}, lambda: {dflt})"
 
         if isinstance(expr, EmptySetExpr):
-            return "set()"
+            return "_meme_builtins.set()"
 
         if isinstance(expr, SetContainsExpr):
             return f"({self.gen_expr(expr.value, scope)} in {self.gen_expr(expr.target, scope)})"
 
         if isinstance(expr, SetLengthExpr):
             return f"_meme_builtins.len({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, RunCommandExpr):
+            self.uses_run_command = True
+            return f"_meme_run_command({self.gen_expr(expr.argv, scope)})"
+
+        if isinstance(expr, RunInteractiveExpr):
+            self.uses_run_interactive = True
+            return f"_meme_run_interactive({self.gen_expr(expr.argv, scope)})"
+
+        if isinstance(expr, CurrentDirExpr):
+            self.uses_current_dir = True
+            return "_meme_current_dir()"
+
+        if isinstance(expr, TryChangeDirExpr):
+            self.uses_change_dir = True
+            return f"_meme_try_change_dir({self.gen_expr(expr.path, scope)})"
+
+        if isinstance(expr, ReadLineOptExpr):
+            self.uses_read_line_opt = True
+            call = f"_meme_read_line_opt({repr(expr.prompt)})"
+            return self._emit_opt_or_else(call, expr.default_val, scope)
 
         raise TypeError(f"Unsupported IRExpr: {type(expr)!r}")
 
@@ -718,7 +750,7 @@ class _PyGen(BaseGen):
             validate_ident(stmt.name)
             self.uses_dataclass = True
             self.records[stmt.name] = {f.name: f.field_type for f in stmt.fields}
-            lines = [f"{pad}@_dataclass(unsafe_hash=True, order=True)", f"{pad}class {_py_ident(stmt.name)}:"]
+            lines = [f"{pad}@_meme_dataclass(unsafe_hash=True, order=True)", f"{pad}class {_py_ident(stmt.name)}:"]
             if not stmt.fields:
                 lines.append(f"{pad}    pass")
             else:
@@ -806,6 +838,18 @@ class _PyGen(BaseGen):
                 f"{pad}_meme_create_directory({self.gen_expr(stmt.path, scope)})"
             ]
 
+        if isinstance(stmt, ChangeDirStmt):
+            self.uses_change_dir = True
+            return [
+                f"{pad}_meme_change_dir({self.gen_expr(stmt.path, scope)})"
+            ]
+
+        if isinstance(stmt, SetEnvVarStmt):
+            self.uses_set_env_var = True
+            return [
+                f"{pad}_meme_set_env_var({self.gen_expr(stmt.var_name, scope)}, {self.gen_expr(stmt.value, scope)})"
+            ]
+
         if isinstance(stmt, ImportStmt):
             return []
 
@@ -867,8 +911,8 @@ def _py_json_decode_val(val_var: str, ftype: str, indent: str) -> tuple[str, lis
         temp_it = f"_it_{abs(hash(ftype + val_var)) % 1000000}"
         el_expr, el_code = _py_json_decode_val(temp_it, el_t, indent + "    ")
         code = [
-            f"{indent}if not isinstance({val_var}, list): return None",
-            f"{indent}{temp_set} = set()",
+            f"{indent}if not _meme_builtins.isinstance({val_var}, _meme_builtins.list): return None",
+            f"{indent}{temp_set} = _meme_builtins.set()",
             f"{indent}for {temp_it} in {val_var}:",
             *el_code,
             f"{indent}    {temp_set}.add({el_expr})",
@@ -912,7 +956,7 @@ def _py_json_decode_val(val_var: str, ftype: str, indent: str) -> tuple[str, lis
 
 def _py_json_serialize_val(val_expr: str, ftype: str) -> str:
     if ftype == "Int":
-        return f"str({val_expr})"
+        return f"_meme_builtins.str({val_expr})"
     if ftype == "Float":
         return f"_meme_format_json_float({val_expr})"
     if ftype == "String":
@@ -930,14 +974,14 @@ def _py_json_serialize_val(val_expr: str, ftype: str) -> str:
     if ftype.startswith("Set<") and ftype.endswith(">"):
         el_t = ftype[4:-1]
         el_code = _py_json_serialize_val("_x", el_t)
-        return f"'[' + ','.join({el_code} for _x in sorted({val_expr})) + ']'"
+        return f"'[' + ','.join({el_code} for _x in _meme_builtins.sorted({val_expr})) + ']'"
     if ftype.startswith("Map<") and ftype.endswith(">"):
         mt = _map_types_of(ftype)
         assert mt is not None
         k_t, v_t = mt
-        k_str = f"_meme_escape_json_str(str(_k))"
+        k_str = f"_meme_escape_json_str(_meme_builtins.str(_k))"
         v_str = _py_json_serialize_val(f"{val_expr}[_k]", v_t)
-        return f"'{{' + ','.join({k_str} + ':' + {v_str} for _k in sorted({val_expr}.keys())) + '}}'"
+        return f"'{{' + ','.join({k_str} + ':' + {v_str} for _k in _meme_builtins.sorted({val_expr}.keys())) + '}}'"
     r_ident = _py_ident(ftype)
     return f"_meme_serialize_json_record_{r_ident}({val_expr})"
 
@@ -946,7 +990,7 @@ def _emit_py_json_record_reader(r_name: str, fields: dict[str, MemeType]) -> lis
     r_ident = _py_ident(r_name)
     lines = [
         f"def _meme_parse_record_{r_ident}(_d):",
-        "    if not isinstance(_d, dict):",
+        "    if not _meme_builtins.isinstance(_d, _meme_builtins.dict):",
         "        return None",
         "    _kwargs = {}",
     ]
@@ -969,17 +1013,17 @@ def _emit_py_json_record_reader(r_name: str, fields: dict[str, MemeType]) -> lis
     lines.extend([
         f"def _meme_read_json_record_{r_ident}(_path):",
         "    try:",
-        f"        with open(_meme_resolve_path(_path), 'r', encoding='utf-8') as _f:",
+        f"        with _meme_builtins.open(_meme_resolve_path(_path), 'r', encoding='utf-8') as _f:",
         "            _data = _meme_json.load(_f)",
         f"        return _meme_parse_record_{r_ident}(_data)",
-        "    except Exception:",
+        "    except _meme_builtins.Exception:",
         "        return None",
         "",
         f"def _meme_read_json_records_{r_ident}(_path):",
         "    try:",
-        f"        with open(_meme_resolve_path(_path), 'r', encoding='utf-8') as _f:",
+        f"        with _meme_builtins.open(_meme_resolve_path(_path), 'r', encoding='utf-8') as _f:",
         "            _data = _meme_json.load(_f)",
-        "        if not isinstance(_data, list):",
+        "        if not _meme_builtins.isinstance(_data, _meme_builtins.list):",
         "            return None",
         "        _out = []",
         "        for _item in _data:",
@@ -988,7 +1032,7 @@ def _emit_py_json_record_reader(r_name: str, fields: dict[str, MemeType]) -> lis
         "                return None",
         "            _out.append(_rec)",
         "        return _out",
-        "    except Exception:",
+        "    except _meme_builtins.Exception:",
         "        return None",
         "",
     ])
@@ -1017,7 +1061,8 @@ def _emit_py_json_record_writer(r_name: str, fields: dict[str, MemeType]) -> lis
 
 def generate_python(ir: ProgramIR) -> str:
     gen = _PyGen()
-    for stmt in [*ir.imported_definitions, *ir.statements]:
+    all_stmts = [*used_builtin_records(ir), *ir.imported_definitions, *ir.statements]
+    for stmt in all_stmts:
         if isinstance(stmt, RecordDefStmt):
             gen.records[stmt.name] = {f.name: f.field_type for f in stmt.fields}
             gen.uses_dataclass = True
@@ -1028,11 +1073,11 @@ def generate_python(ir: ProgramIR) -> str:
     func_lines: list[str] = []
     stmt_lines: list[str] = []
     test_blocks: list[TestBlockStmt] = []
-    for stmt in [*ir.imported_definitions, *ir.statements]:
+    for stmt in all_stmts:
         if isinstance(stmt, TestBlockStmt):
             test_blocks.append(stmt)
 
-    for stmt in [*ir.imported_definitions, *ir.statements]:
+    for stmt in all_stmts:
         if isinstance(stmt, RecordDefStmt):
             record_lines.extend(gen.gen_stmt(stmt, gen.symbols, indent=0))
             record_lines.append("")
@@ -1103,16 +1148,20 @@ def generate_python(ir: ProgramIR) -> str:
 
     header: list[str] = ["import builtins as _meme_builtins"]
     if gen.uses_dataclass:
-        header.append("from dataclasses import dataclass as _dataclass")
+        header.append("from dataclasses import dataclass as _meme_dataclass")
     if gen.uses_json_io:
         header.append("import json as _meme_json")
-    if gen.uses_json_io or gen.uses_file_io or gen.uses_input or gen.uses_env:
+    if gen.uses_json_io or gen.uses_file_io or gen.uses_input or gen.uses_env or gen.uses_current_dir or gen.uses_change_dir or gen.uses_set_env_var or gen.uses_read_line_opt:
         header.append("import os as _meme_os")
-    if gen.uses_json_io or gen.uses_file_io or gen.uses_argv or gen.uses_assert or gen.uses_stderr:
+    if gen.uses_json_io or gen.uses_file_io or gen.uses_argv or gen.uses_assert or gen.uses_stderr or gen.uses_read_line_opt or gen.uses_input or gen.uses_run_interactive:
         header.append("import sys as _meme_sys")
+    if gen.uses_run_command or gen.uses_run_interactive:
+        header.append("import subprocess as _meme_subprocess")
     if gen.uses_file_io:
-        header.append("import shutil as _shutil")
+        header.append("import shutil as _meme_shutil")
         header.append("import stat as _meme_stat")
+        header.append("import errno as _meme_errno")
+        header.append("import tempfile as _meme_tempfile")
     if gen.uses_math:
         header.append("import math as _meme_math")
     if gen.uses_random:
@@ -1120,7 +1169,7 @@ def generate_python(ir: ProgramIR) -> str:
     if gen.uses_time:
         header.append("import time as _meme_time")
     if gen.uses_sha256:
-        header.append("import hashlib as _hashlib")
+        header.append("import hashlib as _meme_hashlib")
     header.append("")
 
     if gen.uses_argv:
@@ -1205,13 +1254,162 @@ def generate_python(ir: ProgramIR) -> str:
             ]
         )
 
+    if gen.uses_read_line_opt or gen.uses_input:
+        header.extend(
+            [
+                "def _meme_read_line_opt(prompt: str = ''):",
+                "    if prompt and _meme_sys.stdout is not None and _meme_os.environ.get('MEME_QUIET_PROMPTS', '').strip().lower() not in ('1', 'true', 'yes'):",
+                "        _meme_sys.stdout.write(prompt)",
+                "        _meme_sys.stdout.flush()",
+                "    if _meme_sys.stdin is None:",
+                "        _fd = 0",
+                "    else:",
+                "        try:",
+                "            _fd = _meme_sys.stdin.fileno()",
+                "        except _meme_builtins.Exception:",
+                "            _fd = None",
+                "    if _fd is not None:",
+                "        _buf = _meme_builtins.bytearray()",
+                "        while True:",
+                "            try:",
+                "                _chunk = _meme_os.read(_fd, 1)",
+                "            except _meme_builtins.OSError as _e:",
+                "                import errno as _meme_errno",
+                "                if _e.errno == _meme_errno.EINTR:",
+                "                    continue",
+                "                break",
+                "            if not _chunk:",
+                "                break",
+                "            _buf.extend(_chunk)",
+                "            if _chunk == b'\\n':",
+                "                break",
+                "        if _meme_builtins.len(_buf) == 0:",
+                "            return None",
+                "        if _buf.endswith(b'\\n'):",
+                "            del _buf[-1]",
+                "        if _buf.endswith(b'\\r'):",
+                "            del _buf[-1]",
+                "        return _buf.decode('utf-8', 'replace')",
+                "    if _meme_sys.stdin is None:",
+                "        return None",
+                "    _line = _meme_sys.stdin.readline()",
+                "    if _line == '':",
+                "        return None",
+                "    if _line.endswith('\\n'):",
+                "        _line = _line[:-1]",
+                "    if _line.endswith('\\r'):",
+                "        _line = _line[:-1]",
+                "    return _line",
+                "",
+            ]
+        )
+
     if gen.uses_input:
         header.extend(
             [
-                "def _meme_read_line(prompt: str) -> str:",
-                "    if prompt and _meme_os.environ.get('MEME_QUIET_PROMPTS', '').strip().lower() not in ('1', 'true', 'yes'):",
-                "        return _meme_builtins.input(prompt)",
-                "    return _meme_builtins.input()",
+                "def _meme_read_line(prompt: str = '') -> str:",
+                "    _res = _meme_read_line_opt(prompt)",
+                "    return '' if _res is None else _res",
+                "",
+            ]
+        )
+
+    if gen.uses_run_command:
+        header.extend(
+            [
+                "def _meme_run_command(argv):",
+                "    if not argv or not argv[0]:",
+                "        return None",
+                "    for _a in argv:",
+                "        if '\\x00' in _a:",
+                "            return None",
+                "    try:",
+                "        _res = _meme_subprocess.run(argv, shell=False, stdin=_meme_subprocess.DEVNULL, capture_output=True)",
+                "    except (_meme_builtins.OSError, _meme_builtins.ValueError):",
+                "        return None",
+                "    _rc = _res.returncode",
+                "    if _rc < 0:",
+                "        _rc = 128 + (-_rc)",
+                "    return ProcessResult(",
+                "        exit_code=_rc,",
+                "        stdout=_res.stdout.decode('utf-8', 'replace'),",
+                "        stderr=_res.stderr.decode('utf-8', 'replace'),",
+                "    )",
+                "",
+            ]
+        )
+
+    if gen.uses_run_interactive:
+        header.extend(
+            [
+                "def _meme_run_interactive(argv):",
+                "    if not argv or not argv[0]:",
+                "        return None",
+                "    for _a in argv:",
+                "        if '\\x00' in _a:",
+                "            return None",
+                "    if _meme_sys.stdout is not None:",
+                "        _meme_sys.stdout.flush()",
+                "    if _meme_sys.stderr is not None:",
+                "        _meme_sys.stderr.flush()",
+                "    try:",
+                "        _res = _meme_subprocess.run(argv, shell=False)",
+                "    except (_meme_builtins.OSError, _meme_builtins.ValueError):",
+                "        return None",
+                "    _rc = _res.returncode",
+                "    if _rc < 0:",
+                "        _rc = 128 + (-_rc)",
+                "    return _rc",
+                "",
+            ]
+        )
+
+    if gen.uses_current_dir:
+        header.extend(
+            [
+                "def _meme_current_dir() -> str:",
+                "    try:",
+                "        return _meme_os.getcwd()",
+                "    except _meme_builtins.Exception:",
+                "        _meme_builtins.print('Error getting current directory')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "",
+            ]
+        )
+
+    if gen.uses_change_dir:
+        header.extend(
+            [
+                "def _meme_try_change_dir(path: str) -> bool:",
+                "    _p = path.strip()",
+                "    if not _p or '\\x00' in _p:",
+                "        return False",
+                "    try:",
+                "        _meme_os.chdir(_p)",
+                "        return True",
+                "    except _meme_builtins.Exception:",
+                "        return False",
+                "",
+                "def _meme_change_dir(path: str) -> None:",
+                "    if not _meme_try_change_dir(path):",
+                "        _meme_builtins.print(f'Error changing directory: {path}')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "",
+            ]
+        )
+
+    if gen.uses_set_env_var:
+        header.extend(
+            [
+                "def _meme_set_env_var(name: str, value: str) -> None:",
+                "    if not name or '=' in name or '\\x00' in name:",
+                "        _meme_builtins.print(f'Error setting environment variable: {name}')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    try:",
+                "        _meme_os.environ[name] = value",
+                "    except _meme_builtins.Exception:",
+                "        _meme_builtins.print(f'Error setting environment variable: {name}')",
+                "        raise _meme_builtins.SystemExit(1)",
                 "",
             ]
         )
@@ -1279,29 +1477,27 @@ def generate_python(ir: ProgramIR) -> str:
                 "        raw = raw[:-1]",
                 "    return raw.split('\\n')",
                 "",
-                "_meme_tmp_seq = 0",
+                "def _meme_has_symlink_ancestor(p: str) -> bool:",
+                "    if not p:",
+                "        return False",
+                "    _n = _meme_builtins.len(p)",
+                "    for _i in _meme_builtins.range(1, _n):",
+                "        if p[_i] == '/' and p[_i - 1] != '/':",
+                "            if _meme_os.path.islink(p[:_i]):",
+                "                return True",
+                "    return False",
+                "",
                 "def _meme_write_file(path: str, content: str) -> None:",
-                "    global _meme_tmp_seq",
                 "    _p = path.strip()",
-                "    if not _p or _meme_os.path.islink(_p) or (_meme_os.path.exists(_p) and not _meme_os.path.isfile(_p)):",
+                "    if not _p or _p.endswith('/') or _meme_has_symlink_ancestor(_p) or _meme_os.path.islink(_p) or (_meme_os.path.exists(_p) and not _meme_os.path.isfile(_p)):",
                 "        _meme_builtins.print(f'Error writing file: {path}')",
                 "        raise _meme_builtins.SystemExit(1)",
                 "    _dir = _meme_os.path.dirname(_p) or '.'",
-                "    _pid = _meme_os.getpid()",
                 "    _tmp = None",
                 "    _fd = None",
                 "    try:",
-                "        for _ in _meme_builtins.range(32):",
-                "            _meme_tmp_seq += 1",
-                "            _cand = _meme_os.path.join(_dir, f'.meme_tmp_{_pid}_{_meme_tmp_seq}')",
-                "            try:",
-                "                _fd = _meme_os.open(_cand, _meme_os.O_WRONLY | _meme_os.O_CREAT | _meme_os.O_EXCL | _meme_os.O_NOFOLLOW, 0o644)",
-                "                _tmp = _cand",
-                "                break",
-                "            except _meme_builtins.FileExistsError:",
-                "                continue",
-                "        if _fd is None or _tmp is None:",
-                "            raise _meme_builtins.OSError('temp create failed')",
+                "        _fd, _tmp = _meme_tempfile.mkstemp(prefix='.meme_tmp_', dir=_dir)",
+                "        _meme_os.chmod(_tmp, 0o644)",
                 "        with _meme_builtins.open(_fd, 'w', encoding='utf-8') as _f:",
                 "            _fd = None",
                 "            _f.write(content)",
@@ -1321,14 +1517,19 @@ def generate_python(ir: ProgramIR) -> str:
                 "",
                 "def _meme_append_file(path: str, content: str) -> None:",
                 "    _p = path.strip()",
-                "    if not _p or _meme_os.path.islink(_p) or (_meme_os.path.exists(_p) and not _meme_os.path.isfile(_p)):",
+                "    if not _p or _p.endswith('/') or _meme_has_symlink_ancestor(_p) or _meme_os.path.islink(_p) or (_meme_os.path.exists(_p) and not _meme_os.path.isfile(_p)):",
                 "        _meme_builtins.print(f'Error writing file: {path}')",
                 "        raise _meme_builtins.SystemExit(1)",
                 "    _fd = None",
                 "    try:",
-                "        _fd = _meme_os.open(_p, _meme_os.O_WRONLY | _meme_os.O_CREAT | _meme_os.O_APPEND | _meme_os.O_NOFOLLOW, 0o644)",
+                "        _flags = _meme_os.O_WRONLY | _meme_os.O_CREAT | _meme_os.O_APPEND | _meme_os.O_NOFOLLOW",
+                "        if _meme_builtins.hasattr(_meme_os, 'O_NONBLOCK'):",
+                "            _flags |= _meme_os.O_NONBLOCK",
+                "        _fd = _meme_os.open(_p, _flags, 0o644)",
                 "        if not _meme_stat.S_ISREG(_meme_os.fstat(_fd).st_mode):",
                 "            raise _meme_builtins.OSError('not regular file')",
+                "        if _meme_builtins.hasattr(_meme_os, 'set_blocking'):",
+                "            _meme_os.set_blocking(_fd, True)",
                 "        with _meme_builtins.open(_fd, 'a', encoding='utf-8') as _f:",
                 "            _fd = None",
                 "            _f.write(content)",
@@ -1340,34 +1541,36 @@ def generate_python(ir: ProgramIR) -> str:
                 "        raise _meme_builtins.SystemExit(1)",
                 "",
                 "def _meme_safe_copy_bytes(_sp: str, dst_path: str) -> None:",
-                "    global _meme_tmp_seq",
                 "    _p = dst_path.strip()",
-                "    if not _p or _meme_os.path.islink(_p) or (_meme_os.path.exists(_p) and not _meme_os.path.isfile(_p)):",
+                "    if not _p or _p.endswith('/') or _meme_has_symlink_ancestor(_p) or _meme_os.path.islink(_p) or (_meme_os.path.exists(_p) and not _meme_os.path.isfile(_p)):",
                 "        raise _meme_builtins.OSError('invalid destination')",
                 "    _dir = _meme_os.path.dirname(_p) or '.'",
-                "    _pid = _meme_os.getpid()",
                 "    _tmp = None",
                 "    _fd = None",
+                "    _rfd = None",
                 "    try:",
-                "        for _ in _meme_builtins.range(32):",
-                "            _meme_tmp_seq += 1",
-                "            _cand = _meme_os.path.join(_dir, f'.meme_tmp_{_pid}_{_meme_tmp_seq}')",
-                "            try:",
-                "                _fd = _meme_os.open(_cand, _meme_os.O_WRONLY | _meme_os.O_CREAT | _meme_os.O_EXCL | _meme_os.O_NOFOLLOW, 0o644)",
-                "                _tmp = _cand",
-                "                break",
-                "            except _meme_builtins.FileExistsError:",
-                "                continue",
-                "        if _fd is None or _tmp is None:",
-                "            raise _meme_builtins.OSError('temp create failed')",
-                "        with _meme_builtins.open(_sp, 'rb') as _fin, _meme_builtins.open(_fd, 'wb') as _fout:",
+                "        _rflags = _meme_os.O_RDONLY",
+                "        if _meme_builtins.hasattr(_meme_os, 'O_NONBLOCK'):",
+                "            _rflags |= _meme_os.O_NONBLOCK",
+                "        _rfd = _meme_os.open(_sp, _rflags)",
+                "        if not _meme_stat.S_ISREG(_meme_os.fstat(_rfd).st_mode):",
+                "            raise _meme_builtins.OSError('source not regular file')",
+                "        if _meme_builtins.hasattr(_meme_os, 'set_blocking'):",
+                "            _meme_os.set_blocking(_rfd, True)",
+                "        _fd, _tmp = _meme_tempfile.mkstemp(prefix='.meme_tmp_', dir=_dir)",
+                "        _meme_os.chmod(_tmp, 0o644)",
+                "        with _meme_builtins.open(_rfd, 'rb') as _fin, _meme_builtins.open(_fd, 'wb') as _fout:",
+                "            _rfd = None",
                 "            _fd = None",
-                "            _shutil.copyfileobj(_fin, _fout)",
+                "            _meme_shutil.copyfileobj(_fin, _fout)",
                 "        if _meme_os.path.islink(_p) or (_meme_os.path.exists(_p) and not _meme_os.path.isfile(_p)):",
                 "            raise _meme_builtins.OSError('symlink destination')",
                 "        _meme_os.replace(_tmp, _p)",
                 "        _tmp = None",
                 "    except _meme_builtins.Exception:",
+                "        if _rfd is not None:",
+                "            try: _meme_os.close(_rfd)",
+                "            except _meme_builtins.Exception: pass",
                 "        if _fd is not None:",
                 "            try: _meme_os.close(_fd)",
                 "            except _meme_builtins.Exception: pass",
@@ -1389,16 +1592,18 @@ def generate_python(ir: ProgramIR) -> str:
                 "",
                 "def _meme_move_file(src: str, dst: str) -> None:",
                 "    _sp = src.strip()",
-                "    if not _meme_os.path.isfile(_sp):",
+                "    if not _sp or _meme_has_symlink_ancestor(_sp) or not _meme_os.path.isfile(_sp):",
                 "        _meme_builtins.print(f'Error moving file: {src}')",
                 "        raise _meme_builtins.SystemExit(1)",
                 "    try:",
                 "        _target = dst.strip()",
-                "        if not _target or _meme_os.path.islink(_target) or (_meme_os.path.exists(_target) and not _meme_os.path.isfile(_target)):",
+                "        if not _target or _target.endswith('/') or _meme_has_symlink_ancestor(_target) or _meme_os.path.islink(_target) or (_meme_os.path.exists(_target) and not _meme_os.path.isfile(_target)):",
                 "            raise _meme_builtins.OSError('invalid destination')",
                 "        try:",
                 "            _meme_os.replace(_sp, _target)",
-                "        except _meme_builtins.OSError:",
+                "        except _meme_builtins.OSError as _e:",
+                "            if _e.errno != _meme_errno.EXDEV:",
+                "                raise",
                 "            _meme_safe_copy_bytes(_sp, _target)",
                 "            _meme_os.unlink(_sp)",
                 "    except _meme_builtins.Exception:",
@@ -1407,12 +1612,14 @@ def generate_python(ir: ProgramIR) -> str:
                 "",
                 "def _meme_rename_file(path: str, new_name: str) -> None:",
                 "    _sp = path.strip()",
-                "    if not _meme_os.path.isfile(_sp):",
+                "    if not _sp or _meme_has_symlink_ancestor(_sp) or not _meme_os.path.isfile(_sp):",
                 "        _meme_builtins.print(f'Error renaming file: {path}')",
                 "        raise _meme_builtins.SystemExit(1)",
                 "    try:",
                 "        _dir = _meme_os.path.dirname(_sp)",
-                "        _nn = _meme_os.path.basename(new_name.strip())",
+                "        _nn = new_name.strip()",
+                "        if not _nn or _nn in ('.', '..') or '/' in _nn or '\\\\' in _nn:",
+                "            raise _meme_builtins.OSError('invalid new name')",
                 "        _target = _meme_os.path.join(_dir, _nn) if _dir else _nn",
                 "        if _meme_os.path.abspath(_sp) == _meme_os.path.abspath(_target):",
                 "            return",
@@ -1420,7 +1627,9 @@ def generate_python(ir: ProgramIR) -> str:
                 "            raise _meme_builtins.OSError('invalid destination')",
                 "        try:",
                 "            _meme_os.replace(_sp, _target)",
-                "        except _meme_builtins.OSError:",
+                "        except _meme_builtins.OSError as _e:",
+                "            if _e.errno != _meme_errno.EXDEV:",
+                "                raise",
                 "            _meme_safe_copy_bytes(_sp, _target)",
                 "            _meme_os.unlink(_sp)",
                 "    except _meme_builtins.Exception:",
@@ -1428,19 +1637,29 @@ def generate_python(ir: ProgramIR) -> str:
                 "        raise _meme_builtins.SystemExit(1)",
                 "",
                 "def _meme_delete_file(path: str) -> None:",
-                "    _sp = path.strip()",
-                "    if not _meme_os.path.isfile(_sp):",
+                "    _p = path.strip()",
+                "    if not _p or _p.endswith('/') or _meme_has_symlink_ancestor(_p) or _meme_os.path.islink(_p):",
                 "        _meme_builtins.print(f'Error deleting file: {path}')",
                 "        raise _meme_builtins.SystemExit(1)",
                 "    try:",
-                "        _meme_os.remove(_sp)",
+                "        if not _meme_stat.S_ISREG(_meme_os.lstat(_p).st_mode):",
+                "            raise _meme_builtins.OSError('not regular file')",
+                "        _meme_os.unlink(_p)",
                 "    except _meme_builtins.Exception:",
                 "        _meme_builtins.print(f'Error deleting file: {path}')",
                 "        raise _meme_builtins.SystemExit(1)",
                 "",
                 "def _meme_create_directory(path: str) -> None:",
+                "    _p = path.strip()",
+                "    if not _p:",
+                "        return",
                 "    try:",
-                "        _meme_os.makedirs(path.strip(), exist_ok=True)",
+                "        _trimmed = _p.rstrip('/') or _p",
+                "        if _meme_has_symlink_ancestor(_p) or _meme_os.path.islink(_trimmed):",
+                "            raise _meme_builtins.OSError('symlink in path')",
+                "        _meme_os.makedirs(_p, mode=0o755, exist_ok=True)",
+                "        if _meme_os.path.islink(_trimmed) or not _meme_os.path.isdir(_p):",
+                "            raise _meme_builtins.OSError('not directory')",
                 "    except _meme_builtins.Exception:",
                 "        _meme_builtins.print(f'Error creating directory: {path}')",
                 "        raise _meme_builtins.SystemExit(1)",

@@ -35,7 +35,7 @@ un-op ::= "\"-\"" | "\"not\""
 sort-dir ::= "\"ascending\"" | "\"descending\""
 opt-source-line ::= (ws "," ws "\"source_line\"" ws ":" ws (pos-int | "null"))?
 
-ir-expr ::= literal-expr | list-literal-expr | var-ref-expr | random-int-expr | random-list-expr | binary-op-expr | unary-op-expr | list-length-expr | list-index-expr | string-length-expr | string-slice-expr | parse-int-expr | parse-int-or-default-expr | format-int-expr | format-float-expr | float-of-expr | number-of-expr | character-of-expr | is-digit-expr | is-letter-expr | is-upper-expr | is-lower-expr | call-expr | read-input-expr | str-ends-with-expr | str-contains-expr | str-starts-with-expr | string-replace-expr | string-upper-expr | string-lower-expr | string-trim-expr | string-split-expr | string-join-expr | string-index-of-expr | string-char-at-expr | file-exists-expr | read-file-string-expr | read-file-lines-expr | list-files-expr | arg-count-expr | arg-at-expr | read-json-list-expr | read-json-record-expr | read-json-records-expr | record-literal-expr | record-field-expr | map-literal-expr | map-get-expr | map-has-key-expr | optional-none-expr | optional-wrap-expr | optional-is-nothing-expr | optional-unwrap-expr | optional-unwrap-or-default-expr
+ir-expr ::= literal-expr | list-literal-expr | var-ref-expr | random-int-expr | random-list-expr | binary-op-expr | unary-op-expr | list-length-expr | list-index-expr | string-length-expr | string-slice-expr | parse-int-expr | parse-int-or-default-expr | format-int-expr | format-float-expr | float-of-expr | number-of-expr | character-of-expr | is-digit-expr | is-letter-expr | is-upper-expr | is-lower-expr | call-expr | read-input-expr | str-ends-with-expr | str-contains-expr | str-starts-with-expr | string-replace-expr | string-upper-expr | string-lower-expr | string-trim-expr | string-split-expr | string-join-expr | string-index-of-expr | string-char-at-expr | file-exists-expr | read-file-string-expr | read-file-lines-expr | list-files-expr | arg-count-expr | arg-at-expr | read-json-list-expr | read-json-record-expr | read-json-records-expr | record-literal-expr | record-field-expr | map-literal-expr | map-get-expr | map-has-key-expr | optional-none-expr | optional-wrap-expr | optional-is-nothing-expr | optional-unwrap-expr | optional-unwrap-or-default-expr | run-command-expr | run-interactive-expr | current-dir-expr | try-change-dir-expr | read-line-opt-expr
 expr-list ::= "[" ws (ir-expr (ws "," ws ir-expr)*)? ws "]"
 
 int-lit-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"literal\"" ws "," ws "\"value\"" ws ":" ws integer ws "," ws "\"data_type\"" ws ":" ws "\"Int\"" ws "}"
@@ -46,7 +46,7 @@ int-expr ::= int-lit-expr | var-ref-expr | random-int-expr | int-bin-expr | int-
 bool-lit-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"literal\"" ws "," ws "\"value\"" ws ":" ws boolean ws "," ws "\"data_type\"" ws ":" ws "\"Bool\"" ws "}"
 bool-bin-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"binary_op\"" ws "," ws "\"op\"" ws ":" ws bool-cmp-op ws "," ws "\"left\"" ws ":" ws ir-expr ws "," ws "\"right\"" ws ":" ws ir-expr ws "}"
 bool-un-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"unary_op\"" ws "," ws "\"op\"" ws ":" ws "\"not\"" ws "," ws "\"operand\"" ws ":" ws bool-expr ws "}"
-bool-expr ::= bool-lit-expr | var-ref-expr | bool-bin-expr | bool-un-expr | list-index-expr | is-digit-expr | is-letter-expr | is-upper-expr | is-lower-expr | call-expr | str-ends-with-expr | str-contains-expr | str-starts-with-expr | file-exists-expr | read-input-expr | record-field-expr | map-get-expr | map-has-key-expr | optional-is-nothing-expr
+bool-expr ::= bool-lit-expr | var-ref-expr | bool-bin-expr | bool-un-expr | list-index-expr | is-digit-expr | is-letter-expr | is-upper-expr | is-lower-expr | call-expr | str-ends-with-expr | str-contains-expr | str-starts-with-expr | file-exists-expr | read-input-expr | record-field-expr | map-get-expr | map-has-key-expr | optional-is-nothing-expr | try-change-dir-expr
 
 literal-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"literal\"" ws "," ws (
     "\"value\"" ws ":" ws integer ws "," ws "\"data_type\"" ws ":" ws ("\"Int\"" | "\"Float\"")
@@ -111,8 +111,13 @@ optional-wrap-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"optional_wrap\"" ws "
 optional-is-nothing-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"optional_is_nothing\"" ws "," ws "\"target\"" ws ":" ws ir-expr (ws "," ws "\"negated\"" ws ":" ws boolean)? ws "}"
 optional-unwrap-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"optional_unwrap\"" ws "," ws "\"target\"" ws ":" ws ir-expr ws "}"
 optional-unwrap-or-default-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"optional_unwrap_or_default\"" ws "," ws "\"target\"" ws ":" ws ir-expr ws "," ws "\"default_val\"" ws ":" ws ir-expr ws "}"
+run-command-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"run_command\"" ws "," ws "\"argv\"" ws ":" ws ir-expr ws "}"
+run-interactive-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"run_interactive\"" ws "," ws "\"argv\"" ws ":" ws ir-expr ws "}"
+current-dir-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"current_dir\"" ws "}"
+try-change-dir-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"try_change_dir\"" ws "," ws "\"path\"" ws ":" ws ir-expr ws "}"
+read-line-opt-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"read_line_opt\"" (ws "," ws "\"prompt\"" ws ":" ws "\"\"")? (ws "," ws "\"default_val\"" ws ":" ws (ir-expr | "null"))? ws "}"
 
-body-stmt ::= var-decl-stmt | assign-stmt | compound-assign-stmt | sort-stmt | clamp-stmt | filter-stmt | append-stmt | insert-stmt | set-index-stmt | remove-stmt | record-set-field-stmt | map-set-stmt | write-file-stmt | write-json-stmt | append-file-stmt | copy-file-stmt | move-file-stmt | rename-file-stmt | delete-file-stmt | create-directory-stmt | fail-stmt | exit-stmt | print-stmt | print-error-stmt | if-stmt | switch-stmt | for-each-stmt | for-range-stmt | while-stmt | loop-break-stmt | loop-continue-stmt | return-stmt | call-stmt
+body-stmt ::= var-decl-stmt | assign-stmt | compound-assign-stmt | sort-stmt | clamp-stmt | filter-stmt | append-stmt | insert-stmt | set-index-stmt | remove-stmt | record-set-field-stmt | map-set-stmt | write-file-stmt | write-json-stmt | append-file-stmt | copy-file-stmt | move-file-stmt | rename-file-stmt | delete-file-stmt | create-directory-stmt | change-dir-stmt | set-env-var-stmt | fail-stmt | exit-stmt | print-stmt | print-error-stmt | if-stmt | switch-stmt | for-each-stmt | for-range-stmt | while-stmt | loop-break-stmt | loop-continue-stmt | return-stmt | call-stmt
 ir-stmt ::= body-stmt | func-def-stmt | record-def-stmt | import-stmt
 stmt-list ::= "[" ws (body-stmt (ws "," ws body-stmt)*)? ws "]"
 func-param ::= "{" ws "\"name\"" ws ":" ws ident-str ws "," ws "\"param_type\"" ws ":" ws non-void-type ws "}"
@@ -140,6 +145,8 @@ move-file-stmt ::= "{" ws "\"op\"" ws ":" ws "\"move_file\"" ws "," ws "\"src\""
 rename-file-stmt ::= "{" ws "\"op\"" ws ":" ws "\"rename_file\"" ws "," ws "\"path\"" ws ":" ws ir-expr ws "," ws "\"new_name\"" ws ":" ws ir-expr opt-source-line ws "}"
 delete-file-stmt ::= "{" ws "\"op\"" ws ":" ws "\"delete_file\"" ws "," ws "\"path\"" ws ":" ws ir-expr opt-source-line ws "}"
 create-directory-stmt ::= "{" ws "\"op\"" ws ":" ws "\"create_directory\"" ws "," ws "\"path\"" ws ":" ws ir-expr opt-source-line ws "}"
+change-dir-stmt ::= "{" ws "\"op\"" ws ":" ws "\"change_dir\"" ws "," ws "\"path\"" ws ":" ws ir-expr opt-source-line ws "}"
+set-env-var-stmt ::= "{" ws "\"op\"" ws ":" ws "\"set_env_var\"" ws "," ws "\"var_name\"" ws ":" ws ir-expr ws "," ws "\"value\"" ws ":" ws ir-expr opt-source-line ws "}"
 fail-stmt ::= "{" ws "\"op\"" ws ":" ws "\"fail_stmt\"" ws "," ws "\"message\"" ws ":" ws ir-expr opt-source-line ws "}"
 exit-stmt ::= "{" ws "\"op\"" ws ":" ws "\"exit_stmt\"" ws "," ws "\"code\"" ws ":" ws int-expr opt-source-line ws "}"
 print-stmt ::= "{" ws "\"op\"" ws ":" ws "\"print_stmt\"" ws "," ws "\"expressions\"" ws ":" ws "[" ws ir-expr (ws "," ws ir-expr)* ws "]" opt-source-line ws "}"

@@ -1,0 +1,68 @@
+# Wave S1: Subprocess execution and process control
+define fallback: ProcessResult as ProcessResult(exit_code=-1, stdout="", stderr="")
+
+# 1. Captured subprocess: argv list (no shell expansion)
+define cmd_meta as run command ["printf", "%s", "hello; echo NO_SHELL $(id)"]
+define r_meta: ProcessResult as value of cmd_meta or else fallback
+print "meta exit:", r_meta.exit_code
+print "meta out:", r_meta.stdout
+
+# 2. Captured stdout + stderr + non-zero exit code
+define cmd_err as run command ["/bin/sh", "-c", "printf 'out_ok' && printf 'err_ok' >&2 && exit 7"]
+define r_err: ProcessResult as value of cmd_err or else fallback
+print "err exit:", r_err.exit_code
+print "err out:", r_err.stdout
+print "err err:", r_err.stderr
+
+# 3. Missing binary and empty argv return nothing
+define cmd_missing as run command ["/nonexistent/meme_s1_missing_bin"]
+print "missing is nothing:", cmd_missing is nothing
+
+define empty_argv: List<String> as empty List<String>
+define cmd_empty as run command empty_argv
+print "empty is nothing:", cmd_empty is nothing
+
+# 4. Interactive passthrough subprocess
+define i_true as run interactive ["true"]
+define i_false as run interactive ["false"]
+define i_missing as run interactive ["/nonexistent/meme_s1_missing_bin"]
+print "interactive:", value of i_true or else -1, value of i_false or else -1, i_missing is nothing
+
+# 5. Working directory control
+define orig_dir: String as current directory
+define bad_cd: Bool as try change directory "/nonexistent/meme_s1_missing_dir"
+print "bad cd:", bad_cd
+
+define epoch_now: Int as current epoch seconds
+define tmp_tag: String as "meme_s1_demo_542_" + text of epoch_now
+define tmp_dir: String as "/tmp/" + tmp_tag
+define tmp_suffix: String as "/" + tmp_tag
+create directory tmp_dir
+define good_cd: Bool as try change directory tmp_dir
+print "good cd:", good_cd
+define sub_dir: String as current directory
+assert sub_dir != orig_dir
+assert sub_dir ends with tmp_suffix
+
+change directory orig_dir
+define restored_dir: String as current directory
+assert restored_dir == orig_dir
+print "cwd restored:", restored_dir == orig_dir
+
+# 6. Environment variable mutation visible to process and child commands
+set environment variable "MEME_S1_DEMO" to "wave_s1_ok"
+define env_val: String as environment variable "MEME_S1_DEMO" or else "unset"
+define env_child_opt as run command ["/bin/sh", "-c", "printf '%s' \"$MEME_S1_DEMO\""]
+define env_child: ProcessResult as value of env_child_opt or else fallback
+print "env:", env_val, env_child.stdout
+
+# 7. EOF-aware stdin reading (deterministic under closed stdin)
+define line_opt: Optional<String> as read line or else nothing
+print "eof is nothing:", line_opt is nothing
+define line_fb: String as read line or else "eof-default"
+print "eof fallback:", line_fb
+
+# 8. Remove ephemeral temp directory
+define rm_opt as run command ["rmdir", sub_dir]
+define rm_res: ProcessResult as value of rm_opt or else fallback
+assert rm_res.exit_code == 0
