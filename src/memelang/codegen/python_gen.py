@@ -63,7 +63,6 @@ from memelang.ir.schema import (
     ListRemoveStmt,
     ListSetIndexStmt,
     LiteralExpr,
-    MapEntry,
     MapGetExpr,
     MapHasKeyExpr,
     MapLiteralExpr,
@@ -92,9 +91,7 @@ from memelang.ir.schema import (
     ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
-    RecordFieldDef,
     RecordFieldExpr,
-    RecordFieldInit,
     RecordLiteralExpr,
     RecordSetFieldStmt,
     ReturnStmt,
@@ -1151,12 +1148,14 @@ def generate_python(ir: ProgramIR) -> str:
         header.append("from dataclasses import dataclass as _meme_dataclass")
     if gen.uses_json_io:
         header.append("import json as _meme_json")
-    if gen.uses_json_io or gen.uses_file_io or gen.uses_input or gen.uses_env or gen.uses_current_dir or gen.uses_change_dir or gen.uses_set_env_var or gen.uses_read_line_opt:
+    if gen.uses_json_io or gen.uses_file_io or gen.uses_input or gen.uses_env or gen.uses_current_dir or gen.uses_change_dir or gen.uses_set_env_var or gen.uses_read_line_opt or gen.uses_run_interactive:
         header.append("import os as _meme_os")
     if gen.uses_json_io or gen.uses_file_io or gen.uses_argv or gen.uses_assert or gen.uses_stderr or gen.uses_read_line_opt or gen.uses_input or gen.uses_run_interactive:
         header.append("import sys as _meme_sys")
     if gen.uses_run_command or gen.uses_run_interactive:
         header.append("import subprocess as _meme_subprocess")
+    if gen.uses_run_interactive:
+        header.append("import signal as _meme_signal")
     if gen.uses_file_io:
         header.append("import shutil as _meme_shutil")
         header.append("import stat as _meme_stat")
@@ -1352,10 +1351,35 @@ def generate_python(ir: ProgramIR) -> str:
                 "        _meme_sys.stdout.flush()",
                 "    if _meme_sys.stderr is not None:",
                 "        _meme_sys.stderr.flush()",
+                "    _old_int = None",
+                "    _old_quit = None",
+                "    _sig_installed = False",
+                "    _preexec = None",
                 "    try:",
-                "        _res = _meme_subprocess.run(argv, shell=False)",
+                "        try:",
+                "            _old_int = _meme_signal.signal(_meme_signal.SIGINT, _meme_signal.SIG_IGN)",
+                "            if _meme_builtins.hasattr(_meme_signal, 'SIGQUIT'):",
+                "                _old_quit = _meme_signal.signal(_meme_signal.SIGQUIT, _meme_signal.SIG_IGN)",
+                "            _sig_installed = True",
+                "            def _restore_sigs():",
+                "                _meme_signal.signal(_meme_signal.SIGINT, _old_int if _old_int is not None else _meme_signal.SIG_DFL)",
+                "                if _meme_builtins.hasattr(_meme_signal, 'SIGQUIT'):",
+                "                    _meme_signal.signal(_meme_signal.SIGQUIT, _old_quit if _old_quit is not None else _meme_signal.SIG_DFL)",
+                "            if _meme_os.name == 'posix':",
+                "                _preexec = _restore_sigs",
+                "        except (_meme_builtins.ValueError, _meme_builtins.AttributeError):",
+                "            pass",
+                "        _res = _meme_subprocess.run(argv, shell=False, preexec_fn=_preexec)",
                 "    except (_meme_builtins.OSError, _meme_builtins.ValueError):",
                 "        return None",
+                "    finally:",
+                "        if _sig_installed:",
+                "            try:",
+                "                _meme_signal.signal(_meme_signal.SIGINT, _old_int)",
+                "                if _meme_builtins.hasattr(_meme_signal, 'SIGQUIT'):",
+                "                    _meme_signal.signal(_meme_signal.SIGQUIT, _old_quit)",
+                "            except (_meme_builtins.ValueError, _meme_builtins.AttributeError):",
+                "                pass",
                 "    _rc = _res.returncode",
                 "    if _rc < 0:",
                 "        _rc = 128 + (-_rc)",
@@ -1402,7 +1426,7 @@ def generate_python(ir: ProgramIR) -> str:
         header.extend(
             [
                 "def _meme_set_env_var(name: str, value: str) -> None:",
-                "    if not name or '=' in name or '\\x00' in name:",
+                "    if not name or '=' in name or '\\x00' in name or '\\x00' in value:",
                 "        _meme_builtins.print(f'Error setting environment variable: {name}')",
                 "        raise _meme_builtins.SystemExit(1)",
                 "    try:",
@@ -1497,7 +1521,10 @@ def generate_python(ir: ProgramIR) -> str:
                 "    _fd = None",
                 "    try:",
                 "        _fd, _tmp = _meme_tempfile.mkstemp(prefix='.meme_tmp_', dir=_dir)",
-                "        _meme_os.chmod(_tmp, 0o644)",
+                "        if _meme_builtins.hasattr(_meme_os, 'fchmod'):",
+                "            _um = _meme_os.umask(0)",
+                "            _meme_os.umask(_um)",
+                "            _meme_os.fchmod(_fd, 0o666 & ~_um)",
                 "        with _meme_builtins.open(_fd, 'w', encoding='utf-8') as _f:",
                 "            _fd = None",
                 "            _f.write(content)",
@@ -1558,7 +1585,10 @@ def generate_python(ir: ProgramIR) -> str:
                 "        if _meme_builtins.hasattr(_meme_os, 'set_blocking'):",
                 "            _meme_os.set_blocking(_rfd, True)",
                 "        _fd, _tmp = _meme_tempfile.mkstemp(prefix='.meme_tmp_', dir=_dir)",
-                "        _meme_os.chmod(_tmp, 0o644)",
+                "        if _meme_builtins.hasattr(_meme_os, 'fchmod'):",
+                "            _um = _meme_os.umask(0)",
+                "            _meme_os.umask(_um)",
+                "            _meme_os.fchmod(_fd, 0o666 & ~_um)",
                 "        with _meme_builtins.open(_rfd, 'rb') as _fin, _meme_builtins.open(_fd, 'wb') as _fout:",
                 "            _rfd = None",
                 "            _fd = None",
@@ -1592,7 +1622,7 @@ def generate_python(ir: ProgramIR) -> str:
                 "",
                 "def _meme_move_file(src: str, dst: str) -> None:",
                 "    _sp = src.strip()",
-                "    if not _sp or _meme_has_symlink_ancestor(_sp) or not _meme_os.path.isfile(_sp):",
+                "    if not _sp or _sp.endswith('/') or _meme_has_symlink_ancestor(_sp) or _meme_os.path.islink(_sp) or not _meme_os.path.isfile(_sp):",
                 "        _meme_builtins.print(f'Error moving file: {src}')",
                 "        raise _meme_builtins.SystemExit(1)",
                 "    try:",
@@ -1612,7 +1642,7 @@ def generate_python(ir: ProgramIR) -> str:
                 "",
                 "def _meme_rename_file(path: str, new_name: str) -> None:",
                 "    _sp = path.strip()",
-                "    if not _sp or _meme_has_symlink_ancestor(_sp) or not _meme_os.path.isfile(_sp):",
+                "    if not _sp or _sp.endswith('/') or _meme_has_symlink_ancestor(_sp) or _meme_os.path.islink(_sp) or not _meme_os.path.isfile(_sp):",
                 "        _meme_builtins.print(f'Error renaming file: {path}')",
                 "        raise _meme_builtins.SystemExit(1)",
                 "    try:",
@@ -1684,7 +1714,10 @@ def generate_python(ir: ProgramIR) -> str:
             [
                 "def _meme_read_json_list(path: str, elem_type: str = 'Float'):",
                 "    try:",
-                "        with _meme_builtins.open(_meme_resolve_path(path), 'r', encoding='utf-8') as _f:",
+                "        _rp = _meme_resolve_path(path)",
+                "        if not _meme_os.path.isfile(_rp):",
+                "            raise _meme_builtins.OSError('not a regular file')",
+                "        with _meme_builtins.open(_rp, 'r', encoding='utf-8') as _f:",
                 "            _data = _meme_json.load(_f)",
                 "        if not _meme_builtins.isinstance(_data, _meme_builtins.list):",
                 "            raise _meme_builtins.ValueError('Expected JSON list')",

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path
 import re
-from typing import Callable, cast
+from typing import cast
 
 from memelang.ir.canonical import format_expr, to_canonical_meme
 from memelang.ir.walk import iter_child_exprs, iter_stmt_bodies

@@ -38,7 +38,6 @@ from memelang.ir.schema import (
     FloatOfExpr,
     ForRangeStmt,
     FuncDefStmt,
-    FuncParam,
     IRExpr,
     IRStatement,
     IfStmt,
@@ -56,7 +55,6 @@ from memelang.ir.schema import (
     ListRemoveStmt,
     ListSetIndexStmt,
     LiteralExpr,
-    MapEntry,
     MapGetExpr,
     MapHasKeyExpr,
     MapLiteralExpr,
@@ -85,9 +83,7 @@ from memelang.ir.schema import (
     ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
-    RecordFieldDef,
     RecordFieldExpr,
-    RecordFieldInit,
     RecordLiteralExpr,
     RecordSetFieldStmt,
     ReturnStmt,
@@ -188,7 +184,10 @@ class _GoGen(BaseGen):
         self.uses_syscall = False
         self.uses_errors = False
         self.uses_bytes = False
+        self.uses_crypto_rand = False
+        self.uses_encoding_hex = False
         self.uses_exec = False
+        self.uses_signal = False
         self.uses_json = False
         self.uses_rand = False
         self.uses_slices = False
@@ -218,7 +217,6 @@ class _GoGen(BaseGen):
         self.uses_random_helpers = False
         self.uses_argv_helpers = False
         self.uses_input_helpers = False
-        self.uses_path_helpers = False
         self.uses_file_io = False
         self.uses_json_io = False
         self.uses_json_list_opt = False
@@ -300,7 +298,15 @@ class _GoGen(BaseGen):
                 self.uses_math = True
                 return f"math.Mod({left}, {right})"
             if expr.op in ("==", "!="):
-                if left_t.startswith("List<") or left_t.startswith("Map<") or left_t.startswith("Set<") or left_t in self.records:
+                right_t = self.infer_type(expr.right, scope)
+                has_none = isinstance(expr.left, OptionalNoneExpr) or isinstance(expr.right, OptionalNoneExpr)
+                if (
+                    left_t.startswith("List<")
+                    or left_t.startswith("Map<")
+                    or left_t.startswith("Set<")
+                    or left_t in self.records
+                    or ((left_t.startswith("Optional<") or right_t.startswith("Optional<")) and not has_none)
+                ):
                     self.uses_reflect = True
                     if expr.op == "==":
                         return f"reflect.DeepEqual({left}, {right})"
@@ -782,7 +788,7 @@ class _GoGen(BaseGen):
             cond = self.gen_expr(stmt.condition, scope)
             line = stmt.source_line if stmt.source_line is not None else 1
             src_text = stmt.source_text if getattr(stmt, "source_text", None) else format_expr(stmt.condition)
-            escaped_src = json.dumps(src_text)
+            escaped_src = _escape_go_str(src_text)
             return [
                 f"{pad}if !({cond}) {{",
                 f"{pad}    fmt.Fprintf(os.Stderr, \"ASSERT FAILED line %d: %s\\n\", {line}, {escaped_src})",
@@ -1495,7 +1501,7 @@ def generate_go(ir: ProgramIR) -> str:
         main_lines.append("    if len(os.Args) > 2 && os.Args[1] == \"--meme-test\" {")
         main_lines.append("        switch os.Args[2] {")
         for tb in test_blocks:
-            main_lines.append(f"        case {json.dumps(tb.name)}:")
+            main_lines.append(f"        case {_escape_go_str(tb.name)}:")
             tb_scope = dict(main_scope)
             for s in tb.body:
                 main_lines.extend(gen.gen_stmt(s, tb_scope, indent=3))
@@ -1928,6 +1934,8 @@ def generate_go(ir: ProgramIR) -> str:
         )
 
     if gen.uses_file_io:
+        gen.uses_crypto_rand = True
+        gen.uses_encoding_hex = True
         gen.uses_errors = True
         gen.uses_fmt = True
         gen.uses_os = True
@@ -1951,13 +1959,13 @@ def generate_go(ir: ProgramIR) -> str:
                 "",
                 "func _meme_file_exists(path string) bool {",
                 "    info, err := os.Stat(_meme_resolve_path(path))",
-                "    return err == nil && !info.IsDir()",
+                "    return err == nil && info.Mode().IsRegular()",
                 "}",
                 "",
                 "func _meme_read_file_string(path string) string {",
                 "    rp := _meme_resolve_path(path)",
                 "    info, err := os.Stat(rp)",
-                "    if err != nil || info.IsDir() {",
+                "    if err != nil || !info.Mode().IsRegular() {",
                 '        fmt.Printf("Error reading file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
@@ -1983,7 +1991,7 @@ def generate_go(ir: ProgramIR) -> str:
                 "func _meme_read_file_string_opt(path string) *string {",
                 "    rp := _meme_resolve_path(path)",
                 "    info, err := os.Stat(rp)",
-                "    if err != nil || info.IsDir() {",
+                "    if err != nil || !info.Mode().IsRegular() {",
                 "        return nil",
                 "    }",
                 "    bytes, err := os.ReadFile(rp)",
@@ -2024,12 +2032,18 @@ def generate_go(ir: ProgramIR) -> str:
                 "    if dir == \"\" {",
                 "        dir = \".\"",
                 "    }",
-                "    pid := strconv.Itoa(os.Getpid())",
                 "    var f *os.File",
                 "    var tmpPath string",
                 "    for attempt := 0; attempt < 32; attempt++ {",
-                "        _memeTmpSeq++",
-                "        cand := filepath.Join(dir, \".meme_tmp_\"+pid+\"_\"+strconv.FormatUint(_memeTmpSeq, 10))",
+                "        var rbuf [8]byte",
+                "        var suffix string",
+                "        if _, rerr := rand.Read(rbuf[:]); rerr == nil {",
+                "            suffix = hex.EncodeToString(rbuf[:])",
+                "        } else {",
+                "            _memeTmpSeq++",
+                "            suffix = strconv.Itoa(os.Getpid()) + \"_\" + strconv.FormatUint(_memeTmpSeq, 10)",
+                "        }",
+                "        cand := filepath.Join(dir, \".meme_tmp_\"+suffix)",
                 "        tf, err := os.OpenFile(cand, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0644)",
                 "        if err == nil {",
                 "            f = tf",
@@ -2081,7 +2095,7 @@ def generate_go(ir: ProgramIR) -> str:
                 '        fmt.Printf("Error writing file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
-                "    f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0644)",
+                "    f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0644)",
                 "    if err != nil {",
                 '        fmt.Printf("Error writing file: %s\\n", path)',
                 "        os.Exit(1)",
@@ -2091,6 +2105,7 @@ def generate_go(ir: ProgramIR) -> str:
                 '        fmt.Printf("Error writing file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
+                "    _ = syscall.SetNonblock(int(f.Fd()), false)",
                 "    if _, err := f.WriteString(content); err != nil {",
                 "        f.Close()",
                 '        fmt.Printf("Error writing file: %s\\n", path)',
@@ -2104,8 +2119,8 @@ def generate_go(ir: ProgramIR) -> str:
                 "",
                 "func _meme_copy_file(src string, dst string) {",
                 "    rsrc := _meme_resolve_path(src)",
-                "    info, err := os.Stat(rsrc)",
-                "    if err != nil || !info.Mode().IsRegular() {",
+                "    info, err := os.Lstat(rsrc)",
+                "    if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {",
                 '        fmt.Printf("Error copying file: %s\\n", src)',
                 "        os.Exit(1)",
                 "    }",
@@ -2122,8 +2137,8 @@ def generate_go(ir: ProgramIR) -> str:
                 '        fmt.Printf("Error moving file: %s\\n", src)',
                 "        os.Exit(1)",
                 "    }",
-                "    info, err := os.Stat(rsrc)",
-                "    if err != nil || !info.Mode().IsRegular() {",
+                "    info, err := os.Lstat(rsrc)",
+                "    if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {",
                 '        fmt.Printf("Error moving file: %s\\n", src)',
                 "        os.Exit(1)",
                 "    }",
@@ -2160,8 +2175,8 @@ def generate_go(ir: ProgramIR) -> str:
                 '        fmt.Printf("Error renaming file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
-                "    info, err := os.Stat(p)",
-                "    if err != nil || !info.Mode().IsRegular() {",
+                "    info, err := os.Lstat(p)",
+                "    if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {",
                 '        fmt.Printf("Error renaming file: %s\\n", path)',
                 "        os.Exit(1)",
                 "    }",
@@ -2290,7 +2305,13 @@ def generate_go(ir: ProgramIR) -> str:
         helpers.extend(
             [
                 "func _meme_parse_json_raw(path string) []json.RawMessage {",
-                "    data, err := os.ReadFile(_meme_resolve_path(path))",
+                "    rp := _meme_resolve_path(path)",
+                "    info, err := os.Stat(rp)",
+                "    if err != nil || !info.Mode().IsRegular() {",
+                '        fmt.Fprintf(os.Stderr, "Error reading JSON file: not a regular file: %s\\n", path)',
+                "        os.Exit(1)",
+                "    }",
+                "    data, err := os.ReadFile(rp)",
                 "    if err != nil {",
                 '        fmt.Fprintf(os.Stderr, "Error reading JSON file: %s\\n", err)',
                 "        os.Exit(1)",
@@ -2763,6 +2784,8 @@ def generate_go(ir: ProgramIR) -> str:
 
     if gen.uses_run_interactive:
         gen.uses_os = True
+        gen.uses_signal = True
+        gen.uses_syscall = True
         helpers.extend(
             [
                 "func _meme_run_interactive(argv []string) *int64 {",
@@ -2771,6 +2794,9 @@ def generate_go(ir: ProgramIR) -> str:
                 "    }",
                 "    _ = os.Stdout.Sync()",
                 "    _ = os.Stderr.Sync()",
+                "    sigCh := make(chan os.Signal, 4)",
+                "    signal.Notify(sigCh, os.Interrupt, syscall.SIGQUIT)",
+                "    defer signal.Stop(sigCh)",
                 "    cmd := exec.Command(argv[0], argv[1:]...)",
                 "    cmd.Stdin = os.Stdin",
                 "    cmd.Stdout = os.Stdout",
@@ -2893,9 +2919,13 @@ def generate_go(ir: ProgramIR) -> str:
     imports: list[str] = []
     if gen.uses_bytes:
         imports.append('"bytes"')
+    if gen.uses_crypto_rand:
+        imports.append('"crypto/rand"')
     if gen.uses_sha256:
         imports.append('"crypto/sha256"')
         gen.uses_fmt = True
+    if gen.uses_encoding_hex:
+        imports.append('"encoding/hex"')
     if gen.uses_json:
         imports.append('"encoding/json"')
     if gen.uses_errors:
@@ -2910,6 +2940,8 @@ def generate_go(ir: ProgramIR) -> str:
         imports.append('"os"')
     if gen.uses_exec:
         imports.append('"os/exec"')
+    if gen.uses_signal:
+        imports.append('"os/signal"')
     if gen.uses_filepath:
         imports.append('"path/filepath"')
     if gen.uses_reflect:

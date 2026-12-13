@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from memelang.ir.canonical import to_canonical_meme
+from memelang.ir.walk import iter_child_exprs
 from memelang.ir.schema import (
     AmbiguityCandidate,
     AmbiguityDiagnostic,
@@ -940,6 +941,7 @@ class _ExprParser:
             if (
                 t.val.lower() == "format"
                 and t.val not in self.symbols
+                and not (self.func_returns and t.val in self.func_returns)
             ):
                 self.consume("IDENT")
                 tgt_e = self.parse_add()
@@ -3042,161 +3044,10 @@ class HeuristicProvider:
     def _find_free_var(expr: IRExpr, symbols: dict[str, MemeType]) -> str | None:
         if isinstance(expr, VarRefExpr) and expr.name not in symbols:
             return expr.name
-        if isinstance(expr, BinaryOpExpr):
-            return HeuristicProvider._find_free_var(
-                expr.left, symbols
-            ) or HeuristicProvider._find_free_var(expr.right, symbols)
-        if isinstance(expr, UnaryOpExpr):
-            return HeuristicProvider._find_free_var(expr.operand, symbols)
-        if isinstance(expr, CallExpr):
-            for arg in expr.args:
-                found = HeuristicProvider._find_free_var(arg, symbols)
-                if found:
-                    return found
-        if isinstance(expr, ListLengthExpr):
-            return HeuristicProvider._find_free_var(expr.target, symbols)
-        if isinstance(expr, StringLengthExpr):
-            return HeuristicProvider._find_free_var(expr.target, symbols)
-        if isinstance(expr, StringSliceExpr):
-            return (
-                HeuristicProvider._find_free_var(expr.target, symbols)
-                or HeuristicProvider._find_free_var(expr.start, symbols)
-                or HeuristicProvider._find_free_var(expr.end, symbols)
-            )
-        if isinstance(expr, StrEndsWithExpr):
-            return HeuristicProvider._find_free_var(
-                expr.target, symbols
-            ) or HeuristicProvider._find_free_var(expr.suffix, symbols)
-        if isinstance(expr, StrStartsWithExpr):
-            return HeuristicProvider._find_free_var(
-                expr.target, symbols
-            ) or HeuristicProvider._find_free_var(expr.prefix, symbols)
-        if isinstance(expr, (StrContainsExpr, StringIndexOfExpr)):
-            return HeuristicProvider._find_free_var(
-                expr.target, symbols
-            ) or HeuristicProvider._find_free_var(expr.substring, symbols)
-        if isinstance(expr, StringReplaceExpr):
-            return (
-                HeuristicProvider._find_free_var(expr.target, symbols)
-                or HeuristicProvider._find_free_var(expr.old, symbols)
-                or HeuristicProvider._find_free_var(expr.new, symbols)
-            )
-        if isinstance(
-            expr,
-            (
-                StringUpperExpr,
-                StringLowerExpr,
-                StringTrimExpr,
-                ParseIntExpr,
-                FormatIntExpr,
-                IsDigitExpr,
-                IsLetterExpr,
-                IsUpperExpr,
-                IsLowerExpr,
-                FloatOfExpr,
-                NumberOfExpr,
-                CharacterOfExpr,
-                Sha256Expr,
-            ),
-        ):
-            return HeuristicProvider._find_free_var(expr.target, symbols)
-        if isinstance(expr, FormatFloatExpr):
-            return HeuristicProvider._find_free_var(
-                expr.target, symbols
-            ) or HeuristicProvider._find_free_var(expr.decimals, symbols)
-        if isinstance(expr, CurrentEpochExpr):
-            return None
-        if isinstance(expr, EnvVarExpr):
-            found = HeuristicProvider._find_free_var(expr.var_name, symbols)
-            if not found and expr.default_val is not None:
-                found = HeuristicProvider._find_free_var(expr.default_val, symbols)
-            return found
-        if isinstance(expr, ParseIntOrDefaultExpr):
-            return (
-                HeuristicProvider._find_free_var(expr.target, symbols)
-                or HeuristicProvider._find_free_var(expr.default_val, symbols)
-            )
-        if isinstance(expr, StringSplitExpr):
-            return HeuristicProvider._find_free_var(
-                expr.target, symbols
-            ) or HeuristicProvider._find_free_var(expr.separator, symbols)
-        if isinstance(expr, StringJoinExpr):
-            return HeuristicProvider._find_free_var(
-                expr.items, symbols
-            ) or HeuristicProvider._find_free_var(expr.separator, symbols)
-        if isinstance(expr, StringCharAtExpr):
-            return HeuristicProvider._find_free_var(
-                expr.target, symbols
-            ) or HeuristicProvider._find_free_var(expr.index, symbols)
-        if isinstance(expr, ReadJsonListExpr):
-            found = HeuristicProvider._find_free_var(expr.filepath, symbols)
-            if not found and expr.default_val is not None:
-                found = HeuristicProvider._find_free_var(expr.default_val, symbols)
-            return found
-        if isinstance(expr, (ReadJsonRecordExpr, ReadJsonRecordsExpr)):
-            found = HeuristicProvider._find_free_var(expr.filepath, symbols)
-            if not found and expr.default_val is not None:
-                found = HeuristicProvider._find_free_var(expr.default_val, symbols)
-            return found
-        if isinstance(expr, (FileExistsExpr, ReadFileStringExpr, ReadFileLinesExpr)):
-            found = HeuristicProvider._find_free_var(expr.filepath, symbols)
-            if not found and getattr(expr, "default_val", None) is not None:
-                found = HeuristicProvider._find_free_var(expr.default_val, symbols)
-            return found
-        if isinstance(expr, ListFilesExpr):
-            return HeuristicProvider._find_free_var(expr.path, symbols)
-        if isinstance(expr, ArgAtExpr):
-            return HeuristicProvider._find_free_var(expr.index, symbols)
-        if isinstance(expr, ListIndexExpr):
-            return HeuristicProvider._find_free_var(
-                expr.target, symbols
-            ) or HeuristicProvider._find_free_var(expr.index, symbols)
-        if isinstance(expr, RecordFieldExpr):
-            return HeuristicProvider._find_free_var(expr.target, symbols)
-        if isinstance(expr, RecordLiteralExpr):
-            for f in expr.fields:
-                found = HeuristicProvider._find_free_var(f.value, symbols)
-                if found:
-                    return found
-        if isinstance(expr, MapGetExpr):
-            return (
-                HeuristicProvider._find_free_var(expr.target, symbols)
-                or HeuristicProvider._find_free_var(expr.key, symbols)
-                or (
-                    HeuristicProvider._find_free_var(expr.default_val, symbols)
-                    if expr.default_val is not None
-                    else None
-                )
-            )
-        if isinstance(expr, MapHasKeyExpr):
-            return HeuristicProvider._find_free_var(
-                expr.target, symbols
-            ) or HeuristicProvider._find_free_var(expr.key, symbols)
-        if isinstance(expr, MapLiteralExpr):
-            for e in expr.entries:
-                found = HeuristicProvider._find_free_var(
-                    e.key, symbols
-                ) or HeuristicProvider._find_free_var(e.value, symbols)
-                if found:
-                    return found
-        if isinstance(expr, SetContainsExpr):
-            return HeuristicProvider._find_free_var(
-                expr.target, symbols
-            ) or HeuristicProvider._find_free_var(expr.value, symbols)
-        if isinstance(expr, SetLengthExpr):
-            return HeuristicProvider._find_free_var(expr.target, symbols)
-        if isinstance(expr, (RunCommandExpr, RunInteractiveExpr)):
-            return HeuristicProvider._find_free_var(expr.argv, symbols)
-        if isinstance(expr, CurrentDirExpr):
-            return None
-        if isinstance(expr, TryChangeDirExpr):
-            return HeuristicProvider._find_free_var(expr.path, symbols)
-        if isinstance(expr, ReadLineOptExpr):
-            return (
-                HeuristicProvider._find_free_var(expr.default_val, symbols)
-                if expr.default_val is not None
-                else None
-            )
+        for child in iter_child_exprs(expr):
+            found = HeuristicProvider._find_free_var(child, symbols)
+            if found:
+                return found
         return None
 
     @staticmethod

@@ -74,6 +74,14 @@ heuristic provider (zero-LLM); `meme compile` / `meme run` default to auto
    output contracts for README demos), never deleting corpus entries.
    Corpus manifests run everything under the heuristic provider, so
    LLM-voice prose in an example can never pass.
+6. **Milestone Release Gate (binding before tagging any major milestone).**
+   Before tagging a release or starting the next roadmap track, run and
+   pass all three independent reviews in order:
+   1. **Code Review** (correctness, edge cases, cross-target & native parity, docs accuracy)
+   2. **Streamline Review** (dead code, duplication, algorithmic bottlenecks, maintainability)
+   3. **Security Review** (memory/bounds/overflow safety, injection, symlink/path hardening, process/signal/fd safety)
+   Fix all blocking/agreed findings, re-verify (tests + oracle + static
+   compiler rebuild if compiler sources changed), and only **then** tag.
 
 ## Known pitfalls (each one has cost us a debug cycle)
 

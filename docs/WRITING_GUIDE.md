@@ -1107,7 +1107,7 @@ for each row in grid:
 ### Static Rules & Parity Semantics
 - **Literals & types:** nested list literals type-check as `List<List<T>>`;
   empty nested lists via `empty List<List<T>>`. Jagged rows are fully supported.
-- **Indexing & mutation:** `g[i][j]` (0-based), `set g[i][j] to <val>`.
+- **Indexing & mutation:** `g[i][j]` (0-based, native), `set g[i][j] to <val>` (Python toolchain only — natively assign to a row variable and `set g[i] to row`).
 - **Bounds checking:** out-of-bounds indexing prints
   `Error: list index out of range` and exits 1 in both the native compiler and
   the Python toolchain. Negative literal indices are also rejected statically at
@@ -1372,7 +1372,7 @@ the `heuristic` provider or an LLM provider).
 | Add to set / membership / length | `add <item> to set s` / `s contains <item>` / `length of s` | **native** |
 | Remove from set | `remove <item> from set s` | **native** |
 | Set literal | `define s: Set<Int> as {5, 1}` | Python toolchain only |
-| 2D list | `define grid as [[1, 2], [3, 4]]` / `grid[i][j]` / `set grid[i][j] to v` | **native** |
+| 2D list | `define grid as [[1, 2], [3, 4]]` / `grid[i][j]` (**native**); `set grid[i][j] to v` (*Python toolchain only*) | **native** / partial |
 | Argument count / argv | `argument count` *(includes program name at index 0)* / `argument n` *(1-based)* | **native** |
 | Fail (exits code 1) | `fail with "error message"` | **native** |
 | Exit with status code | `exit with code <int-expr>` *(`code & 0xFF` wrap to `0..255`)* | **native** |
