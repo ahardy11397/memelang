@@ -61,3 +61,6 @@
 [submodule "projects/meme-transpiler-c"]
 	path = projects/meme-transpiler-c
 	url = https://github.com/ahardy11397/meme-transpiler-c.git
+[submodule "projects/memesh"]
+	path = projects/memesh
+	url = https://github.com/ahardy11397/memesh.git
