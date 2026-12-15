@@ -16,8 +16,9 @@ An UMBRELLA. Three layers, each with its own rules:
 - `examples/` — the locked example corpus. Every language feature ships a
   canonical example with a `.meme.lock`. Existing examples must never
   change their output.
-- `projects/` — 21 Memelang repos (12 standalone demo apps + 9 self-hosting
-  toolchain components from `meme-tokenizer` through `meme-transpiler-c`),
+- `projects/` — 22 Memelang repos (12 standalone demo apps + 10 self-hosting
+  & ecosystem toolchain components from `meme-tokenizer` through
+  `meme-transpiler-c` and `memesh`),
   each its OWN GitHub repo linked as a git submodule. Never edit their
   contents from the umbrella: work happens inside the submodule repo (see
   its AGENTS.md), then the umbrella bumps the pointer.

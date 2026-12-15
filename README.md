@@ -1,6 +1,6 @@
 # Memelang
 
-**Memelang** is an experimental programming language in which programs are written in **plain English**. You write a `.meme` file, the compiler parses your English into a strictly-typed Intermediate Representation, statically verifies it for type errors and unresolvable ambiguity, and emits a native executable. Current release: **v0.6.0-beta**.
+**Memelang** is an experimental programming language in which programs are written in **plain English**. You write a `.meme` file, the compiler parses your English into a strictly-typed Intermediate Representation, statically verifies it for type errors and unresolvable ambiguity, and emits a native executable. Current release: **v0.7.0-beta**.
 
 The shipped toolchain is **fully native**: the compiler itself is written in Memelang, transpiled to C by its own transpiler, and compiled to a static binary. There is no Python, no interpreter, and no VM anywhere in the path from source to executable. The only requirement beyond the compiler binary is any C compiler (`cc`) on your PATH.
 
@@ -11,8 +11,8 @@ The shipped toolchain is **fully native**: the compiler itself is written in Mem
 Grab the release tarball and go — no install step, no dependency manager:
 
 ```bash
-curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.6.0-beta/memelang-v0.6.0-beta-linux-x86_64.tar.gz
-tar xzf memelang-v0.6.0-beta-linux-x86_64.tar.gz
+curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.7.0-beta/memelang-v0.7.0-beta-linux-x86_64.tar.gz
+tar xzf memelang-v0.7.0-beta-linux-x86_64.tar.gz
 
 printf 'print "hello, world"\n' > hello.meme
 ./memelang run hello.meme
@@ -20,12 +20,13 @@ printf 'print "hello, world"\n' > hello.meme
 
 Requirements: **Linux x86_64** (the compiler binary is static — no glibc version concerns) and **any C compiler as `cc` on PATH** (`gcc` or `clang`).
 
-The tarball contains two files:
+The tarball contains three files:
 
 | File | What it is |
 |---|---|
 | `memelang` | The driver: `run` / `build` / `transpile` / `check` |
 | `memelang-compiler` | The compiler — 100% compiled Memelang: a Memelang-authored lexer, parser, type-checker, and C11 code generator, transpiled to C by its own transpiler, then compiled with `cc` |
+| `memesh` | Memeshell — static zero-Python, zero-`cc`-at-runtime hybrid interactive shell and `.meme` / `.msh` script runner, written in 100% Memelang |
 
 ### The four commands
 
@@ -71,7 +72,7 @@ A program with records, modules, JSON, and file I/O — see the [Tutorial](docs/
 
 ## What the native compiler does (and doesn't) yet
 
-The native toolchain covers the **core language**, and the docs are honest about the remaining gaps. Everything below is verified against the shipped v0.6.0-beta binary.
+The native toolchain covers the **core language**, and the docs are honest about the remaining gaps. Everything below is verified against the shipped v0.7.0-beta binary.
 
 **Fully supported natively:**
 
@@ -185,6 +186,7 @@ Real programs built with Memelang, each its own git repository (linked here as a
 | [projects/project-tracker](projects/project-tracker) | DAG tasks: topo order, critical path, cycle rejection |
 | [projects/csv-analytics](projects/csv-analytics) | RFC-4180 CSV engine: joins, group-by, aggregations |
 | [projects/meme-tokenizer](projects/meme-tokenizer) ... [projects/meme-transpiler-c](projects/meme-transpiler-c) | The 9 self-hosting toolchain repos (rungs 1–12 of the ladder above) |
+| [projects/memesh](projects/memesh) | Memeshell (`memesh`): hybrid plain-English interactive shell & `.meme`/`.msh` runner |
 
 ---
 
@@ -196,6 +198,7 @@ The `examples/` tree is the language's living idiom bank: **544 `.meme` programs
 
 ## Release history
 
+- **v0.7.0-beta (2026-12-15) — Track 2 Memeshell (`memesh`).** Shipped [projects/memesh](projects/memesh), a single static native binary hybrid interactive shell and `.meme` / `.msh` script runner written in 100% Memelang (vendored frontend byte-identical to `meme-transpiler-c`, JSON runtime, checked `int64` arithmetic, bounded-depth AST/value evaluators with `< 16 KB/level` `-O2` stack frames, `/usr/bin/env` + `/bin/sh -c --` bridge, and history persistence), verified across 3-gate + independent Code & Security hardening (`5/5` Memelang unit test suites, `46/46` compiled-vs-interpreted parity & interactive oracle checks). Umbrella suite: `962/962` non-`ts` tests passing (`959` sandboxed + `20/20` `test_llm_providers.py` unsandboxed; zero compiler source changes since `v0.6.0-beta`, `146` `[ts]` tests blocked on host `node` `libsimdjson.so.39`).
 - **v0.6.0-beta (2026-12-08) — Track 1 native parity, Wave S1 systems primitives & 3-gate hardening.** Closed native compiler parity across Batches C1–C3 (bounds checking, string/char builtins, `Map<K, V>`, `Set<T>` removal, list `sort`/`filter`, `match`/`when`/`otherwise`, JSON list I/O, filesystem/env/time ops, keyword-named functions), shipped Wave S1 process control (`run command` / `ProcessResult`, `run interactive`, cwd/env control, EOF-aware `read line or else`), and passed Code → Streamline → Security release gates (C CoW refcounting fixes, recursive nested JSON record decoding, symlink/umask/signal/FIFO hardening, `O(N)` lexer + single-parse speedup reducing Stage 1/2 bootstrap to `0.718s`/`0.735s` and all 9 `selfhost/*.c` files to `1.806s`; `121/121` oracle green). Health: `1,108/1,108` tests green (`1,088` sandboxed + `20/20` `test_llm_providers.py` with CUDA libs).
 - **v0.5.1-beta (2026-12-03) — security hardening.** Hardened identifier escaping, JSON schema/bounds validation, UTF-8 indexing, and atomic `O_NOFOLLOW` file I/O across the reference compiler and all six targets; rebuilt the static self-hosted `memelang-compiler` (9-module fixed point, 27/27 oracle green); tightened path scoping, SHA-256 lock verification, depth caps, and validation across 16 tooling and ecosystem submodules. Health: 961/961 tests verified green across the full run and targeted re-runs; release gate 230 × 6 targets + `meme test`, 0 failures.
 - **v0.5.0-beta (2026-11-28) — download and go.** First release shipping the compiler as a static native binary: `memelang` driver + self-hosted `memelang-compiler`, beta-tested from a clean untar (30/30 stress loop). Health: 940 tests green; release gate 230 × 6 targets, 0 failures.
@@ -307,3 +310,7 @@ uv run python scripts/run_corpus.py --all-targets # 230 locked programs × 6 tar
 3. **Compiler LLM axis** — every frontend implements the same `LLMProvider` protocol and emits JSON-schema-constrained `SynthesisResult`, so a stronger model can be dropped in without touching the verifier, lockfile, or any backend.
 
 Learn the language: start at [docs/WRITING_GUIDE.md](docs/WRITING_GUIDE.md). Report issues: [github.com/ahardy11397/meme-transpiler-c/issues](https://github.com/ahardy11397/meme-transpiler-c/issues).
+
+### License
+
+Released under the [MIT License](LICENSE).
