@@ -1,0 +1,325 @@
+# 02_router_test.meme - Unit tests for hybrid router, multi-line accumulator, and shebang helper
+use ../../router
+
+test router_test:
+    define funcs: List<String> as ["greet", "check"]
+
+    # 1. Empty / comment lines
+    define r_empty1: RouteDecision as classify_line("", funcs)
+    assert r_empty1.kind == "empty"
+    define r_empty2: RouteDecision as classify_line("   \t  ", funcs)
+    assert r_empty2.kind == "empty"
+    define r_comment: RouteDecision as classify_line("  # a comment", funcs)
+    assert r_comment.kind == "empty"
+
+    # 2. Prefix overrides & history expansion
+    define r_bang_posix: RouteDecision as classify_line("! define x as 1", funcs)
+    assert r_bang_posix.kind == "posix"
+    assert r_bang_posix.payload == "define x as 1"
+    assert r_bang_posix.arg == ""
+
+    define r_bang_bare: RouteDecision as classify_line("!", funcs)
+    assert r_bang_bare.kind == "empty"
+
+    define r_hist_last: RouteDecision as classify_line("!!", funcs)
+    assert r_hist_last.kind == "history_ref"
+    assert r_hist_last.payload == "!!"
+
+    define r_hist_num: RouteDecision as classify_line("!12", funcs)
+    assert r_hist_num.kind == "history_ref"
+    assert r_hist_num.payload == "!12"
+
+    define r_hist_bad1: RouteDecision as classify_line("!-1", funcs)
+    assert r_hist_bad1.kind == "error"
+
+    define r_hist_bad2: RouteDecision as classify_line("!foo", funcs)
+    assert r_hist_bad2.kind == "error"
+
+    define r_colon_expr: RouteDecision as classify_line(": 2 + 2", funcs)
+    assert r_colon_expr.kind == "expr_eval"
+    assert r_colon_expr.payload == "2 + 2"
+
+    define r_colon_stmt: RouteDecision as classify_line(": define x: Int as 1", funcs)
+    assert r_colon_stmt.kind == "memelang"
+    assert r_colon_stmt.payload == "define x: Int as 1"
+
+    define r_colon_block: RouteDecision as classify_line(": if x > 0:", funcs)
+    assert r_colon_block.kind == "memelang"
+    assert r_colon_block.payload == "if x > 0:"
+
+    define r_colon_sort: RouteDecision as classify_line(": sort -r", funcs)
+    assert r_colon_sort.kind == "memelang"
+    assert r_colon_sort.payload == "sort -r"
+
+    define r_colon_empty: RouteDecision as classify_line(":   ", funcs)
+    assert r_colon_empty.kind == "empty"
+
+    # 3. In-process shell builtins
+    define b_cd: RouteDecision as classify_line("cd /tmp", funcs)
+    assert b_cd.kind == "builtin"
+    assert b_cd.payload == "cd"
+    assert b_cd.arg == "/tmp"
+
+    define b_pwd: RouteDecision as classify_line("pwd", funcs)
+    assert b_pwd.kind == "builtin"
+    assert b_pwd.payload == "pwd"
+    assert b_pwd.arg == ""
+
+    define b_pwd_arg: RouteDecision as classify_line("pwd extra", funcs)
+    assert b_pwd_arg.kind == "builtin"
+    assert b_pwd_arg.payload == "pwd"
+    assert b_pwd_arg.arg == "extra"
+
+    define b_pwd_pipe: RouteDecision as classify_line("pwd | wc -c", funcs)
+    assert b_pwd_pipe.kind == "posix"
+    assert b_pwd_pipe.payload == "pwd | wc -c"
+
+    define b_pwd_redir: RouteDecision as classify_line("pwd > out.txt", funcs)
+    assert b_pwd_redir.kind == "posix"
+
+    define b_pwd_semi: RouteDecision as classify_line("pwd; echo ok", funcs)
+    assert b_pwd_semi.kind == "posix"
+
+    define b_pwd_and: RouteDecision as classify_line("pwd && echo ok", funcs)
+    assert b_pwd_and.kind == "posix"
+
+    define b_pwd_quoted_pipe: RouteDecision as classify_line("pwd \"|\"", funcs)
+    assert b_pwd_quoted_pipe.kind == "builtin"
+    assert b_pwd_quoted_pipe.payload == "pwd"
+    assert b_pwd_quoted_pipe.arg == "\"|\""
+
+    define b_export: RouteDecision as classify_line("export FOO=bar", funcs)
+    assert b_export.kind == "builtin"
+    assert b_export.payload == "export"
+    assert b_export.arg == "FOO=bar"
+
+    define b_unset: RouteDecision as classify_line("unset x", funcs)
+    assert b_unset.kind == "builtin"
+    assert b_unset.payload == "unset"
+    assert b_unset.arg == "x"
+
+    define b_hist: RouteDecision as classify_line("history 10", funcs)
+    assert b_hist.kind == "builtin"
+    assert b_hist.payload == "history"
+    assert b_hist.arg == "10"
+
+    define b_vars: RouteDecision as classify_line("vars", funcs)
+    assert b_vars.kind == "builtin"
+    assert b_vars.payload == "vars"
+
+    define b_funcs: RouteDecision as classify_line("funcs", funcs)
+    assert b_funcs.kind == "builtin"
+    assert b_funcs.payload == "funcs"
+
+    define b_reset: RouteDecision as classify_line("reset", funcs)
+    assert b_reset.kind == "builtin"
+    assert b_reset.payload == "reset"
+
+    define b_help: RouteDecision as classify_line("help", funcs)
+    assert b_help.kind == "builtin"
+    assert b_help.payload == "help"
+
+    define b_exit: RouteDecision as classify_line("exit 7", funcs)
+    assert b_exit.kind == "builtin"
+    assert b_exit.payload == "exit"
+    assert b_exit.arg == "7"
+
+    define b_quit: RouteDecision as classify_line("quit", funcs)
+    assert b_quit.kind == "builtin"
+    assert b_quit.payload == "quit"
+
+    # 4. Statement starters, multi-word starters, session calls, POSIX fallback
+    define s_def: RouteDecision as classify_line("define x: Int as 1", funcs)
+    assert s_def.kind == "memelang"
+    assert s_def.payload == "define x: Int as 1"
+
+    define s_read_m: RouteDecision as classify_line("read Int with prompt \"x\"", funcs)
+    assert s_read_m.kind == "memelang"
+
+    define s_read_p: RouteDecision as classify_line("read -r line", funcs)
+    assert s_read_p.kind == "posix"
+
+    define s_read_p2: RouteDecision as classify_line("read line_var", funcs)
+    assert s_read_p2.kind == "posix"
+
+    define s_cp: RouteDecision as classify_line("cp a b", funcs)
+    assert s_cp.kind == "posix"
+
+    define s_mkdir: RouteDecision as classify_line("mkdir d", funcs)
+    assert s_mkdir.kind == "posix"
+
+    define s_copy: RouteDecision as classify_line("copy file \"a\" to \"b\"", funcs)
+    assert s_copy.kind == "memelang"
+
+    define s_move: RouteDecision as classify_line("move file \"a\" to \"b\"", funcs)
+    assert s_move.kind == "memelang"
+
+    define s_rename: RouteDecision as classify_line("rename file \"a\" to \"b\"", funcs)
+    assert s_rename.kind == "memelang"
+
+    define s_del: RouteDecision as classify_line("delete file \"a\"", funcs)
+    assert s_del.kind == "memelang"
+
+    define s_cdir: RouteDecision as classify_line("create directory \"d\"", funcs)
+    assert s_cdir.kind == "memelang"
+
+    define s_chdir: RouteDecision as classify_line("change directory \"d\"", funcs)
+    assert s_chdir.kind == "memelang"
+
+    define s_setenv: RouteDecision as classify_line("set environment variable \"A\" to \"1\"", funcs)
+    assert s_setenv.kind == "memelang"
+
+    define s_exit_m: RouteDecision as classify_line("exit with code 2", funcs)
+    assert s_exit_m.kind == "memelang"
+    assert s_exit_m.payload == "exit with code 2"
+
+    define s_printf: RouteDecision as classify_line("printf \"hi\"", funcs)
+    assert s_printf.kind == "posix"
+
+    define s_ifconfig: RouteDecision as classify_line("ifconfig", funcs)
+    assert s_ifconfig.kind == "posix"
+
+    define s_call: RouteDecision as classify_line("greet(\"a\")", funcs)
+    assert s_call.kind == "memelang"
+
+    define s_call_ws: RouteDecision as classify_line("greet (\"a\")", funcs)
+    assert s_call_ws.kind == "memelang"
+
+    define s_call_cmp: RouteDecision as classify_line("check(x > 0)", funcs)
+    assert s_call_cmp.kind == "memelang"
+
+    define s_call_str: RouteDecision as classify_line("greet(\"a | b > c\")", funcs)
+    assert s_call_str.kind == "memelang"
+
+    define s_call_pipe: RouteDecision as classify_line("greet(\"a\") | cat", funcs)
+    assert s_call_pipe.kind == "posix"
+
+    define s_call_redir: RouteDecision as classify_line("greet(\"a\") > out.txt", funcs)
+    assert s_call_redir.kind == "posix"
+
+    define s_call_and: RouteDecision as classify_line("greet(\"a\") && echo ok", funcs)
+    assert s_call_and.kind == "posix"
+
+    define s_call_semi: RouteDecision as classify_line("greet(\"a\"); echo ok", funcs)
+    assert s_call_semi.kind == "posix"
+
+    define s_grep: RouteDecision as classify_line("grep foo bar", funcs)
+    assert s_grep.kind == "posix"
+
+    # 4b. call and filter routing (prefixed and unprefixed + non-matching POSIX fallback + fast-paths)
+    define c_pref: RouteDecision as classify_line(": call foo", funcs)
+    assert c_pref.kind == "memelang"
+    define c_pref2: RouteDecision as classify_line(": call greet(\"a\")", funcs)
+    assert c_pref2.kind == "memelang"
+    define c_unpref: RouteDecision as classify_line("call greet(\"a\")", funcs)
+    assert c_unpref.kind == "memelang"
+    define c_unpref_any: RouteDecision as classify_line("call helper_fn(1, 2)", funcs)
+    assert c_unpref_any.kind == "memelang"
+    define c_posix: RouteDecision as classify_line("call foo", funcs)
+    assert c_posix.kind == "posix"
+    define c_pipe: RouteDecision as classify_line("call greet(\"a\") | cat", funcs)
+    assert c_pipe.kind == "posix"
+
+    define f_pref: RouteDecision as classify_line(": filter foo.txt", funcs)
+    assert f_pref.kind == "memelang"
+    define f_unpref: RouteDecision as classify_line("filter xs where x >= 0", funcs)
+    assert f_unpref.kind == "memelang"
+    define f_posix1: RouteDecision as classify_line("filter foo.txt", funcs)
+    assert f_posix1.kind == "posix"
+    define f_posix2: RouteDecision as classify_line("filter -v pattern", funcs)
+    assert f_posix2.kind == "posix"
+    define f_posix3: RouteDecision as classify_line("filter xs where x > 0 | head", funcs)
+    assert f_posix3.kind == "posix"
+
+    define fp_slash: RouteDecision as classify_line("/bin/echo hi", funcs)
+    assert fp_slash.kind == "posix"
+    define fp_env: RouteDecision as classify_line("$HOME/tool --help", funcs)
+    assert fp_env.kind == "posix"
+    define fp_sub: RouteDecision as classify_line("echo $(date)", funcs)
+    assert fp_sub.kind == "posix"
+
+    # 5. Review Focus #5: sort disambiguation
+    define sr1: RouteDecision as classify_line("sort nums", funcs)
+    assert sr1.kind == "memelang"
+
+    define sr2: RouteDecision as classify_line("sort nums descending", funcs)
+    assert sr2.kind == "memelang"
+
+    define sr3: RouteDecision as classify_line("sort -r file", funcs)
+    assert sr3.kind == "posix"
+
+    define sr4: RouteDecision as classify_line("sort | uniq", funcs)
+    assert sr4.kind == "posix"
+
+    define sr5: RouteDecision as classify_line("sort \"a/b\"", funcs)
+    assert sr5.kind == "posix"
+
+    define sr6: RouteDecision as classify_line("sort data.txt", funcs)
+    assert sr6.kind == "posix"
+
+    # 6. Review Focus #2: line_needs_block, is_continuation_header, and feed_block_line
+    assert line_needs_block("if x > 0:")
+    assert line_needs_block("if x > 0:   # comment")
+    assert line_needs_block("if s == \"a:b\":")
+    assert not line_needs_block("print \"hello:\"")
+    assert not line_needs_block("print \"hello: # c\"")
+    assert not line_needs_block("# comment:")
+
+    assert is_continuation_header("else:")
+    assert is_continuation_header("else:  # alt")
+    assert is_continuation_header("else if x < 0:")
+    assert is_continuation_header("when 1:")
+    assert is_continuation_header("otherwise:")
+    assert not is_continuation_header("    else:")
+    assert not is_continuation_header("    when 1:")
+    assert not is_continuation_header("print \"done\"")
+    assert not is_continuation_header("elsewise:")
+
+    # Interactive block accumulation (initial state.active == false)
+    define st0: BlockAccState as BlockAccState(active=false, buffer="")
+    define step0: BlockStepResult as feed_block_line(st0, "if x > 0:", true)
+    assert not step0.ready
+    assert step0.state.active
+    assert not step0.reprocess_current
+    assert step0.state.buffer == "if x > 0:"
+
+    define step_i1: BlockStepResult as feed_block_line(step0.state, "else:", true)
+    assert not step_i1.ready
+    assert step_i1.state.active
+    assert not step_i1.reprocess_current
+
+    define step_i2: BlockStepResult as feed_block_line(step_i1.state, "    print x", true)
+    assert not step_i2.ready
+    assert step_i2.state.active
+
+    define step_i3: BlockStepResult as feed_block_line(step_i2.state, "", true)
+    assert step_i3.ready
+    assert not step_i3.state.active
+    assert not step_i3.reprocess_current
+    assert step_i3.completed_block == "if x > 0:\nelse:\n    print x"
+
+    # .msh non-interactive block accumulation
+    define st_m: BlockAccState as BlockAccState(active=true, buffer="if x > 0:")
+    define step_m1: BlockStepResult as feed_block_line(st_m, "    print 1", false)
+    assert not step_m1.ready
+    assert step_m1.state.active
+
+    define step_m2: BlockStepResult as feed_block_line(step_m1.state, "else:", false)
+    assert not step_m2.ready
+    assert step_m2.state.active
+
+    define step_m3: BlockStepResult as feed_block_line(step_m2.state, "    print 2", false)
+    assert not step_m3.ready
+    assert step_m3.state.active
+
+    define step_m4: BlockStepResult as feed_block_line(step_m3.state, "print \"done\"", false)
+    assert step_m4.ready
+    assert not step_m4.state.active
+    assert step_m4.reprocess_current
+    assert step_m4.completed_block == "if x > 0:\n    print 1\nelse:\n    print 2"
+
+    # 7. Review Focus #3: shebang preservation
+    assert strip_shebang_preserve_lines("#!/usr/bin/env memesh\n\nprint 1\n") == "#\n\nprint 1\n"
+    assert strip_shebang_preserve_lines("#!/usr/bin/env memesh") == "#"
+    assert strip_shebang_preserve_lines("print 1\n") == "print 1\n"
+    assert strip_shebang_preserve_lines("# keep comment\nprint 1\n") == "# keep comment\nprint 1\n"

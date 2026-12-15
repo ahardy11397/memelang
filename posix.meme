@@ -1,0 +1,250 @@
+# posix.meme - Safe POSIX bridge, in-process builtins, and history persistence
+use value
+
+record ShellEnvItem:
+    name: String
+    val: Value
+    type_name: String
+
+record ExportAssignSpec:
+    ok: Bool
+    has_value: Bool
+    name: String
+    val: String
+
+function posix_is_alpha_or_us(ch: String) -> Bool:
+    if length of string ch != 1:
+        return false
+    define c: Int as number of ch
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+
+function posix_is_alnum_or_us(ch: String) -> Bool:
+    if length of string ch != 1:
+        return false
+    define c: Int as number of ch
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95
+
+function is_valid_posix_ident(name: String) -> Bool:
+    define n: Int as length of string name
+    if n == 0:
+        return false
+    if not posix_is_alpha_or_us(char at 0 of name):
+        return false
+    define i: Int as 1
+    while i < n:
+        if not posix_is_alnum_or_us(char at i of name):
+            return false
+        set i to i + 1
+    return true
+
+function is_bridge_allowed_name(name: String) -> Bool:
+    if not is_valid_posix_ident(name):
+        return false
+    if name starts with "LD_" or name starts with "DYLD_" or name starts with "MEMESH_" or name starts with "MEME_":
+        return false
+    define blocked: List<String> as ["IFS", "ENV", "BASH_ENV", "CDPATH", "PATH", "HOME", "SHELL", "USER", "SHELLOPTS", "BASHOPTS", "PS4", "PROMPT_COMMAND", "GLOBIGNORE", "FPATH", "ZDOTDIR", "HISTFILE", "GCONV_PATH", "LOCPATH", "NLSPATH", "GETCONF_DIR", "GLIBC_TUNABLES", "HOSTALIASES", "TMPDIR", "OPENSSL_CONF", "SSLKEYLOGFILE", "PYTHONPATH", "PYTHONSTARTUP", "PERL5LIB", "PERL5OPT", "RUBYLIB", "RUBYOPT", "NODE_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "GIT_EXEC_PATH", "GIT_SSH_COMMAND"]
+    return not has_str(blocked, name)
+
+function posix_is_scalar_kind(kind: String) -> Bool:
+    return kind == "String" or kind == "Int" or kind == "Float" or kind == "Bool"
+
+function build_posix_argv(raw_cmd: String, session_scalars: List<ShellEnvItem>) -> List<String>:
+    define env_pairs: List<String> as empty List<String>
+    define total_len: Int as 0
+    for each item in session_scalars:
+        if posix_is_scalar_kind(item.val.kind) and (item.type_name == "" or posix_is_scalar_kind(item.type_name)) and is_bridge_allowed_name(item.name):
+            define val_str: String as format_value(item.val)
+            if length of string val_str <= 16384:
+                define pair: String as item.name + "=" + val_str
+                define pair_len: Int as length of string pair
+                if total_len + pair_len <= 262144:
+                    append pair to env_pairs
+                    set total_len to total_len + pair_len
+    define env_bin: String as find_exe_pair("/usr/bin/env", "/bin/env")
+    define argv: List<String> as empty List<String>
+    if length of env_pairs > 0 and env_bin != "":
+        append env_bin to argv
+        for each pair in env_pairs:
+            append pair to argv
+    append "/bin/sh" to argv
+    append "-c" to argv
+    append "--" to argv
+    append raw_cmd to argv
+    append "memesh" to argv
+    return argv
+
+function run_posix_command(raw_cmd: String, session_scalars: List<ShellEnvItem>) -> Int:
+    define argv: List<String> as build_posix_argv(raw_cmd, session_scalars)
+    define rc_opt: Optional<Int> as run interactive argv
+    if rc_opt is not nothing:
+        return value of rc_opt
+    print error "memesh: failed to spawn /bin/sh"
+    return 127
+
+function builtin_cd(arg: String) -> Int:
+    define trimmed: String as trim_ascii_ws(arg)
+    define target: String as trimmed
+    if trimmed == "":
+        set target to environment variable "HOME" or else ""
+        if target == "":
+            print error "cd: HOME not set"
+            return 1
+    else if trimmed == "-":
+        set target to environment variable "OLDPWD" or else ""
+        if target == "":
+            print error "cd: OLDPWD not set"
+            return 1
+    else:
+        set target to posix_strip_outer_quotes(trimmed)
+        if target == "":
+            print error "cd: empty directory path"
+            return 1
+    define old_cwd: String as current directory
+    if not (try change directory target):
+        print error "cd: cannot change directory to " + target
+        return 1
+    define new_cwd: String as current directory
+    set environment variable "OLDPWD" to old_cwd
+    set environment variable "PWD" to new_cwd
+    return 0
+
+function posix_strip_outer_quotes(s: String) -> String:
+    define n: Int as length of string s
+    if n >= 2:
+        if (s starts with "'" and s ends with "'") or (s starts with "\"" and s ends with "\""):
+            return slice s from 1 to (n - 1)
+    return s
+
+function posix_parse_export_arg(arg: String) -> ExportAssignSpec:
+    define trimmed: String as trim_ascii_ws(arg)
+    if trimmed == "":
+        return ExportAssignSpec(ok=false, has_value=false, name="", val="")
+    define n: Int as length of string trimmed
+    define eq_idx: Int as -1
+    define i: Int as 0
+    while i < n:
+        if char at i of trimmed == "=":
+            set eq_idx to i
+            break
+        set i to i + 1
+    if eq_idx != -1:
+        define name: String as slice trimmed from 0 to eq_idx
+        if not is_valid_posix_ident(name):
+            return ExportAssignSpec(ok=false, has_value=true, name=name, val="")
+        define raw_val: String as slice trimmed from (eq_idx + 1) to n
+        define val_str: String as posix_strip_outer_quotes(raw_val)
+        return ExportAssignSpec(ok=true, has_value=true, name=name, val=val_str)
+    if not is_valid_posix_ident(trimmed):
+        return ExportAssignSpec(ok=false, has_value=false, name=trimmed, val="")
+    return ExportAssignSpec(ok=true, has_value=false, name=trimmed, val="")
+
+function builtin_export(arg: String, scalars: List<ShellEnvItem>) -> Int:
+    define spec: ExportAssignSpec as posix_parse_export_arg(arg)
+    if not spec.ok:
+        if spec.name == "" and not spec.has_value:
+            print error "export: missing variable name"
+        else:
+            print error "export: invalid identifier: " + spec.name
+        return 1
+    if spec.has_value:
+        set environment variable spec.name to spec.val
+        return 0
+    define found_idx: Int as -1
+    define j: Int as length of scalars - 1
+    while j >= 0:
+        if scalars[j].name == spec.name:
+            set found_idx to j
+            break
+        set j to j - 1
+    if found_idx == -1:
+        print error "export: variable not found in session: " + spec.name
+        return 1
+    define item: ShellEnvItem as scalars[found_idx]
+    if not posix_is_scalar_kind(item.val.kind):
+        print error "export: non-scalar variable cannot be exported: " + spec.name
+        return 1
+    if item.type_name != "" and not posix_is_scalar_kind(item.type_name):
+        print error "export: non-scalar variable cannot be exported: " + spec.name
+        return 1
+    set environment variable spec.name to format_value(item.val)
+    return 0
+
+function posix_tail_strings(items: List<String>, max_keep: Int) -> List<String>:
+    if max_keep <= 0:
+        return empty_str_list()
+    define n: Int as length of items
+    define start: Int as 0
+    if n > max_keep:
+        set start to n - max_keep
+    define out: List<String> as empty List<String>
+    define i: Int as start
+    while i < n:
+        append items[i] to out
+        set i to i + 1
+    return out
+
+function posix_cap_history(history: List<String>) -> List<String>:
+    return posix_tail_strings(history, 1000)
+
+function history_file_path() -> String:
+    define hf: String as trim_ascii_ws(environment variable "MEMESH_HISTORY_FILE" or else "")
+    if hf != "":
+        return hf
+    define home: String as trim_ascii_ws(environment variable "HOME" or else "")
+    if home != "":
+        if home == "/":
+            return "/.memesh_history"
+        return home + "/.memesh_history"
+    return ""
+
+function posix_history_line_is_safe(s: String) -> Bool:
+    define n: Int as length of string s
+    define i: Int as 0
+    while i < n:
+        define ch: String as char at i of s
+        if ch == "\r" or ch == "\n":
+            return false
+        define code: Int as number of ch
+        if (code < 32 and code != 9) or code == 127 or (code >= 128 and code <= 159):
+            return false
+        set i to i + 1
+    return true
+
+function load_history_from(path: String) -> List<String>:
+    if path == "":
+        return empty List<String>
+    define lines: List<String> as read lines from file path or else empty List<String>
+    define clean_lines: List<String> as empty List<String>
+    for each ln in lines:
+        define clean_ln: String as ln
+        define ln_len: Int as length of string clean_ln
+        if ln_len > 0 and char at (ln_len - 1) of clean_ln == "\r":
+            set clean_ln to slice clean_ln from 0 to (ln_len - 1)
+        if posix_history_line_is_safe(clean_ln):
+            append clean_ln to clean_lines
+    return posix_cap_history(clean_lines)
+
+function load_history() -> List<String>:
+    return load_history_from(history_file_path())
+
+function record_history_entry(history: List<String>, line: String) -> List<String>:
+    define capped: List<String> as posix_cap_history(history)
+    if trim_ascii_ws(line) == "" or line contains "\n" or line contains "\r":
+        return capped
+    define n: Int as length of capped
+    if n > 0 and capped[n - 1] == line:
+        return capped
+    define out: List<String> as posix_tail_strings(capped, 999)
+    append line to out
+    return out
+
+function save_history_to(path: String, history: List<String>) -> Void:
+    if path != "":
+        define capped: List<String> as posix_cap_history(history)
+        define body: String as ""
+        if length of capped > 0:
+            set body to (join capped with "\n") + "\n"
+        write file path with body
+
+function save_history(history: List<String>) -> Void:
+    call save_history_to(history_file_path(), history)

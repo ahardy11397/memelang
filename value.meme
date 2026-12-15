@@ -1,0 +1,790 @@
+# value.meme - Dynamic runtime Value model for memesh
+
+record Value:
+    kind: String
+    type_name: String
+    int_val: Int
+    float_val: Float
+    str_val: String
+    bool_val: Bool
+    opt_inner: Optional<Value>
+    list_val: List<Value>
+    map_keys: List<Value>
+    map_vals: List<Value>
+    rec_name: String
+    rec_fields: List<String>
+    rec_vals: List<Value>
+
+record MapPair:
+    keys: List<Value>
+    vals: List<Value>
+
+record MapKV:
+    k: Value
+    v: Value
+
+function is_ascii_digit(ch: String) -> Bool:
+    if length of string ch != 1:
+        return false
+    define c: Int as number of ch
+    return c >= 48 and c <= 57
+
+function is_ascii_ws_ch(ch: String) -> Bool:
+    return ch == " " or ch == "\t" or ch == "\r" or ch == "\n" or ch == "\v" or ch == "\f"
+
+function trim_ascii_ws(s: String) -> String:
+    define n: Int as length of string s
+    define start: Int as 0
+    while start < n and is_ascii_ws_ch(char at start of s):
+        set start to start + 1
+    define stop: Int as n
+    while stop > start and is_ascii_ws_ch(char at (stop - 1) of s):
+        set stop to stop - 1
+    if start >= stop:
+        return ""
+    return slice s from start to stop
+
+function parse_int64_opt(s: String) -> Optional<Int>:
+    define v0: Int as integer value of s or else 0
+    define v1: Int as integer value of s or else 1
+    if v0 != v1:
+        return nothing
+    return optional v0
+
+function find_exe_pair(a: String, b: String) -> String:
+    if file exists a:
+        return a
+    if file exists b:
+        return b
+    return ""
+
+function has_str(xs: List<String>, target: String) -> Bool:
+    for each x in xs:
+        if x == target:
+            return true
+    return false
+
+function empty_val_list() -> List<Value>:
+    define xs: List<Value> as empty List<Value>
+    return xs
+
+function empty_str_list() -> List<String>:
+    define xs: List<String> as empty List<String>
+    return xs
+
+function make_void() -> Value:
+    return Value(kind="Void", type_name="Void", int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+
+function make_nothing() -> Value:
+    return Value(kind="Nothing", type_name="nothing", int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+
+function make_int(n: Int) -> Value:
+    return Value(kind="Int", type_name="Int", int_val=n, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+
+function make_float(f: Float) -> Value:
+    return Value(kind="Float", type_name="Float", int_val=0, float_val=f, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+
+function make_str(s: String) -> Value:
+    return Value(kind="String", type_name="String", int_val=0, float_val=0.0, str_val=s, bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+
+function make_bool(b: Bool) -> Value:
+    return Value(kind="Bool", type_name="Bool", int_val=0, float_val=0.0, str_val="", bool_val=b, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+
+function deep_copy_value_depth(v: Value, depth: Int) -> Value:
+    if depth > 256:
+        return make_void()
+    if v.kind == "Int":
+        return make_int(v.int_val)
+    if v.kind == "Float":
+        return make_float(v.float_val)
+    if v.kind == "String":
+        return make_str(v.str_val)
+    if v.kind == "Bool":
+        return make_bool(v.bool_val)
+    if v.kind == "Void":
+        return make_void()
+    if v.kind == "Nothing":
+        return make_nothing()
+    if v.kind == "Optional":
+        define opt_copy: Optional<Value> as nothing
+        if v.opt_inner is not nothing:
+            set opt_copy to optional deep_copy_value_depth(value of v.opt_inner, depth + 1)
+        return Value(kind="Optional", type_name=v.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=opt_copy, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    if v.kind == "List" or v.kind == "Set":
+        define items_copy: List<Value> as empty List<Value>
+        for each el in v.list_val:
+            append deep_copy_value_depth(el, depth + 1) to items_copy
+        return Value(kind=v.kind, type_name=v.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=items_copy, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    if v.kind == "Map":
+        define keys_copy: List<Value> as empty List<Value>
+        define vals_copy: List<Value> as empty List<Value>
+        define n: Int as length of v.map_keys
+        if length of v.map_vals < n:
+            set n to length of v.map_vals
+        define i: Int as 0
+        while i < n:
+            append deep_copy_value_depth(v.map_keys[i], depth + 1) to keys_copy
+            append deep_copy_value_depth(v.map_vals[i], depth + 1) to vals_copy
+            set i to i + 1
+        return Value(kind="Map", type_name=v.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=keys_copy, map_vals=vals_copy, rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    if v.kind == "Record":
+        define rf_copy: List<String> as empty List<String>
+        define rv_copy: List<Value> as empty List<Value>
+        for each fn in v.rec_fields:
+            append fn to rf_copy
+        for each fv in v.rec_vals:
+            append deep_copy_value_depth(fv, depth + 1) to rv_copy
+        return Value(kind="Record", type_name=v.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name=v.rec_name, rec_fields=rf_copy, rec_vals=rv_copy)
+    return make_void()
+
+function deep_copy_value(v: Value) -> Value:
+    return deep_copy_value_depth(v, 0)
+
+function is_absent_opt(v: Value) -> Bool:
+    if v.kind == "Nothing":
+        return true
+    if v.kind == "Optional" and v.opt_inner is nothing:
+        return true
+    return false
+
+function is_opt_or_nothing(v: Value) -> Bool:
+    return v.kind == "Nothing" or v.kind == "Optional"
+
+function cmp_int(a: Int, b: Int) -> Int:
+    if a < b:
+        return -1
+    if a > b:
+        return 1
+    return 0
+
+function cmp_float(a: Float, b: Float) -> Int:
+    if a < b:
+        return -1
+    if a > b:
+        return 1
+    return 0
+
+function cmp_str(a: String, b: String) -> Int:
+    if a < b:
+        return -1
+    if a > b:
+        return 1
+    return 0
+
+function compare_values_depth(a: Value, b: Value, depth: Int) -> Int:
+    if depth > 256:
+        return 0
+    if a.kind == "Int" and b.kind == "Int":
+        return cmp_int(a.int_val, b.int_val)
+    if a.kind == "Float" and b.kind == "Float":
+        return cmp_float(a.float_val, b.float_val)
+    if a.kind == "Int" and b.kind == "Float":
+        return cmp_float(float of a.int_val, b.float_val)
+    if a.kind == "Float" and b.kind == "Int":
+        return cmp_float(a.float_val, float of b.int_val)
+    if a.kind == "String" and b.kind == "String":
+        return cmp_str(a.str_val, b.str_val)
+    if a.kind == "Bool" and b.kind == "Bool":
+        if a.bool_val == b.bool_val:
+            return 0
+        if not a.bool_val and b.bool_val:
+            return -1
+        return 1
+    if is_opt_or_nothing(a) and is_opt_or_nothing(b):
+        define a_abs: Bool as is_absent_opt(a)
+        define b_abs: Bool as is_absent_opt(b)
+        if a_abs and b_abs:
+            return 0
+        if a_abs and not b_abs:
+            return -1
+        if not a_abs and b_abs:
+            return 1
+        return compare_values_depth(value of a.opt_inner, value of b.opt_inner, depth + 1)
+    if a.kind != b.kind:
+        return cmp_str(a.kind, b.kind)
+    if a.kind == "Void":
+        return 0
+    if a.kind == "List" or a.kind == "Set":
+        define na: Int as length of a.list_val
+        define nb: Int as length of b.list_val
+        define nmin: Int as na
+        if nb < nmin:
+            set nmin to nb
+        define i: Int as 0
+        while i < nmin:
+            define c: Int as compare_values_depth(a.list_val[i], b.list_val[i], depth + 1)
+            if c != 0:
+                return c
+            set i to i + 1
+        return cmp_int(na, nb)
+    if a.kind == "Map":
+        define na: Int as length of a.map_keys
+        if length of a.map_vals < na:
+            set na to length of a.map_vals
+        define nb: Int as length of b.map_keys
+        if length of b.map_vals < nb:
+            set nb to length of b.map_vals
+        define nmin: Int as na
+        if nb < nmin:
+            set nmin to nb
+        define i: Int as 0
+        while i < nmin:
+            define ck: Int as compare_values_depth(a.map_keys[i], b.map_keys[i], depth + 1)
+            if ck != 0:
+                return ck
+            define cv: Int as compare_values_depth(a.map_vals[i], b.map_vals[i], depth + 1)
+            if cv != 0:
+                return cv
+            set i to i + 1
+        return cmp_int(na, nb)
+    if a.kind == "Record":
+        define rc: Int as cmp_str(a.rec_name, b.rec_name)
+        if rc != 0:
+            return rc
+        define na: Int as length of a.rec_vals
+        define nb: Int as length of b.rec_vals
+        define nmin: Int as na
+        if nb < nmin:
+            set nmin to nb
+        define i: Int as 0
+        while i < nmin:
+            define fc: Int as compare_values_depth(a.rec_vals[i], b.rec_vals[i], depth + 1)
+            if fc != 0:
+                return fc
+            set i to i + 1
+        return cmp_int(na, nb)
+    return 0
+
+function compare_values(a: Value, b: Value) -> Int:
+    return compare_values_depth(a, b, 0)
+
+function values_equal_depth(a: Value, b: Value, depth: Int) -> Bool:
+    if depth > 256:
+        return false
+    if a.kind == "Int" and b.kind == "Int":
+        return a.int_val == b.int_val
+    if a.kind == "Float" and b.kind == "Float":
+        return a.float_val == b.float_val
+    if a.kind == "Int" and b.kind == "Float":
+        return (float of a.int_val) == b.float_val
+    if a.kind == "Float" and b.kind == "Int":
+        return a.float_val == (float of b.int_val)
+    if a.kind == "String" and b.kind == "String":
+        return a.str_val == b.str_val
+    if a.kind == "Bool" and b.kind == "Bool":
+        return a.bool_val == b.bool_val
+    if is_opt_or_nothing(a) and is_opt_or_nothing(b):
+        define a_abs: Bool as is_absent_opt(a)
+        define b_abs: Bool as is_absent_opt(b)
+        if a_abs and b_abs:
+            return true
+        if a_abs or b_abs:
+            return false
+        return values_equal_depth(value of a.opt_inner, value of b.opt_inner, depth + 1)
+    if a.kind != b.kind:
+        return false
+    if a.kind == "Void":
+        return true
+    if a.kind == "List" or a.kind == "Set":
+        if length of a.list_val != length of b.list_val:
+            return false
+        define n: Int as length of a.list_val
+        define i: Int as 0
+        while i < n:
+            if not values_equal_depth(a.list_val[i], b.list_val[i], depth + 1):
+                return false
+            set i to i + 1
+        return true
+    if a.kind == "Map":
+        define na: Int as length of a.map_keys
+        define nb: Int as length of b.map_keys
+        if na != nb or length of a.map_vals != na or length of b.map_vals != nb:
+            return false
+        define i: Int as 0
+        while i < na:
+            if not values_equal_depth(a.map_keys[i], b.map_keys[i], depth + 1):
+                return false
+            if not values_equal_depth(a.map_vals[i], b.map_vals[i], depth + 1):
+                return false
+            set i to i + 1
+        return true
+    if a.kind == "Record":
+        if a.rec_name != b.rec_name:
+            return false
+        define nf: Int as length of a.rec_fields
+        if nf != length of b.rec_fields or length of a.rec_vals != nf or length of b.rec_vals != nf:
+            return false
+        define i: Int as 0
+        while i < nf:
+            if a.rec_fields[i] != b.rec_fields[i]:
+                return false
+            if not values_equal_depth(a.rec_vals[i], b.rec_vals[i], depth + 1):
+                return false
+            set i to i + 1
+        return true
+    return false
+
+function values_equal(a: Value, b: Value) -> Bool:
+    return values_equal_depth(a, b, 0)
+
+function set_insert_sorted(items: List<Value>, elem: Value) -> List<Value>:
+    define n: Int as length of items
+    define lo: Int as 0
+    define hi: Int as n - 1
+    while lo <= hi:
+        define mid: Int as lo + (hi - lo) / 2
+        define c: Int as compare_values(items[mid], elem)
+        if c == 0:
+            define copy_all: List<Value> as empty List<Value>
+            for each x in items:
+                append deep_copy_value(x) to copy_all
+            return copy_all
+        if c < 0:
+            set lo to mid + 1
+        else:
+            set hi to mid - 1
+    define out: List<Value> as empty List<Value>
+    define i: Int as 0
+    while i < n:
+        if i == lo:
+            append deep_copy_value(elem) to out
+        append deep_copy_value(items[i]) to out
+        set i to i + 1
+    if lo == n:
+        append deep_copy_value(elem) to out
+    return out
+
+function map_find_key(keys: List<Value>, k: Value) -> Int:
+    define lo: Int as 0
+    define hi: Int as length of keys - 1
+    while lo <= hi:
+        define mid: Int as lo + (hi - lo) / 2
+        define c: Int as compare_values(keys[mid], k)
+        if c == 0:
+            return mid
+        if c < 0:
+            set lo to mid + 1
+        else:
+            set hi to mid - 1
+    return -1
+
+function map_set_sorted(keys: List<Value>, vals: List<Value>, k: Value, v: Value) -> MapPair:
+    define n: Int as length of keys
+    if length of vals < n:
+        set n to length of vals
+    define lo: Int as 0
+    define hi: Int as n - 1
+    while lo <= hi:
+        define mid: Int as lo + (hi - lo) / 2
+        define c: Int as compare_values(keys[mid], k)
+        if c == 0:
+            define new_keys: List<Value> as empty List<Value>
+            define new_vals: List<Value> as empty List<Value>
+            define i: Int as 0
+            while i < n:
+                append deep_copy_value(keys[i]) to new_keys
+                if i == mid:
+                    append deep_copy_value(v) to new_vals
+                else:
+                    append deep_copy_value(vals[i]) to new_vals
+                set i to i + 1
+            return MapPair(keys=new_keys, vals=new_vals)
+        if c < 0:
+            set lo to mid + 1
+        else:
+            set hi to mid - 1
+    define out_keys: List<Value> as empty List<Value>
+    define out_vals: List<Value> as empty List<Value>
+    define i: Int as 0
+    while i < n:
+        if i == lo:
+            append deep_copy_value(k) to out_keys
+            append deep_copy_value(v) to out_vals
+        append deep_copy_value(keys[i]) to out_keys
+        append deep_copy_value(vals[i]) to out_vals
+        set i to i + 1
+    if lo == n:
+        append deep_copy_value(k) to out_keys
+        append deep_copy_value(v) to out_vals
+    return MapPair(keys=out_keys, vals=out_vals)
+
+function make_opt(inner: Optional<Value>, tname: String) -> Value:
+    define opt_copy: Optional<Value> as nothing
+    if inner is not nothing:
+        set opt_copy to optional deep_copy_value(value of inner)
+    return Value(kind="Optional", type_name=tname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=opt_copy, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+
+function make_list(items: List<Value>, tname: String) -> Value:
+    define out: List<Value> as empty List<Value>
+    for each el in items:
+        append deep_copy_value(el) to out
+    return Value(kind="List", type_name=tname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+
+function merge_sort_values_rec(items: List<Value>, left: Int, right: Int, descending: Bool) -> List<Value>:
+    if left > right:
+        return empty_val_list()
+    if left == right:
+        return [items[left]]
+    define mid: Int as left + (right - left) / 2
+    define l_sorted: List<Value> as merge_sort_values_rec(items, left, mid, descending)
+    define r_sorted: List<Value> as merge_sort_values_rec(items, mid + 1, right, descending)
+    define nl: Int as length of l_sorted
+    define nr: Int as length of r_sorted
+    define out: List<Value> as empty List<Value>
+    define i: Int as 0
+    define j: Int as 0
+    while i < nl and j < nr:
+        define cmp: Int as compare_values(l_sorted[i], r_sorted[j])
+        define take_left: Bool as false
+        if descending:
+            set take_left to (cmp >= 0)
+        else:
+            set take_left to (cmp <= 0)
+        if take_left:
+            append l_sorted[i] to out
+            set i to i + 1
+        else:
+            append r_sorted[j] to out
+            set j to j + 1
+    while i < nl:
+        append l_sorted[i] to out
+        set i to i + 1
+    while j < nr:
+        append r_sorted[j] to out
+        set j to j + 1
+    return out
+
+function merge_sort_values(items: List<Value>, descending: Bool) -> List<Value>:
+    define n: Int as length of items
+    if n == 0:
+        return empty_val_list()
+    return merge_sort_values_rec(items, 0, n - 1, descending)
+
+function merge_sort_map_kv(items: List<MapKV>, left: Int, right: Int) -> List<MapKV>:
+    if left > right:
+        define empty_kv: List<MapKV> as empty List<MapKV>
+        return empty_kv
+    if left == right:
+        return [items[left]]
+    define mid: Int as left + (right - left) / 2
+    define l_sorted: List<MapKV> as merge_sort_map_kv(items, left, mid)
+    define r_sorted: List<MapKV> as merge_sort_map_kv(items, mid + 1, right)
+    define nl: Int as length of l_sorted
+    define nr: Int as length of r_sorted
+    define out: List<MapKV> as empty List<MapKV>
+    define i: Int as 0
+    define j: Int as 0
+    while i < nl and j < nr:
+        if compare_values(l_sorted[i].k, r_sorted[j].k) <= 0:
+            append l_sorted[i] to out
+            set i to i + 1
+        else:
+            append r_sorted[j] to out
+            set j to j + 1
+    while i < nl:
+        append l_sorted[i] to out
+        set i to i + 1
+    while j < nr:
+        append r_sorted[j] to out
+        set j to j + 1
+    return out
+
+function make_set(items: List<Value>, tname: String) -> Value:
+    define n: Int as length of items
+    define out: List<Value> as empty List<Value>
+    if n > 0:
+        define sorted: List<Value> as merge_sort_values(items, false)
+        define prev: Value as sorted[0]
+        append deep_copy_value(prev) to out
+        define i: Int as 1
+        while i < n:
+            define cur: Value as sorted[i]
+            if compare_values(prev, cur) != 0:
+                append deep_copy_value(cur) to out
+                set prev to cur
+            set i to i + 1
+    return Value(kind="Set", type_name=tname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+
+function make_map(keys: List<Value>, vals: List<Value>, tname: String) -> Value:
+    define n: Int as length of keys
+    if length of vals < n:
+        set n to length of vals
+    define out_keys: List<Value> as empty List<Value>
+    define out_vals: List<Value> as empty List<Value>
+    if n > 0:
+        define pairs: List<MapKV> as empty List<MapKV>
+        define i: Int as 0
+        while i < n:
+            append MapKV(k=keys[i], v=vals[i]) to pairs
+            set i to i + 1
+        define sorted: List<MapKV> as merge_sort_map_kv(pairs, 0, n - 1)
+        define p: Int as 0
+        while p < n:
+            define first_k: Value as sorted[p].k
+            define last_v: Value as sorted[p].v
+            while p + 1 < n and compare_values(first_k, sorted[p + 1].k) == 0:
+                set p to p + 1
+                set last_v to sorted[p].v
+            append deep_copy_value(first_k) to out_keys
+            append deep_copy_value(last_v) to out_vals
+            set p to p + 1
+    return Value(kind="Map", type_name=tname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=out_keys, map_vals=out_vals, rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+
+function make_record(rname: String, fnames: List<String>, fvals: List<Value>) -> Value:
+    define rf: List<String> as empty List<String>
+    define rv: List<Value> as empty List<Value>
+    define n: Int as length of fnames
+    if length of fvals < n:
+        set n to length of fvals
+    define i: Int as 0
+    while i < n:
+        append fnames[i] to rf
+        append deep_copy_value(fvals[i]) to rv
+        set i to i + 1
+    return Value(kind="Record", type_name=rname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name=rname, rec_fields=rf, rec_vals=rv)
+
+function pow10_pos(e: Int) -> Float:
+    define res: Float as 1.0
+    define base: Float as 10.0
+    define rem: Int as e
+    while rem > 0:
+        if rem % 2 == 1:
+            set res to res * base
+        set rem to rem / 2
+        if rem > 0:
+            set base to base * base
+    return res
+
+function strip_trailing_zeros(s: String) -> String:
+    define n: Int as length of string s
+    while n > 0 and char at (n - 1) of s == "0":
+        set n to n - 1
+    if n == 0:
+        return ""
+    return slice s from 0 to n
+
+function format_float_val(v: Float) -> String:
+    if v != v:
+        return "nan"
+    if v * 0.0 != 0.0:
+        if v > 0.0:
+            return "inf"
+        return "-inf"
+    if v >= -9007199254740992.0 and v <= 9007199254740992.0:
+        define int_cand: String as format v with 0 decimals
+        define iv: Int as integer value of int_cand or else 0
+        if float of iv == v:
+            return text of iv
+    define neg: Bool as v < 0.0
+    define mag: Float as v
+    if neg:
+        set mag to -v
+    define exp10: Int as 0
+    define cur: Float as mag
+    if cur >= 10.0:
+        while cur >= 100000000.0:
+            set cur to cur / 100000000.0
+            set exp10 to exp10 + 8
+        while cur >= 10.0:
+            set cur to cur / 10.0
+            set exp10 to exp10 + 1
+    else if cur < 1.0:
+        while cur < 0.00000001:
+            set cur to cur * 100000000.0
+            set exp10 to exp10 - 8
+        while cur < 1.0:
+            set cur to cur * 10.0
+            set exp10 to exp10 - 1
+    define scaled: Float as cur
+    if exp10 >= 0:
+        set scaled to mag / pow10_pos(exp10)
+    else if exp10 >= -308:
+        set scaled to mag * pow10_pos(-exp10)
+    else:
+        set scaled to (mag * pow10_pos(100)) * pow10_pos(-exp10 - 100)
+    if scaled >= 10.0:
+        set scaled to scaled / 10.0
+        set exp10 to exp10 + 1
+    else if scaled < 1.0:
+        set scaled to scaled * 10.0
+        set exp10 to exp10 - 1
+    define s5: String as format scaled with 5 decimals
+    if s5 starts with "10.":
+        set exp10 to exp10 + 1
+        set s5 to "1.00000"
+    define digits: String as (char at 0 of s5) + (slice s5 from 2 to 7)
+    define body: String as ""
+    if exp10 >= -4 and exp10 < 6:
+        if exp10 < 0:
+            define z: String as ""
+            define k: Int as 1
+            while k <= (-exp10 - 1):
+                set z to z + "0"
+                set k to k + 1
+            set body to "0." + strip_trailing_zeros(z + digits)
+        else:
+            define int_part: String as slice digits from 0 to (exp10 + 1)
+            define frac_raw: String as slice digits from (exp10 + 1) to 6
+            define frac: String as strip_trailing_zeros(frac_raw)
+            if length of string frac > 0:
+                set body to int_part + "." + frac
+            else:
+                set body to int_part
+    else:
+        define d0: String as char at 0 of digits
+        define frac: String as strip_trailing_zeros(slice digits from 1 to 6)
+        define mant: String as d0
+        if length of string frac > 0:
+            set mant to d0 + "." + frac
+        define esign: String as "+"
+        define eabs: Int as exp10
+        if exp10 < 0:
+            set esign to "-"
+            set eabs to -exp10
+        define estr: String as text of eabs
+        if length of string estr < 2:
+            set estr to "0" + estr
+        set body to mant + "e" + esign + estr
+    if neg:
+        return "-" + body
+    return body
+
+function format_value_depth(v: Value, depth: Int) -> String:
+    if depth > 256:
+        return "<max-depth>"
+    if v.kind == "Void":
+        return ""
+    if v.kind == "Nothing":
+        return "None"
+    if v.kind == "Optional":
+        if v.opt_inner is nothing:
+            return "None"
+        return format_value_depth(value of v.opt_inner, depth + 1)
+    if v.kind == "Int":
+        return text of v.int_val
+    if v.kind == "Float":
+        return format_float_val(v.float_val)
+    if v.kind == "String":
+        return v.str_val
+    if v.kind == "Bool":
+        if v.bool_val:
+            return "true"
+        return "false"
+    if v.kind == "List" or v.kind == "Set":
+        define open_ch: String as "["
+        define close_ch: String as "]"
+        if v.kind == "Set":
+            set open_ch to "{"
+            set close_ch to "}"
+        define parts: List<String> as empty List<String>
+        for each el in v.list_val:
+            append format_value_depth(el, depth + 1) to parts
+        return open_ch + (join parts with ", ") + close_ch
+    if v.kind == "Map":
+        define parts: List<String> as empty List<String>
+        define n: Int as length of v.map_keys
+        if length of v.map_vals < n:
+            set n to length of v.map_vals
+        define i: Int as 0
+        while i < n:
+            append format_value_depth(v.map_keys[i], depth + 1) + ": " + format_value_depth(v.map_vals[i], depth + 1) to parts
+            set i to i + 1
+        return "{" + (join parts with ", ") + "}"
+    if v.kind == "Record":
+        define parts: List<String> as empty List<String>
+        define n: Int as length of v.rec_fields
+        if length of v.rec_vals < n:
+            set n to length of v.rec_vals
+        define i: Int as 0
+        while i < n:
+            append v.rec_fields[i] + "=" + format_value_depth(v.rec_vals[i], depth + 1) to parts
+            set i to i + 1
+        return v.rec_name + "(" + (join parts with ", ") + ")"
+    return ""
+
+function format_value(v: Value) -> String:
+    return format_value_depth(v, 0)
+
+function hex_digit_val(ch: String) -> Int:
+    if length of string ch != 1:
+        return -1
+    define c: Int as number of ch
+    if c >= 48 and c <= 57:
+        return c - 48
+    if c >= 65 and c <= 70:
+        return c - 55
+    if c >= 97 and c <= 102:
+        return c - 87
+    return -1
+
+function unescape_meme_str_token(raw: String) -> String:
+    define n: Int as length of string raw
+    define start: Int as 0
+    define end_i: Int as n - 1
+    if n >= 2 and raw starts with "\"" and raw ends with "\"":
+        set start to 1
+        set end_i to n - 2
+    define out: String as ""
+    define i: Int as start
+    while i <= end_i:
+        define ch: String as char at i of raw
+        if ch == "\\":
+            if i + 1 > end_i:
+                set out to out + "\\"
+                set i to i + 1
+            else:
+                define esc: String as char at (i + 1) of raw
+                if esc == "0":
+                    break
+                else if esc == "n":
+                    set out to out + "\n"
+                    set i to i + 2
+                else if esc == "r":
+                    set out to out + "\r"
+                    set i to i + 2
+                else if esc == "t":
+                    set out to out + "\t"
+                    set i to i + 2
+                else if esc == "\\":
+                    set out to out + "\\"
+                    set i to i + 2
+                else if esc == "\"":
+                    set out to out + "\""
+                    set i to i + 2
+                else if esc == "'":
+                    set out to out + "'"
+                    set i to i + 2
+                else if esc == "?":
+                    set out to out + "?"
+                    set i to i + 2
+                else if esc == "a":
+                    set out to out + character of 7
+                    set i to i + 2
+                else if esc == "b":
+                    set out to out + character of 8
+                    set i to i + 2
+                else if esc == "f":
+                    set out to out + character of 12
+                    set i to i + 2
+                else if esc == "v":
+                    set out to out + character of 11
+                    set i to i + 2
+                else if esc == "x" and i + 3 <= end_i:
+                    define h1: Int as hex_digit_val(char at (i + 2) of raw)
+                    define h2: Int as hex_digit_val(char at (i + 3) of raw)
+                    if h1 >= 0 and h2 >= 0:
+                        define bval: Int as h1 * 16 + h2
+                        if bval == 0:
+                            break
+                        set out to out + character of bval
+                        set i to i + 4
+                    else:
+                        set out to out + "\\"
+                        set i to i + 1
+                else:
+                    set out to out + "\\"
+                    set i to i + 1
+        else:
+            set out to out + ch
+            set i to i + 1
+    return out

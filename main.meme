@@ -1,0 +1,706 @@
+# main.meme - CLI entrypoint, REPL loop, and script runners for memesh
+use ast
+use lexer
+use stmt
+use checker
+use value
+use router
+use posix
+use eval_expr
+use eval_stmt
+
+record TurnOutcome:
+    sess: Session
+    should_exit: Bool
+    exit_code: Int
+    had_memelang_error: Bool
+
+record ReplStep:
+    sess: Session
+    history: List<String>
+    block_state: BlockAccState
+    should_exit: Bool
+    exit_code: Int
+
+function print_usage(to_err: Bool) -> Void:
+    define l1: String as "Usage: memesh [--version | --help | -c <line> | --hybrid <file> [args...] | <script> [args...]]"
+    define l2: String as "  memesh                   Start interactive hybrid shell"
+    define l3: String as "  memesh -c \"<line>\"       Execute a single hybrid line"
+    define l4: String as "  memesh <script.meme>     Run a statically verified Memelang script"
+    define l5: String as "  memesh <script.msh>      Run a hybrid Memelang + POSIX script"
+    define l6: String as "  memesh --hybrid <file>   Force hybrid script mode"
+    define l7: String as "  memesh --version         Print version and exit"
+    define l8: String as "  memesh --help            Print this usage message and exit"
+    if to_err:
+        print error l1
+        print error l2
+        print error l3
+        print error l4
+        print error l5
+        print error l6
+        print error l7
+        print error l8
+    else:
+        print l1
+        print l2
+        print l3
+        print l4
+        print l5
+        print l6
+        print l7
+        print l8
+
+function print_repl_help() -> Void:
+    print "memesh 0.7.0-beta - Hybrid Memelang + POSIX shell"
+    print "Prefixes:"
+    print "  : <stmt|expr>   Force Memelang statement or expression evaluation"
+    print "  ! <cmd>         Force POSIX /bin/sh command execution"
+    print "  !! / !<N>       Repeat last or N-th history entry"
+    print "  <header>:       End a Memelang block header with ':' for multi-line input (blank line submits)"
+    print "Builtins:"
+    print "  cd [dir|-]      Change working directory (updates PWD and OLDPWD)"
+    print "  pwd             Print current working directory"
+    print "  export K[=V]    Export OS env var or scalar Memelang variable"
+    print "  unset NAME      Clear Memelang session variable"
+    print "  history [N]     Show numbered command history"
+    print "  vars            List active session variables"
+    print "  funcs           List session-defined functions"
+    print "  reset           Clear session variables, functions, records, and imports"
+    print "  help            Show this help summary"
+    print "  exit [N] / quit Exit memesh with status N (default 0)"
+    print "Memelang starters:"
+    print "  define, set, print, if, while, for, match, function, record, use,"
+    print "  append, add, subtract, multiply, divide, remove, sort, filter, call,"
+    print "  write, fail, return, assert, exit with code, copy/move/rename/delete file,"
+    print "  create/change directory, set environment variable, read ..."
+
+function parse_strict_int(raw: String) -> Optional<Int>:
+    define s: String as trim raw
+    define n: Int as length of string s
+    if n == 0:
+        return nothing
+    define i: Int as 0
+    define c0: String as char at 0 of s
+    if c0 == "-" or c0 == "+":
+        if n == 1:
+            return nothing
+        set i to 1
+    while i < n:
+        define ch: String as char at i of s
+        if not is digit ch:
+            return nothing
+        set i to i + 1
+    return parse_int64_opt(s)
+
+function basename_path(path: String) -> String:
+    define p: String as path
+    define n: Int as length of string p
+    if n == 0:
+        return "memesh"
+    while n > 1 and char at (n - 1) of p == "/":
+        set n to n - 1
+    set p to slice p from 0 to n
+    if p == "/":
+        return "/"
+    define last_slash: Int as -1
+    define i: Int as 0
+    while i < n:
+        if char at i of p == "/":
+            set last_slash to i
+        set i to i + 1
+    define base: String as p
+    if last_slash != -1:
+        set base to slice p from (last_slash + 1) to n
+    define cleaned: String as ""
+    define bn: Int as length of string base
+    define k: Int as 0
+    while k < bn:
+        define ch: String as char at k of base
+        define code: Int as number of ch
+        define is_c1: Bool as (code >= 128 and code <= 159)
+        define is_bidi: Bool as (code >= 8234 and code <= 8238) or (code >= 8294 and code <= 8297)
+        if code >= 32 and code != 127 and not is_c1 and not is_bidi:
+            set cleaned to cleaned + ch
+        set k to k + 1
+    if cleaned == "":
+        return "memesh"
+    return cleaned
+
+function is_quiet_prompts() -> Bool:
+    define raw: String as trim (environment variable "MEME_QUIET_PROMPTS" or else "")
+    define lo: String as lower raw
+    return lo == "1" or lo == "true" or lo == "yes"
+
+function prompt_emit(text: String) -> Void:
+    if is_quiet_prompts():
+        return
+    define printf_bin: String as find_exe_pair("/usr/bin/printf", "/bin/printf")
+    if printf_bin == "":
+        return
+    define rc_opt: Optional<Int> as run interactive [printf_bin, "%s", text]
+    if rc_opt is nothing:
+        return
+
+function anchor_raw_path(raw_path: String, base_dir: String) -> String:
+    define p: String as trim_ascii_ws(raw_path)
+    if p == "":
+        return ""
+    if p starts with "/":
+        return p
+    if base_dir == "/":
+        return "/" + p
+    return base_dir + "/" + p
+
+function resolve_anchored_path(raw_path: String, base_dir: String) -> String:
+    define anchored: String as anchor_raw_path(raw_path, base_dir)
+    if anchored == "":
+        return ""
+    if is_symlink_path(anchored):
+        return anchored
+    return normalize_file_path(anchored)
+
+function safe_load_history(hp: String) -> List<String>:
+    if hp == "":
+        return empty List<String>
+    if is_symlink_path(hp):
+        print error "memesh: warning: refusing to read symlink history file: " + hp
+        return empty List<String>
+    return load_history_from(hp)
+
+function safe_save_history(hp: String, history: List<String>) -> Void:
+    if hp == "":
+        return
+    if is_symlink_path(hp):
+        print error "memesh: warning: refusing to write symlink history file: " + hp
+        return
+    if hp ends with "/":
+        print error "memesh: warning: invalid history path: " + hp
+        return
+    define pdir: String as "."
+    if hp contains "/":
+        set pdir to get_parent_dir(hp)
+        if pdir == "":
+            set pdir to "/"
+    define d_opt: Optional<Bool> as run_test_flag("-d", pdir)
+    if d_opt is nothing or not (value of d_opt):
+        print error "memesh: warning: history parent directory missing: " + pdir
+        return
+    define w_opt: Optional<Bool> as run_test_flag("-w", pdir)
+    if w_opt is nothing or not (value of w_opt):
+        print error "memesh: warning: history directory not writable: " + pdir
+        return
+    define x_opt: Optional<Bool> as run_test_flag("-x", pdir)
+    if x_opt is nothing or not (value of x_opt):
+        print error "memesh: warning: history directory not searchable: " + pdir
+        return
+    define e_opt: Optional<Bool> as run_test_flag("-e", hp)
+    if e_opt is nothing:
+        print error "memesh: warning: cannot inspect history path: " + hp
+        return
+    if value of e_opt:
+        define f_opt: Optional<Bool> as run_test_flag("-f", hp)
+        if f_opt is nothing or not (value of f_opt):
+            print error "memesh: warning: history target is not a regular file: " + hp
+            return
+    call save_history_to(hp, history)
+
+function session_func_names(sess: Session) -> List<String>:
+    define names: List<String> as empty List<String>
+    for each fe in sess.functions:
+        append fe.def_info.name to names
+    return names
+
+function all_session_env_items(sess: Session) -> List<ShellEnvItem>:
+    define out: List<ShellEnvItem> as empty List<ShellEnvItem>
+    if length of sess.frames == 0:
+        return out
+    for each ent in sess.frames[0].entries:
+        append ShellEnvItem(name=ent.name, val=ent.val, type_name=ent.var_type) to out
+    return out
+
+function builtin_unset(arg: String, sess: Session) -> Session:
+    define name: String as trim arg
+    if name == "":
+        print error "unset: missing variable name"
+        return sync_last_status(sess, 1)
+    if not is_valid_posix_ident(name):
+        print error "unset: invalid identifier: " + name
+        return sync_last_status(sess, 1)
+    define out: Session as sess
+    if length of out.frames > 0:
+        define frames: List<ScopeFrame> as out.frames
+        define kept: List<ScopeEntry> as empty List<ScopeEntry>
+        for each ent in frames[0].entries:
+            if ent.name != name:
+                append ent to kept
+        set frames[0] to ScopeFrame(entries=kept)
+        set out.frames to frames
+    define env_opt: Optional<String> as environment variable name
+    if env_opt is not nothing:
+        print error "unset: notice: session variable cleared; OS-level unsetenv for '" + name + "' is not supported in v0.7"
+    return sync_last_status(out, 0)
+
+function builtin_history(arg: String, history: List<String>) -> Int:
+    define trimmed: String as trim arg
+    define total: Int as length of history
+    define start: Int as 0
+    if trimmed != "":
+        define n_opt: Optional<Int> as parse_strict_int(trimmed)
+        if n_opt is nothing:
+            print error "history: numeric argument required: " + trimmed
+            return 1
+        define count: Int as value of n_opt
+        if count < 0:
+            print error "history: invalid count: " + trimmed
+            return 1
+        if count == 0:
+            return 0
+        if count < total:
+            set start to total - count
+    define i: Int as start
+    while i < total:
+        print "  " + text of (i + 1) + "  " + history[i]
+        set i to i + 1
+    return 0
+
+function print_session_vars(sess: Session) -> Void:
+    if length of sess.frames == 0:
+        return
+    for each ent in sess.frames[0].entries:
+        print ent.name + ": " + ent.var_type + " = " + format_value(ent.val)
+
+function print_session_funcs(sess: Session) -> Void:
+    if length of sess.functions == 0:
+        print "(no functions defined)"
+        return
+    for each fe in sess.functions:
+        define fn: FnDef as fe.def_info
+        define params: List<String> as empty List<String>
+        define n: Int as length of fn.param_names
+        define i: Int as 0
+        while i < n:
+            append fn.param_names[i] + ": " + fn.param_types[i] to params
+            set i to i + 1
+        print fn.name + "(" + (join params with ", ") + ") -> " + fn.ret_type
+
+function execute_builtin(cmd: String, arg: String, sess: Session, history: List<String>, interactive: Bool) -> TurnOutcome:
+    if cmd == "cd":
+        define rc_cd: Int as builtin_cd(arg)
+        return TurnOutcome(sess=sync_last_status(sess, rc_cd), should_exit=false, exit_code=rc_cd, had_memelang_error=false)
+    if cmd == "pwd" or cmd == "vars" or cmd == "funcs" or cmd == "reset" or cmd == "help":
+        if trim_ascii_ws(arg) != "":
+            print error cmd + ": too many arguments (takes no arguments)"
+            return TurnOutcome(sess=sync_last_status(sess, 1), should_exit=false, exit_code=1, had_memelang_error=false)
+    if cmd == "pwd":
+        print current directory
+        return TurnOutcome(sess=sync_last_status(sess, 0), should_exit=false, exit_code=0, had_memelang_error=false)
+    if cmd == "export":
+        define rc_exp: Int as builtin_export(arg, all_session_env_items(sess))
+        define next_sess: Session as sess
+        if rc_exp == 0:
+            define spec: ExportAssignSpec as posix_parse_export_arg(arg)
+            if spec.ok and spec.has_value:
+                set next_sess to session_sync_exported_var(sess, spec.name, spec.val)
+        return TurnOutcome(sess=sync_last_status(next_sess, rc_exp), should_exit=false, exit_code=rc_exp, had_memelang_error=false)
+    if cmd == "unset":
+        define u_sess: Session as builtin_unset(arg, sess)
+        return TurnOutcome(sess=u_sess, should_exit=false, exit_code=u_sess.last_status, had_memelang_error=false)
+    if cmd == "history":
+        define rc_hist: Int as builtin_history(arg, history)
+        return TurnOutcome(sess=sync_last_status(sess, rc_hist), should_exit=false, exit_code=rc_hist, had_memelang_error=false)
+    if cmd == "vars":
+        call print_session_vars(sess)
+        return TurnOutcome(sess=sync_last_status(sess, 0), should_exit=false, exit_code=0, had_memelang_error=false)
+    if cmd == "funcs":
+        call print_session_funcs(sess)
+        return TurnOutcome(sess=sync_last_status(sess, 0), should_exit=false, exit_code=0, had_memelang_error=false)
+    if cmd == "reset":
+        define fresh: Session as new_session(sess.cli_args)
+        print "Session reset."
+        return TurnOutcome(sess=fresh, should_exit=false, exit_code=0, had_memelang_error=false)
+    if cmd == "help":
+        call print_repl_help()
+        return TurnOutcome(sess=sync_last_status(sess, 0), should_exit=false, exit_code=0, had_memelang_error=false)
+    if cmd == "exit" or cmd == "quit":
+        define trimmed: String as trim arg
+        define code: Int as 0
+        if trimmed != "":
+            define c_opt: Optional<Int> as parse_strict_int(trimmed)
+            if c_opt is nothing:
+                print error cmd + ": numeric argument required: " + trimmed
+                define err_sess: Session as sync_last_status(sess, 1)
+                return TurnOutcome(sess=err_sess, should_exit=(not interactive), exit_code=1, had_memelang_error=false)
+            set code to value of c_opt
+        define wrapped: Int as ((code % 256) + 256) % 256
+        return TurnOutcome(sess=sync_last_status(sess, wrapped), should_exit=true, exit_code=wrapped, had_memelang_error=false)
+    print error "memesh: unknown builtin: " + cmd
+    return TurnOutcome(sess=sync_last_status(sess, 1), should_exit=false, exit_code=1, had_memelang_error=false)
+
+function execute_memelang_block_in_dir(src: String, base_dir: String, sess: Session) -> TurnOutcome:
+    define res: EvalStmtResult as eval_repl_block_in_dir(src, base_dir, sess)
+    if res.signal == "exit":
+        return TurnOutcome(sess=res.sess, should_exit=true, exit_code=res.exit_code, had_memelang_error=false)
+    if res.signal == "error":
+        print error "[Memesh Error] line " + text of res.err_line + ": " + res.err_msg
+        return TurnOutcome(sess=res.sess, should_exit=false, exit_code=1, had_memelang_error=true)
+    return TurnOutcome(sess=res.sess, should_exit=false, exit_code=0, had_memelang_error=false)
+
+function execute_memelang_block(src: String, sess: Session) -> TurnOutcome:
+    return execute_memelang_block_in_dir(src, current directory, sess)
+
+function execute_expr_eval(expr_src: String, sess: Session) -> TurnOutcome:
+    define er: EvalExprResult as eval_repl_expr(expr_src, sess)
+    if er.signal == "exit":
+        return TurnOutcome(sess=er.sess, should_exit=true, exit_code=er.exit_code, had_memelang_error=false)
+    if not er.ok:
+        print error "[Memesh Error] line " + text of er.err_line + ": " + er.err_msg
+        return TurnOutcome(sess=er.sess, should_exit=false, exit_code=1, had_memelang_error=true)
+    if er.val.kind != "Void":
+        print format_value(er.val)
+    return TurnOutcome(sess=er.sess, should_exit=false, exit_code=0, had_memelang_error=false)
+
+function execute_decision_in_dir(dec: RouteDecision, base_dir: String, sess: Session, history: List<String>, interactive: Bool) -> TurnOutcome:
+    if dec.kind == "empty":
+        return TurnOutcome(sess=sess, should_exit=false, exit_code=0, had_memelang_error=false)
+    if dec.kind == "error":
+        print error "[Memesh Error] " + dec.payload
+        return TurnOutcome(sess=sync_last_status(sess, 1), should_exit=false, exit_code=1, had_memelang_error=true)
+    if dec.kind == "builtin":
+        return execute_builtin(dec.payload, dec.arg, sess, history, interactive)
+    if dec.kind == "expr_eval":
+        return execute_expr_eval(dec.payload, sess)
+    if dec.kind == "memelang":
+        return execute_memelang_block_in_dir(dec.payload, base_dir, sess)
+    if dec.kind == "posix":
+        define rc: Int as run_posix_command(dec.payload, session_export_scalars(sess))
+        return TurnOutcome(sess=sync_last_status(sess, rc), should_exit=false, exit_code=rc, had_memelang_error=false)
+    print error "[Memesh Error] unexpected route kind: " + dec.kind
+    return TurnOutcome(sess=sync_last_status(sess, 1), should_exit=false, exit_code=1, had_memelang_error=true)
+
+function execute_decision(dec: RouteDecision, sess: Session, history: List<String>, interactive: Bool) -> TurnOutcome:
+    return execute_decision_in_dir(dec, current directory, sess, history, interactive)
+
+function resolve_history_ref(payload: String, history: List<String>) -> Optional<String>:
+    define nh: Int as length of history
+    if payload == "!!":
+        if nh == 0:
+            print error "memesh: !!: event not found"
+            return nothing
+        return optional history[nh - 1]
+    define suffix: String as slice payload from 1 to length of string payload
+    define idx_opt: Optional<Int> as parse_strict_int(suffix)
+    if idx_opt is nothing:
+        print error "memesh: " + payload + ": event not found"
+        return nothing
+    define idx: Int as value of idx_opt
+    if idx < 1 or idx > nh:
+        print error "memesh: " + payload + ": event not found"
+        return nothing
+    return optional history[idx - 1]
+
+function dispatch_repl_decision(raw_for_hist: String, dec: RouteDecision, sess: Session, history: List<String>, block_state: BlockAccState) -> ReplStep:
+    if dec.kind == "empty":
+        return ReplStep(sess=sess, history=history, block_state=block_state, should_exit=false, exit_code=0)
+    if dec.kind == "error":
+        print error "[Memesh Error] " + dec.payload
+        return ReplStep(sess=sync_last_status(sess, 1), history=history, block_state=block_state, should_exit=false, exit_code=0)
+    if dec.kind == "memelang":
+        if dec.payload contains "\n":
+            define h_multi: List<String> as record_history_entry(history, raw_for_hist)
+            define m_out: TurnOutcome as execute_memelang_block(dec.payload, sess)
+            return ReplStep(sess=m_out.sess, history=h_multi, block_state=block_state, should_exit=m_out.should_exit, exit_code=m_out.exit_code)
+        if line_needs_block(dec.payload):
+            if length of string dec.payload > 262144:
+                print error "[Memesh Error] multi-line block exceeds maximum size (262144 chars)"
+                return ReplStep(sess=sync_last_status(sess, 1), history=history, block_state=BlockAccState(active=false, buffer=""), should_exit=false, exit_code=0)
+            define init_step: BlockStepResult as feed_block_line(block_state, dec.payload, true)
+            return ReplStep(sess=sess, history=history, block_state=init_step.state, should_exit=false, exit_code=0)
+    define next_hist: List<String> as record_history_entry(history, raw_for_hist)
+    define out: TurnOutcome as execute_decision(dec, sess, next_hist, true)
+    return ReplStep(sess=out.sess, history=next_hist, block_state=block_state, should_exit=out.should_exit, exit_code=out.exit_code)
+
+function split_lines_raw(source: String) -> List<String>:
+    define raw_lines: List<String> as split source by "\n"
+    define out: List<String> as empty List<String>
+    for each ln in raw_lines:
+        define n: Int as length of string ln
+        if n > 0 and char at (n - 1) of ln == "\r":
+            append (slice ln from 0 to (n - 1)) to out
+        else:
+            append ln to out
+    return out
+
+function run_single_c_line(cmd: String, cli_args: List<String>) -> Int:
+    define sess: Session as new_session(cli_args)
+    define empty_hist: List<String> as empty List<String>
+    define dec: RouteDecision as classify_line(cmd, session_func_names(sess))
+    if dec.kind == "history_ref":
+        print error "memesh: history expansion is only supported in interactive mode: " + dec.payload
+        return 1
+    define out: TurnOutcome as execute_decision(dec, sess, empty_hist, false)
+    if out.should_exit:
+        return out.exit_code
+    if out.had_memelang_error:
+        return 1
+    return out.sess.last_status
+
+function run_meme_script(script_path: String, cli_args: List<String>) -> Int:
+    define abs_script: String as resolve_anchored_path(script_path, current directory)
+    if is_symlink_path(abs_script):
+        print error "memesh: refusing symlink script path: " + script_path
+        return 1
+    if abs_script == "" or not file exists abs_script:
+        print error "memesh: file not found: " + script_path
+        return 1
+    define raw_opt: Optional<String> as read string from file abs_script or else nothing
+    if raw_opt is nothing:
+        print error "memesh: cannot read file: " + script_path
+        return 1
+    define cleaned: String as strip_shebang_preserve_lines(value of raw_opt)
+    define root_opt: Optional<Node> as parse_source(cleaned)
+    if root_opt is nothing:
+        define toks: List<Token> as tokenize(cleaned)
+        if token_has_error(toks):
+            print error script_path + ": " + token_error_message(toks)
+        else:
+            print error script_path + ": line 1: failed to parse file"
+        return 1
+    define root: Node as value of root_opt
+    if count_opaque_nodes(root) > 0:
+        define opq_opt: Optional<Node> as find_first_opaque(root)
+        if opq_opt is not nothing:
+            define opq: Node as value of opq_opt
+            print error script_path + ": line " + text of opq.line + ": unrecognized syntax: " + opq.value
+        else:
+            print error script_path + ": line 1: unrecognized syntax"
+        return 1
+    define vr: VerifyResult as check_file_ast(root, abs_script)
+    if length of vr.errors > 0:
+        for each err in vr.errors:
+            print error script_path + ": line " + text of err.line + ": " + err.message
+        return 1
+    define sess: Session as new_session(cli_args)
+    define res: EvalStmtResult as eval_verified_program_ast(root, abs_script, sess)
+    if res.signal == "exit":
+        return res.exit_code
+    if res.signal == "error":
+        print error script_path + ": line " + text of res.err_line + ": " + res.err_msg
+        return 1
+    return 0
+
+function run_hybrid_script(script_path: String, cli_args: List<String>) -> Int:
+    define abs_script: String as resolve_anchored_path(script_path, current directory)
+    if is_symlink_path(abs_script):
+        print error "memesh: refusing symlink script path: " + script_path
+        return 1
+    if abs_script == "" or not file exists abs_script:
+        print error "memesh: file not found: " + script_path
+        return 1
+    define raw_opt: Optional<String> as read string from file abs_script or else nothing
+    if raw_opt is nothing:
+        print error "memesh: cannot read file: " + script_path
+        return 1
+    define cleaned: String as strip_shebang_preserve_lines(value of raw_opt)
+    define lines: List<String> as split_lines_raw(cleaned)
+    define script_dir: String as get_parent_dir(abs_script)
+    define sess: Session as new_session(cli_args)
+    define empty_hist: List<String> as empty List<String>
+    define block_state: BlockAccState as BlockAccState(active=false, buffer="")
+    define i: Int as 0
+    define n: Int as length of lines
+    while i < n:
+        define line: String as lines[i]
+        if block_state.active:
+            define step: BlockStepResult as feed_block_line(block_state, line, false)
+            if not step.ready and length of string step.state.buffer > 262144:
+                print error "[Memesh Error] multi-line block exceeds maximum size (262144 chars)"
+                set block_state to BlockAccState(active=false, buffer="")
+                return 1
+            set block_state to step.state
+            if step.ready:
+                define bout: TurnOutcome as execute_memelang_block_in_dir(step.completed_block, script_dir, sess)
+                set sess to bout.sess
+                if bout.should_exit:
+                    return bout.exit_code
+                if bout.had_memelang_error:
+                    return 1
+                if step.reprocess_current:
+                    continue
+            set i to i + 1
+            continue
+
+        define dec: RouteDecision as classify_line(line, session_func_names(sess))
+        if dec.kind == "empty":
+            set i to i + 1
+            continue
+        if dec.kind == "history_ref":
+            print error "memesh: history expansion is only supported in interactive mode: " + dec.payload
+            return 1
+        if dec.kind == "error":
+            print error "[Memesh Error] " + dec.payload
+            return 1
+        if dec.kind == "memelang" and line_needs_block(dec.payload):
+            if length of string dec.payload > 262144:
+                print error "[Memesh Error] multi-line block exceeds maximum size (262144 chars)"
+                set block_state to BlockAccState(active=false, buffer="")
+                return 1
+            define init_step: BlockStepResult as feed_block_line(block_state, dec.payload, false)
+            set block_state to init_step.state
+            set i to i + 1
+            continue
+
+        define out: TurnOutcome as execute_decision_in_dir(dec, script_dir, sess, empty_hist, false)
+        set sess to out.sess
+        if out.should_exit:
+            return out.exit_code
+        if out.had_memelang_error:
+            return 1
+        set i to i + 1
+
+    if block_state.active and trim block_state.buffer != "":
+        define end_out: TurnOutcome as execute_memelang_block_in_dir(block_state.buffer, script_dir, sess)
+        set sess to end_out.sess
+        if end_out.should_exit:
+            return end_out.exit_code
+        if end_out.had_memelang_error:
+            return 1
+
+    return sess.last_status
+
+function run_interactive_repl() -> Int:
+    define cli_args: List<String> as [argument 0]
+    define sess: Session as new_session(cli_args)
+    define start_cwd: String as current directory
+    define raw_hist_path: String as history_file_path()
+    define hist_path: String as ""
+    if raw_hist_path != "":
+        set hist_path to resolve_anchored_path(raw_hist_path, start_cwd)
+    define history: List<String> as safe_load_history(hist_path)
+    define block_state: BlockAccState as BlockAccState(active=false, buffer="")
+    while true:
+        if block_state.active:
+            call prompt_emit("... ")
+        else:
+            call prompt_emit(basename_path(current directory) + "$ ")
+
+        define line_opt: Optional<String> as read line or else nothing
+        if line_opt is nothing:
+            if not is_quiet_prompts():
+                print ""
+            if block_state.active and trim block_state.buffer != "":
+                if not (block_state.buffer contains "\n"):
+                    set history to record_history_entry(history, block_state.buffer)
+                define eof_out: TurnOutcome as execute_memelang_block(block_state.buffer, sess)
+                set sess to eof_out.sess
+                if eof_out.should_exit:
+                    call safe_save_history(hist_path, history)
+                    return eof_out.exit_code
+            call safe_save_history(hist_path, history)
+            return sess.last_status
+
+        define line: String as value of line_opt
+        if block_state.active:
+            define step: BlockStepResult as feed_block_line(block_state, line, true)
+            if not step.ready and length of string step.state.buffer > 262144:
+                print error "[Memesh Error] multi-line block exceeds maximum size (262144 chars)"
+                set block_state to BlockAccState(active=false, buffer="")
+                set sess to sync_last_status(sess, 1)
+                continue
+            set block_state to step.state
+            if step.ready:
+                if trim step.completed_block != "":
+                    if not (step.completed_block contains "\n"):
+                        set history to record_history_entry(history, step.completed_block)
+                    define bout: TurnOutcome as execute_memelang_block(step.completed_block, sess)
+                    set sess to bout.sess
+                    if bout.should_exit:
+                        call safe_save_history(hist_path, history)
+                        return bout.exit_code
+            continue
+
+        define dec: RouteDecision as classify_line(line, session_func_names(sess))
+        if dec.kind == "history_ref":
+            define exp_opt: Optional<String> as resolve_history_ref(dec.payload, history)
+            if exp_opt is nothing:
+                set sess to sync_last_status(sess, 1)
+                continue
+            define expanded: String as value of exp_opt
+            print expanded
+            define exp_dec: RouteDecision as classify_line(expanded, session_func_names(sess))
+            if exp_dec.kind == "history_ref":
+                print error "memesh: recursive history expansion disallowed"
+                set sess to sync_last_status(sess, 1)
+                continue
+            define hstep: ReplStep as dispatch_repl_decision(expanded, exp_dec, sess, history, block_state)
+            set sess to hstep.sess
+            set history to hstep.history
+            set block_state to hstep.block_state
+            if hstep.should_exit:
+                call safe_save_history(hist_path, history)
+                return hstep.exit_code
+            continue
+
+        define rstep: ReplStep as dispatch_repl_decision(trim line, dec, sess, history, block_state)
+        set sess to rstep.sess
+        set history to rstep.history
+        set block_state to rstep.block_state
+        if rstep.should_exit:
+            call safe_save_history(hist_path, history)
+            return rstep.exit_code
+
+    return 0
+
+function collect_tail_args(start_idx: Int, first_arg: String) -> List<String>:
+    define out: List<String> as [first_arg]
+    define argc: Int as argument count
+    define i: Int as start_idx
+    while i < argc:
+        append argument i to out
+        set i to i + 1
+    return out
+
+define argc: Int as argument count
+if argc <= 1:
+    define repl_rc: Int as run_interactive_repl()
+    exit with code repl_rc
+
+define arg1: String as argument 1
+if arg1 == "--version":
+    print "memesh 0.7.0-beta"
+    exit with code 0
+
+if arg1 == "--help" or arg1 == "-h":
+    call print_usage(false)
+    exit with code 0
+
+if arg1 == "-c":
+    if argc < 3:
+        print error "memesh: -c requires a command argument"
+        call print_usage(true)
+        exit with code 1
+    define c_args: List<String> as collect_tail_args(3, argument 0)
+    define c_rc: Int as run_single_c_line(argument 2, c_args)
+    exit with code c_rc
+
+if arg1 == "--hybrid":
+    if argc < 3:
+        print error "memesh: --hybrid requires a script file"
+        call print_usage(true)
+        exit with code 1
+    define h_script: String as argument 2
+    define h_args: List<String> as collect_tail_args(3, h_script)
+    define h_rc: Int as run_hybrid_script(h_script, h_args)
+    exit with code h_rc
+
+if arg1 starts with "-":
+    print error "memesh: unknown option: " + arg1
+    call print_usage(true)
+    exit with code 1
+
+define script_args: List<String> as collect_tail_args(2, arg1)
+if arg1 ends with ".msh":
+    define msh_rc: Int as run_hybrid_script(arg1, script_args)
+    exit with code msh_rc
+
+define meme_rc: Int as run_meme_script(arg1, script_args)
+exit with code meme_rc
