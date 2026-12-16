@@ -31,7 +31,7 @@ jobs:
           - runner: macos-15
             platform: macos-arm64
             static: false
-          - runner: macos-13
+          - runner: macos-15-intel
             platform: macos-x86_64
             static: false
 
@@ -68,6 +68,9 @@ jobs:
           CFLAGS=(-std=c11 -O2)
           if [ "${{ matrix.static }}" = "true" ]; then
             CFLAGS+=(-static)
+          else
+            # Darwin hides BSD extensions (O_NOFOLLOW) under _POSIX_C_SOURCE.
+            CFLAGS+=(-D_DARWIN_C_SOURCE)
           fi
           # projects/meme-transpiler-c/selfhost/main.c inlines all 8 sibling modules;
           # the remaining selfhost/*.c files are standalone per-module emissions with
@@ -113,6 +116,15 @@ jobs:
           else
             cp "$src_driver" stage/memelang
           fi
+          if [[ "${{ matrix.platform }}" == macos-* ]]; then
+            # Generated C uses O_NOFOLLOW; Darwin headers only expose it with
+            # _DARWIN_C_SOURCE. Patch the staged driver's default CFLAGS so the
+            # shipped macOS driver compiles user programs; upstream fix belongs
+            # in the C prelude / codegen (documented in docs/RELEASING.md).
+            sed 's|MEMELANG_CFLAGS:--std=c11 -O2|MEMELANG_CFLAGS:--std=c11 -O2 -D_DARWIN_C_SOURCE|' stage/memelang > stage/memelang.tmp
+            mv stage/memelang.tmp stage/memelang
+            grep -Fq -- "-D_DARWIN_C_SOURCE" stage/memelang
+          fi
           chmod +x stage/memelang
           # The driver exits 1 when invoked with no command (usage path); capture
           # and assert the usage text rather than trusting the bare exit code.
@@ -127,7 +139,7 @@ jobs:
           if [ "${{ matrix.static }}" = "true" ]; then
             MEMELANG_CFLAGS="-std=c11 -O2 -static" ./stage/memelang build projects/memesh/main.meme -o stage/memesh
           else
-            MEMELANG_CFLAGS="-std=c11 -O2" ./stage/memelang build projects/memesh/main.meme -o stage/memesh
+            MEMELANG_CFLAGS="-std=c11 -O2 -D_DARWIN_C_SOURCE" ./stage/memelang build projects/memesh/main.meme -o stage/memesh
           fi
           strip stage/memesh
           ./stage/memesh --version

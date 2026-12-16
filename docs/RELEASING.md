@@ -48,11 +48,11 @@ SHA256SUMS
 | `ubuntu-24.04` | `linux-x86_64` | Yes (`-static`) |
 | `ubuntu-24.04-arm` | `linux-aarch64` | Yes (`-static`) |
 | `macos-15` | `macos-arm64` | No (Apple does not support fully static userland binaries) |
-| `macos-13` | `macos-x86_64` | No |
+| `macos-15-intel` | `macos-x86_64` | No |
 
-> **Runner note:** GitHub retires older Intel macOS runners on a rolling
-> schedule. If `macos-13` is retired, update that matrix entry to GitHub's
-> current Intel macOS runner label (e.g. `macos-15-intel`).
+> **Runner note:** GitHub retired `macos-13`; the Intel entry uses the
+> `macos-15-intel` label. If GitHub renames that runner, update the matrix
+> entry to its current Intel macOS label.
 
 ### Per-platform build steps
 
@@ -61,7 +61,12 @@ SHA256SUMS
 2. **Stage-1 compiler (`memelang-compiler`)**: compiled from
    `projects/meme-transpiler-c/selfhost/main.c` using:
    - Linux: `cc -std=c11 -O2 -static projects/meme-transpiler-c/selfhost/main.c -o stage/memelang-compiler -lm && strip stage/memelang-compiler`
-   - macOS: `cc -std=c11 -O2 projects/meme-transpiler-c/selfhost/main.c -o stage/memelang-compiler -lm && strip stage/memelang-compiler`
+   - macOS: `cc -std=c11 -O2 -D_DARWIN_C_SOURCE projects/meme-transpiler-c/selfhost/main.c -o stage/memelang-compiler -lm && strip stage/memelang-compiler`
+   - *Why `-D_DARWIN_C_SOURCE`:* the generated C prelude uses `O_NOFOLLOW`,
+     which Darwin's headers hide when `_POSIX_C_SOURCE` is defined. Passing
+     `-D_DARWIN_C_SOURCE` exposes the BSD extension without changing the
+     constant. **Follow-up:** guard/define `O_NOFOLLOW` in the C prelude
+     upstream so generated programs compile on macOS without the extra flag.
    - *Why `main.c`:* Memelang's C transpiler inlines all 8 sibling modules
      (`ast`, `cgen`, `cgen_prelude`, `checker`, `expr`, `keywords`, `lexer`,
      `stmt`) into `selfhost/main.c`; the other `selfhost/*.c` files are
@@ -82,10 +87,13 @@ SHA256SUMS
      `ahardy11397/meme-transpiler-c` (`dist/memelang`) and bump the submodule
      pointer in this umbrella repo. Once `readlink -f` is gone upstream, the CI
      patch branch becomes a no-op and copies the driver verbatim.
+   - The macOS driver copy also gets `-D_DARWIN_C_SOURCE` appended to its
+     default `MEMELANG_CFLAGS` (same `O_NOFOLLOW` reason as step 2), so
+     `memelang run` / `build` work on macOS until the prelude fix lands.
 5. **Memeshell (`memesh`)**: built via the staged driver from
    `projects/memesh/main.meme`:
    - Linux: `MEMELANG_CFLAGS="-std=c11 -O2 -static" ./stage/memelang build projects/memesh/main.meme -o stage/memesh`
-   - macOS: `MEMELANG_CFLAGS="-std=c11 -O2" ./stage/memelang build projects/memesh/main.meme -o stage/memesh`
+   - macOS: `MEMELANG_CFLAGS="-std=c11 -O2 -D_DARWIN_C_SOURCE" ./stage/memelang build projects/memesh/main.meme -o stage/memesh`
    - Followed by `strip stage/memesh`, `./stage/memesh --version`, and
      `./stage/memesh -c 'print "ok"'`.
 6. **Packaging**: generates version-matched `stage/README.txt`, packs the four
