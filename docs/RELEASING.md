@@ -147,44 +147,28 @@ To backfill multi-platform tarballs and `SHA256SUMS` onto the already-published
 
 ---
 
-## 4. PyPI Trusted Publishing (`.github/workflows/publish.yml`)
+## 4. Python wheel publishing (no PyPI)
 
-The Python reference toolchain (`memelang` import package, `meme` CLI) can be
-published to PyPI via OIDC Trusted Publishing — no long-lived PyPI API tokens
-are stored in GitHub Secrets.
+The Python reference toolchain (`memelang` import package, `meme` CLI) is **not
+published to PyPI**: PyPI rejects `memelang` as "too similar to an existing
+project" (`meme-lang`, an unrelated 2022 package), and `meme` is already taken.
+The distribution name stays `memelang` everywhere.
 
-> **Name conflict:** PyPI rejects `memelang` as "too similar to an existing
-> project" (`meme-lang`, an unrelated 2022 package), and `meme` is also taken.
-> Until a distinct PyPI distribution name is chosen (and set as `[project] name`
-> in `pyproject.toml`), skip PyPI and use the wheel/sdist attached to GitHub
-> Releases instead (see README).
+Instead, the `build-python` job in `.github/workflows/release.yml` runs
+`uv build` on every release/tag and attaches the wheel and sdist to the GitHub
+Release alongside the native tarballs and `SHA256SUMS`:
 
-### One-time PyPI & GitHub setup
+- Install: `pipx install https://github.com/ahardy11397/memelang/releases/download/<TAG>/memelang-<PEP440>.whl`
+- Run without installing: `uvx --from <wheel URL> meme --help`
+- Keep `version` in `pyproject.toml` and `__version__` in
+  `src/memelang/__init__.py` synchronized in PEP 440 form (e.g. `0.7.0b0` for
+  `v0.7.0-beta`).
 
-1. **GitHub environment**: in repository **Settings → Environments**, create an
-   environment named `pypi` (optionally add required reviewers or deployment
-   branch/tag rules).
-2. **PyPI Trusted Publisher**: on [pypi.org](https://pypi.org/manage/account/publishing/),
-   add a Pending Publisher (for the very first release) or Trusted Publisher
-   (once the project exists) with:
-   - **PyPI Project Name**: the chosen distribution name (must match `[project] name` in `pyproject.toml`; `memelang` is currently rejected as too similar to `meme-lang`)
-   - **Owner**: `ahardy11397`
-   - **Repository name**: `memelang`
-   - **Workflow name**: `publish.yml`
-   - **Environment name**: `pypi`
-
-### Publish workflow behavior
-
-- **Triggers**: `release: types: [published]` and `workflow_dispatch`.
-- **Permissions**: `id-token: write` (for PyPI OIDC exchange) and
-  `contents: read`.
-- **Build & upload**: installs Python 3.13 via `uv`, runs `uv build` to produce
-  the wheel and sdist under `dist/`, and publishes them with
-  `pypa/gh-action-pypi-publish@release/v1`.
-- **Version hygiene**: before cutting a release, keep `version` in
-  `pyproject.toml` and `__version__` in `src/memelang/__init__.py` synchronized
-  (PEP 440 format, e.g. `0.7.0b0` for `v0.7.0-beta`). PyPI rejects duplicate
-  uploads for an already-published version.
+If a PyPI listing is ever wanted, a distinct distribution name must be chosen,
+set as `[project] name` in `pyproject.toml`, and configured as a PyPI Trusted
+Publisher (owner `ahardy11397`, repo `memelang`, workflow `release.yml`,
+environment chosen at that time). The old `publish.yml` workflow and `pypi`
+GitHub environment were removed when PyPI was skipped.
 
 ---
 
