@@ -149,9 +149,15 @@ To backfill multi-platform tarballs and `SHA256SUMS` onto the already-published
 
 ## 4. PyPI Trusted Publishing (`.github/workflows/publish.yml`)
 
-The Python reference toolchain (`memelang-compiler` distribution, `memelang`
-import package, `meme` CLI) is published to PyPI via OIDC Trusted Publishing — no long-lived PyPI API tokens
+The Python reference toolchain (`memelang` import package, `meme` CLI) can be
+published to PyPI via OIDC Trusted Publishing — no long-lived PyPI API tokens
 are stored in GitHub Secrets.
+
+> **Name conflict:** PyPI rejects `memelang` as "too similar to an existing
+> project" (`meme-lang`, an unrelated 2022 package), and `meme` is also taken.
+> Until a distinct PyPI distribution name is chosen (and set as `[project] name`
+> in `pyproject.toml`), skip PyPI and use the wheel/sdist attached to GitHub
+> Releases instead (see README).
 
 ### One-time PyPI & GitHub setup
 
@@ -161,10 +167,7 @@ are stored in GitHub Secrets.
 2. **PyPI Trusted Publisher**: on [pypi.org](https://pypi.org/manage/account/publishing/),
    add a Pending Publisher (for the very first release) or Trusted Publisher
    (once the project exists) with:
-   - **PyPI Project Name**: `memelang-compiler`
-     *(The distribution name differs from the brand/import package: PyPI
-     rejects `memelang` as too similar to the existing `meme-lang` project.
-     The installed import package remains `memelang` and the CLI remains `meme`.)*
+   - **PyPI Project Name**: the chosen distribution name (must match `[project] name` in `pyproject.toml`; `memelang` is currently rejected as too similar to `meme-lang`)
    - **Owner**: `ahardy11397`
    - **Repository name**: `memelang`
    - **Workflow name**: `publish.yml`

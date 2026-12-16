@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "memelang-compiler"
+name = "memelang"
 version = "0.7.0b0"
 description = "Natural language programming compiler with deterministic IR, lockfile, and multi-target backends"
 readme = "README.md"
