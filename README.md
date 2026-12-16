@@ -1,5 +1,7 @@
 # Memelang
 
+[![Release](https://img.shields.io/github/v/release/ahardy11397/memelang?include_prereleases&label=release)](https://github.com/ahardy11397/memelang/releases/latest) [![Release Build](https://github.com/ahardy11397/memelang/actions/workflows/release.yml/badge.svg)](https://github.com/ahardy11397/memelang/actions/workflows/release.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Website](https://img.shields.io/badge/website-memelang.hardytech.us-2ea44f)](https://memelang.hardytech.us)
+
 **Memelang** is an experimental programming language in which programs are written in **plain English**. You write a `.meme` file, the compiler parses your English into a strictly-typed Intermediate Representation, statically verifies it for type errors and unresolvable ambiguity, and emits a native executable. Current release: **v0.7.0-beta**.
 
 The shipped toolchain is **fully native**: the compiler itself is written in Memelang, transpiled to C by its own transpiler, and compiled to a static binary. There is no Python, no interpreter, and no VM anywhere in the path from source to executable. The only requirement beyond the compiler binary is any C compiler (`cc`) on your PATH.
@@ -8,25 +10,41 @@ The shipped toolchain is **fully native**: the compiler itself is written in Mem
 
 ## Download and run
 
-Grab the release tarball and go — no install step, no dependency manager:
+### Install
 
-```bash
-curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.7.0-beta/memelang-v0.7.0-beta-linux-x86_64.tar.gz
-tar xzf memelang-v0.7.0-beta-linux-x86_64.tar.gz
+- **One-line installer (native toolchain):**
+  ```bash
+  curl -fsSL https://memelang.hardytech.us/install.sh | sh
+  ```
+- **Direct tarball download (current Linux x86_64 release — no install step, no dependency manager):**
+  ```bash
+  curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.7.0-beta/memelang-v0.7.0-beta-linux-x86_64.tar.gz
+  tar xzf memelang-v0.7.0-beta-linux-x86_64.tar.gz
 
-printf 'print "hello, world"\n' > hello.meme
-./memelang run hello.meme
-```
+  printf 'print "hello, world"\n' > hello.meme
+  ./memelang run hello.meme
+  ```
+  The release workflow builds tarballs plus `SHA256SUMS` for `linux-x86_64`, `linux-aarch64`, `macos-arm64`, and `macos-x86_64` (see [docs/RELEASING.md](docs/RELEASING.md)). The current **v0.7.0-beta** release asset is `linux-x86_64`; run the workflow for the tag to backfill the other platforms and `SHA256SUMS`.
+- **Python workshop (`meme` CLI — all 6 targets, `meme test`, lockfiles, LLM dictation):**
+  Not on PyPI yet. Once the one-time trusted-publisher setup in
+  [docs/RELEASING.md](docs/RELEASING.md) is done, install with `pipx install memelang`
+  (or `uvx --from memelang meme --help`); until then run it from a clone:
+  ```bash
+  git clone https://github.com/ahardy11397/memelang.git
+  cd memelang && uv sync
+  uv run meme --help
+  ```
 
-Requirements: **Linux x86_64** (the compiler binary is static — no glibc version concerns) and **any C compiler as `cc` on PATH** (`gcc` or `clang`).
+Requirements for the native toolchain: **any C compiler as `cc` on PATH** (`gcc` or `clang`). Linux binaries are statically linked (no glibc version concerns); macOS binaries link against system libraries.
 
-The tarball contains three files:
+The tarball contains four files:
 
 | File | What it is |
 |---|---|
 | `memelang` | The driver: `run` / `build` / `transpile` / `check` |
 | `memelang-compiler` | The compiler — 100% compiled Memelang: a Memelang-authored lexer, parser, type-checker, and C11 code generator, transpiled to C by its own transpiler, then compiled with `cc` |
 | `memesh` | Memeshell — static zero-Python, zero-`cc`-at-runtime hybrid interactive shell and `.meme` / `.msh` script runner, written in 100% Memelang |
+| `README.txt` | Version-matched quick-start and checksum/platform notes |
 
 ### The four commands
 
@@ -299,8 +317,8 @@ Compiling writes `build.lock`: a SHA-256 of the source plus the fully-resolved I
 ### Release gate (for contributors)
 
 ```bash
-uv run pytest -q                                  # full suite (1108 tests)
-uv run python scripts/run_corpus.py --all-targets # 230 locked programs × 6 targets + meme test
+uv run pytest -q                                  # v0.7.0-beta: 962/962 non-ts tests passing (146 [ts] tests blocked on host node libsimdjson.so.39)
+uv run python scripts/run_corpus.py --all-targets # release gate: 230 locked programs × 6 targets
 ```
 
 ### Extensibility: three axes
