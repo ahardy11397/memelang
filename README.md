@@ -24,7 +24,7 @@ The shipped toolchain is **fully native**: the compiler itself is written in Mem
   printf 'print "hello, world"\n' > hello.meme
   ./memelang run hello.meme
   ```
-  The release workflow builds tarballs plus `SHA256SUMS` for `linux-x86_64`, `linux-aarch64`, `macos-arm64`, and `macos-x86_64` (see [docs/RELEASING.md](docs/RELEASING.md)). The current **v0.7.0-beta** release asset is `linux-x86_64`; run the workflow for the tag to backfill the other platforms and `SHA256SUMS`.
+  The **v0.7.0-beta** release ships tarballs plus `SHA256SUMS` for `linux-x86_64`, `linux-aarch64`, `macos-arm64`, and `macos-x86_64` (see [docs/RELEASING.md](docs/RELEASING.md)). The one-line installer detects your platform and verifies the checksum.
 - **Python workshop (`meme` CLI — all 6 targets, `meme test`, lockfiles, LLM dictation):**
   Not on PyPI yet. Once the one-time trusted-publisher setup in
   [docs/RELEASING.md](docs/RELEASING.md) is done, install with `pipx install memelang`
