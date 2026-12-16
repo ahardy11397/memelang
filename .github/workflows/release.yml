@@ -124,6 +124,12 @@ jobs:
             sed 's|MEMELANG_CFLAGS:--std=c11 -O2|MEMELANG_CFLAGS:--std=c11 -O2 -D_DARWIN_C_SOURCE|' stage/memelang > stage/memelang.tmp
             mv stage/memelang.tmp stage/memelang
             grep -Fq -- "-D_DARWIN_C_SOURCE" stage/memelang
+            # The compiler rejects write paths with a symlink ancestor. macOS
+            # TMPDIR (/var/folders/...) resolves through /var -> /private/var,
+            # so canonicalize mktemp directories with pwd -P before use.
+            sed 's|\$(mktemp -d)|$(cd "$(mktemp -d)"; pwd -P)|g' stage/memelang > stage/memelang.tmp
+            mv stage/memelang.tmp stage/memelang
+            grep -Fq 'pwd -P' stage/memelang
           fi
           chmod +x stage/memelang
           # The driver exits 1 when invoked with no command (usage path); capture

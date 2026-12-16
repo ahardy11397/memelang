@@ -90,6 +90,13 @@ SHA256SUMS
    - The macOS driver copy also gets `-D_DARWIN_C_SOURCE` appended to its
      default `MEMELANG_CFLAGS` (same `O_NOFOLLOW` reason as step 2), so
      `memelang run` / `build` work on macOS until the prelude fix lands.
+   - On macOS the staged driver canonicalizes every `mktemp -d` directory with
+     `pwd -P`: the compiler refuses write paths with a symlink ancestor, and
+     macOS `TMPDIR` (`/var/folders/...`) resolves through `/var` ->
+     `/private/var`. **Follow-up:** make the compiler/driver canonicalize
+     platform temp dirs (or exempt `/var`, `/tmp`, `/etc` symlinks) upstream;
+     macOS users compiling from a path under a symlinked directory will hit
+     the same check.
 5. **Memeshell (`memesh`)**: built via the staged driver from
    `projects/memesh/main.meme`:
    - Linux: `MEMELANG_CFLAGS="-std=c11 -O2 -static" ./stage/memelang build projects/memesh/main.meme -o stage/memesh`
