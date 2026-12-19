@@ -136,7 +136,8 @@ def _load_or_synthesize_program(
     lock_mgr = LockfileManager(lockfile_path)
 
     cached = lock_mgr.get_cached_program(
-        source_key, source_text, requested_resolutions=resolutions or None
+        source_key, source_text, requested_resolutions=resolutions or None,
+        requested_provider=provider_spec,
     )
     if cached is not None:
         return cached, []
@@ -369,7 +370,10 @@ def main(argv: list[str] | None = None) -> int:
                     try:
                         lock_mgr = LockfileManager(lockfile_path)
                         source_key = _compute_source_key(meme_file)
-                        cached_program = lock_mgr.get_cached_program(source_key, source_text)
+                        cached_program = lock_mgr.get_cached_program(
+                            source_key, source_text,
+                            requested_provider=getattr(args, "provider", "heuristic"),
+                        )
                         is_stale = lock_mgr.is_stale(source_key, source_text)
                     except Exception:
                         is_stale = True
@@ -553,6 +557,11 @@ def main(argv: list[str] | None = None) -> int:
     except LLMProviderError as exc:
         print(f"[LLM Provider Error] {exc}", file=sys.stderr)
         return 3
+    except RecursionError:
+        # Deep-but-legal nesting previously escaped as a raw traceback; map it to
+        # the same channel as a parse failure (security audit run-2 hardening).
+        print("[Parse Error] input nesting too deep to compile", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

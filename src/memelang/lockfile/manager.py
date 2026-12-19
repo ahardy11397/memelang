@@ -21,6 +21,7 @@ from memelang.ir.canonical import to_canonical_meme
 from memelang.ir.schema import (
     AmbiguityCandidate,
     AmbiguityDiagnostic,
+    ImportStmt,
     ProgramIR,
     SynthesisItem,
     SynthesisResult,
@@ -267,7 +268,91 @@ class LockfileManager:
                     return False
             except (OSError, UnicodeDecodeError):
                 return False
+        # Provenance cross-check (security audit run-2,
+        # u1-lockfile-module-files-path-traversal): every module_files key must
+        # correspond to a module the entry's import graph actually reaches, with
+        # exactly the key the verifier's own derivation produces for it. Parent-
+        # relative `use ../<module>` imports keep working (their keys are derived
+        # the same way, at any depth), while a lockfile author can no longer add
+        # probe keys naming unrelated readable *.meme files (the existence/
+        # digest oracle): an entry whose IR imports nothing must carry no
+        # module_files at all.
+        if entry.ir is not None:
+            try:
+                expected = self._expected_module_keys(entry, source_dir)
+            except (OSError, ValueError):
+                return False
+            if expected is None or set(mod_files) != expected:
+                return False
         return True
+
+    @staticmethod
+    def _module_import_re() -> "re.Pattern[str]":
+        # Same module-specifier grammar the heuristic module loader and the
+        # verifier use (docs/WRITING_GUIDE.md modules section).
+        return re.compile(r"use\s+((?:\.\./)*[A-Za-z_]\w*)")
+
+    def _expected_module_keys(
+        self, entry: LockEntry, source_dir: Path
+    ) -> set[str] | None:
+        """Derive the module_files key set the verifier would produce for the
+        entry's transitive import graph, or None when a module file cannot be
+        read (the digest loop already rejects unreadable keys)."""
+        module_re = self._module_import_re()
+        # Key derivation mirrors analyzer/verifier.py: keys are the module
+        # path relative to the entry's root dir, falling back to cwd, then to
+        # an os.relpath from the root dir (which is how legitimate
+        # parent-relative `../../ast.meme`-style keys are produced).
+        def _key_for(mod_path: Path) -> str:
+            try:
+                return mod_path.relative_to(source_dir).as_posix()
+            except ValueError:
+                pass
+            try:
+                return mod_path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+            except (ValueError, OSError):
+                import os
+
+                return os.path.relpath(mod_path, source_dir).replace("\\", "/")
+
+        def _resolve_module(mod_name: str, base_dir: Path) -> Path | None:
+            # Mirrors the verifier's resolution: base dir + the specifier's
+            # parts, refusing symlinked components.
+            cur = base_dir
+            for part in Path(f"{mod_name}.meme").parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    return None
+            if not cur.is_file():
+                return None
+            return cur
+
+        expected: set[str] = set()
+        visited: set[Path] = set()
+        stack: list[tuple[str, Path]] = []
+        if entry.ir is not None:
+            for stmt in entry.ir.statements:
+                if isinstance(stmt, ImportStmt):
+                    stack.append((stmt.module, source_dir))
+        while stack:
+            mod_name, base_dir = stack.pop()
+            mod_path = _resolve_module(mod_name, base_dir)
+            if mod_path is None:
+                return None
+            resolved = mod_path.resolve()
+            if resolved in visited:
+                continue
+            visited.add(resolved)
+            expected.add(_key_for(mod_path))
+            try:
+                mod_text = mod_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                return None
+            for line in mod_text.splitlines():
+                m = module_re.match(line.strip())
+                if m:
+                    stack.append((m.group(1), mod_path.parent))
+        return expected
 
     def has_matching_draft(self, source_key: str, source_text: str) -> bool:
         entry = self.get_entry(source_key)
@@ -284,6 +369,7 @@ class LockfileManager:
         source_key: str,
         source_text: str,
         requested_resolutions: dict[int, int] | None = None,
+        requested_provider: str | None = None,
     ) -> ProgramIR | None:
         entry = self.get_entry(source_key)
         if entry is None:
@@ -305,6 +391,67 @@ class LockfileManager:
             verify_program(entry.ir, source_path=source_path)
         except StaticVerificationError:
             return None
+        # Provenance binding (security audit run-2, u1-lockfile-duplicate-test-hash-collision):
+        # an entry claiming the deterministic offline provider must equal what that
+        # provider re-derives from the hashed source text before the cache grants
+        # execution authority; a lockfile author can otherwise substitute arbitrary
+        # statically-valid IR for the reviewed source. The re-derivation is fully
+        # offline — the verifier already runs HeuristicProvider on module text.
+        #
+        # Entries carrying recorded resolutions are validated against the fresh
+        # parse as well: the fresh parse must still produce the recorded
+        # ambiguity statement IDs, and splicing the stored resolutions into the
+        # fresh draft must yield exactly the stored IR. (A tampered `ir` field
+        # with a fabricated `resolutions` dict therefore still fails: the fresh
+        # parse of the same source cannot produce it.) Post-resolve reuse with
+        # no requested_resolutions stays intact.
+        if entry.provider == "heuristic":
+            from memelang.llm.heuristic import HeuristicProvider
+
+            rederived = HeuristicProvider().synthesize(source_text, source_path=source_path)
+            re_outcome = verify_synthesis(rederived, source_path=source_path)
+            if entry.resolutions:
+                res_int = {int(k): v for k, v in entry.resolutions.items()}
+                fresh_ids = {d.statement_id for d in re_outcome.ambiguities}
+                if not res_int.keys() <= fresh_ids:
+                    return None
+                fresh_draft = (
+                    list(re_outcome.normalized_items)
+                    if re_outcome.normalized_items
+                    else list(rederived.items)
+                )
+                spliced = self._splice_resolutions(fresh_draft, res_int)
+                resolved_outcome = verify_synthesis(
+                    SynthesisResult(items=spliced),
+                    detect_implicit_ambiguities=False,
+                    source_path=source_path,
+                )
+                if resolved_outcome.ambiguities or resolved_outcome.program is None:
+                    return None
+                re_program = resolved_outcome.program
+            else:
+                if re_outcome.ambiguities or re_outcome.program is None:
+                    return None
+                re_program = re_outcome.program
+            if to_canonical_meme(re_program) != to_canonical_meme(entry.ir):
+                return None
+        # A cached entry is only valid for the provider that produced it; an
+        # explicit (non-`auto`) provider request that resolves to a different
+        # provider invalidates the cache. Bare specs (`llama-cpp`, `ollama`,
+        # `gemini`) resolve to their concrete provider name — model identity
+        # included — so cache reuse keeps working for them instead of forcing
+        # an LLM synthesis on every invocation. Resolution failure (e.g. a
+        # missing API key or no cached model) counts as a cache miss; the
+        # synthesis path then surfaces the real error.
+        if requested_provider is not None and requested_provider != "auto":
+            from memelang.llm import get_provider as _resolve_provider
+
+            try:
+                resolved_name = _resolve_provider(requested_provider).name
+            except Exception:
+                return None
+            if entry.provider != resolved_name:
+                return None
         return entry.ir
 
     @staticmethod

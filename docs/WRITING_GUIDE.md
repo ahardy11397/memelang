@@ -1165,7 +1165,12 @@ define line_opt: Optional<String> as read line or else nothing
 - **`set environment variable <name> to <value>`** (statement): rejects empty
   `<name>`, `'='`, or interior NUL bytes with exit 1 and
   `Error setting environment variable: <name>`. Updates the process environment
-  in place for subsequent lookups and child processes.
+  in place for subsequent lookups and child processes. **C-target note:** the
+  native toolchain represents `String` as a NUL-terminated C string, so a value
+  containing an embedded NUL (e.g. `character of 0`) truncates at string
+  construction instead of being rejected here; the Python toolchain targets
+  reject it with exit 1 as documented. Avoid NUL bytes in environment values
+  when the C target is in play.
 - **`read line or else nothing`** (→ `Optional<String>`) and
   **`read line or else <default>`** (→ `String`): reads one line from stdin
   without over-buffering ahead of `run interactive`. A blank line (`"\n"` or

@@ -5013,6 +5013,11 @@ def generate_c(ir: ProgramIR) -> str:
         ])
 
     if gen.uses_set_env_var:
+        # NOTE: meme String values are NUL-terminated `const char*` on the C
+        # target, so an embedded NUL cannot be represented at all (it truncates
+        # at string construction). The other five targets reject a NUL-in-value
+        # with exit 1 here; see docs/WRITING_GUIDE.md (environment variables)
+        # for the documented C-target divergence.
         process_helpers.extend([
             "static inline void _meme_set_env_var(const char* name, const char* val) {",
             "    if (!name || name[0] == '\\0' || strchr(name, '=') != NULL) {",

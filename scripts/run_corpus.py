@@ -138,7 +138,12 @@ def _stmts_have_fail(stmts: list[IRStatement]) -> bool:
 
 
 def _program_has_fail(program: ProgramIR) -> bool:
-    return _stmts_have_fail(program.statements)
+    # Scan imported definitions too (mirrors executor input-usage), so a corpus
+    # program whose only `fail` lives in an imported module function is still
+    # bucketed as an expected-fail exit rather than a codegen/runtime error.
+    return _stmts_have_fail(program.statements) or _stmts_have_fail(
+        program.imported_definitions
+    )
 
 
 def get_advanced_and_root_specs() -> list[CorpusScriptSpec]:
