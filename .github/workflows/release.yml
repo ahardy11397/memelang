@@ -234,6 +234,11 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          # Pin the wheel/sdist build to the released tag (same as the native
+          # build job): without this, a workflow_dispatch backfill builds Python
+          # artifacts from the dispatched branch head and publishes them under
+          # the tag's release.
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
@@ -297,7 +302,18 @@ jobs:
           set -euo pipefail
           cd dist-artifacts
           sha256sum -c ./*.sha256
-          LC_ALL=C sha256sum memelang-v*.tar.gz > SHA256SUMS
+          # Include the wheel/sdist in SHA256SUMS: documented pipx/uvx consumers
+          # install these from raw release URLs, so they must have integrity
+          # metadata too. Files are copied flat so the checksum paths match a
+          # flat download directory.
+          cp ../python-artifacts/*.whl ../python-artifacts/*.tar.gz .
+          shopt -s nullglob
+          files=( memelang-v*.tar.gz *.whl *.tar.gz )
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "error: no release artifacts to checksum - refusing to publish partial SHA256SUMS" >&2
+            exit 1
+          fi
+          printf '%s\n' "${files[@]}" | LC_ALL=C sort -u | xargs sha256sum > SHA256SUMS
           cat SHA256SUMS
 
       - name: Create release if missing and upload assets

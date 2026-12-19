@@ -29,7 +29,9 @@ SHA256SUMS
   - `README.txt` — version- and platform-matched quick-start text generated
     from the release tag in CI so releases never ship a stale version string
 - **`SHA256SUMS`**: standard GNU `sha256sum` format (`<64-hex>  <filename>`),
-  sorted with `LC_ALL=C`, one line per tarball.
+  sorted with `LC_ALL=C`, one line per tarball **plus one line for the wheel
+  and the sdist** (both checksummed alongside the native tarballs since the
+  build-python checkout is pinned to the same tag).
 
 ---
 
@@ -156,7 +158,10 @@ The distribution name stays `memelang` everywhere.
 
 Instead, the `build-python` job in `.github/workflows/release.yml` runs
 `uv build` on every release/tag and attaches the wheel and sdist to the GitHub
-Release alongside the native tarballs and `SHA256SUMS`:
+Release alongside the native tarballs and `SHA256SUMS`. Its checkout is pinned
+to the released tag (`ref: ${{ inputs.tag || github.ref }}`), so dispatched
+backfill releases build Python artifacts from the same commit as the native
+ones, and `SHA256SUMS` covers the wheel and sdist as well:
 
 - Install: `pipx install https://github.com/ahardy11397/memelang/releases/download/<TAG>/memelang-<PEP440>.whl`
 - Run without installing: `uvx --from <wheel URL> meme --help`
