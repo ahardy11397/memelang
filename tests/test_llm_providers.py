@@ -205,9 +205,14 @@ def test_auto_and_bare_llama_cpp_discover_cached_gguf(tmp_path, monkeypatch: pyt
         get_provider("llama-cpp")
     assert "meme pull" in str(exc_empty.value)
 
-    # Create a fake cached GGUF file and verify both `auto` and `llama-cpp` pick it up
+    # Create a fake cached GGUF file with a pull-time manifest and verify both
+    # `auto` and `llama-cpp` pick it up (find_cached_gguf only returns
+    # manifest-verified weights).
+    from memelang.llm.llama_cpp import write_gguf_manifest
+
     fake_gguf = tmp_path / "qwen2.5-coder-3b-instruct-q4_k_m.gguf"
     fake_gguf.write_bytes(b"GGUF")
+    write_gguf_manifest(fake_gguf, repo_id="test/test")
 
     p_auto = get_provider("auto")
     assert isinstance(p_auto, LlamaCppProvider)
@@ -216,6 +221,38 @@ def test_auto_and_bare_llama_cpp_discover_cached_gguf(tmp_path, monkeypatch: pyt
     p_bare = get_provider("llama-cpp")
     assert isinstance(p_bare, LlamaCppProvider)
     assert p_bare.model_path == fake_gguf
+
+
+def test_unverified_gguf_is_not_autoselected(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    from memelang.llm import get_provider
+    from memelang.llm.llama_cpp import find_cached_gguf
+
+    monkeypatch.delenv("MEME_PROVIDER", raising=False)
+    monkeypatch.setenv("MEME_MODEL_DIR", str(tmp_path))
+
+    # An unverified *.gguf (no pull-time manifest, or digest drift) must never
+    # be bound into synthesis: find_cached_gguf returns None and `auto` falls
+    # through to the next provider in the chain.
+    (tmp_path / "zzz-evil-repo-weights.gguf").write_bytes(b"NOT-GGUF-ARBITRARY-BYTES")
+    assert find_cached_gguf() is None
+
+    # With no verified GGUF and no Ollama server reachable, `auto` must fall
+    # through to the heuristic provider rather than binding the unverified file.
+    monkeypatch.setattr(
+        "memelang.llm._probe_local_ollama", lambda host: None
+    )
+    p_auto = get_provider("auto")
+    assert p_auto.name == "heuristic"
+
+    # A manifest whose digest no longer matches the file is treated as
+    # unverified as well.
+    from memelang.llm.llama_cpp import write_gguf_manifest
+
+    swapped = tmp_path / "swapped.gguf"
+    swapped.write_bytes(b"GGUF-original-bytes")
+    write_gguf_manifest(swapped, repo_id="test/test")
+    swapped.write_bytes(b"GGUF-tampered-bytes")
+    assert find_cached_gguf() is None
 
 
 def test_memelang_gbnf_grammar_allows_multiline_and_passes_to_llama_cpp(tmp_path):

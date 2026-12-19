@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -207,15 +209,79 @@ def get_model_cache_dir() -> Path:
     return Path.home() / ".cache" / "memelang" / "models"
 
 
+def _gguf_manifest_path(model_path: Path) -> Path:
+    return model_path.with_name(model_path.name + ".manifest.json")
+
+
+def _sha256_file(model_path: Path) -> str:
+    """SHA-256 of a file, streamed in 1 MiB chunks (models can be ~2 GB)."""
+    digest = hashlib.sha256()
+    with model_path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_gguf_manifest(model_path: Path, repo_id: str) -> Path:
+    """Record the pulled weights' identity beside the file.
+
+    The manifest binds the model bytes to their provenance (repo + filename +
+    SHA-256) at pull time; find_cached_gguf refuses any candidate whose manifest
+    is missing or whose current digest no longer matches, so a swapped or
+    corrupted weights file is never auto-selected for synthesis.
+    """
+    manifest = _gguf_manifest_path(model_path)
+    manifest.write_text(
+        json.dumps(
+            {
+                "repo_id": repo_id,
+                "filename": model_path.name,
+                "sha256": _sha256_file(model_path),
+            }
+        ),
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def _verify_gguf_manifest(model_path: Path) -> bool:
+    manifest = _gguf_manifest_path(model_path)
+    if not manifest.is_file():
+        return False
+    try:
+        meta = json.loads(manifest.read_text(encoding="utf-8"))
+        if meta.get("filename") != model_path.name:
+            return False
+        expected = meta.get("sha256")
+        if not isinstance(expected, str):
+            return False
+        return _sha256_file(model_path) == expected
+    except (OSError, ValueError):
+        return False
+
+
 def find_cached_gguf(model_dir: Path | None = None) -> Path | None:
+    """Return a manifest-verified cached GGUF, or None.
+
+    Only weights whose pull-time manifest exists and whose current SHA-256
+    matches are eligible for auto-selection (security audit run-2,
+    gguf-model-identity-unbound): an unverified or swapped `*.gguf` in the model
+    dir is never bound into synthesis.
+    """
     target_dir = model_dir or get_model_cache_dir()
     if not target_dir.exists():
         return None
+    candidates: list[Path] = []
+    seen: set[Path] = set()
     preferred = target_dir / DEFAULT_GGUF_FILENAME
-    if preferred.is_file():
-        return preferred
-    ggufs = sorted(target_dir.glob("*.gguf"))
-    return ggufs[0] if ggufs else None
+    for candidate in [preferred, *sorted(target_dir.glob("*.gguf"))]:
+        if candidate.is_file() and candidate not in seen:
+            seen.add(candidate)
+            candidates.append(candidate)
+    for candidate in candidates:
+        if _verify_gguf_manifest(candidate):
+            return candidate
+    return None
 
 
 def pull_gguf_model(
@@ -238,7 +304,12 @@ def pull_gguf_model(
             filename=filename,
             local_dir=str(target_dir),
         )
-        return Path(downloaded)
+        model_path = Path(downloaded)
+        # Record pull-time provenance (repo + filename + SHA-256) so that
+        # auto-selection can verify the weights before binding them into
+        # synthesis (security audit run-2, gguf-model-identity-unbound).
+        write_gguf_manifest(model_path, repo_id)
+        return model_path
     except Exception as exc:
         raise LLMProviderError(
             f"Failed to download `{filename}` from `{repo_id}`: {exc}"

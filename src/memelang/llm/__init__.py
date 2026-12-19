@@ -75,8 +75,11 @@ def get_provider(
         cached_gguf = find_cached_gguf()
         if cached_gguf is None:
             raise LLMProviderError(
-                f"No cached GGUF model found in `{get_model_cache_dir()}`. "
-                "Run `meme pull` first or pass `llama-cpp:/path/to/model.gguf`."
+                f"No manifest-verified GGUF model found in `{get_model_cache_dir()}`. "
+                "Run `meme pull` first (existing weights pulled before manifest "
+                "verification just need one re-run of `meme pull`; the download "
+                "is cached and re-registers them) or pass "
+                "`llama-cpp:/path/to/model.gguf`."
             )
         return LlamaCppProvider(model_path=cached_gguf, retriever=retriever)
 
