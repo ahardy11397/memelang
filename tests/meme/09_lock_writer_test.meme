@@ -41,6 +41,7 @@ test use_spec_parsing_test:
     assert value of use_spec_from_line("use ../ast") == "../ast"
     assert value of use_spec_from_line("use ../../mod") == "../../mod"
     assert value of use_spec_from_line("use helper # comment") == "helper"
+    assert value of use_spec_from_line("use helper\r") == "helper"
     assert value of use_spec_from_line("use _a1") == "_a1"
     assert use_spec_from_line("use") is nothing
     assert use_spec_from_line("use 123") is nothing
@@ -55,6 +56,7 @@ test use_spec_parsing_test:
     assert use_spec_from_line("use .../foo") is nothing
     assert use_spec_from_line("use ../123") is nothing
     assert use_spec_from_line("use foo/bar") is nothing
+    assert use_spec_from_line("use ../../../../../../../../../../../../../../../../../foo") is nothing
 
 test parent_dir_test:
     assert parent_dir("a/b/c.meme") == "a/b"

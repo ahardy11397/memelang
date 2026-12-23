@@ -11,7 +11,6 @@
 # Scope (documented in README.md): the native writer refuses to modify an
 # existing lockfile (no read-modify-write merge) and refuses sources whose
 # module_files keys cannot be derived relative to the source dir or cwd.
-use hasher
 
 # Control chars 0x01..0x1f that escape as \u00XX (0x08 \b, 0x09 \t, 0x0a \n,
 # 0x0b, 0x0c \f, 0x0d \r use short forms and are handled before this lookup).
@@ -26,62 +25,67 @@ function ctrl_index(c: String) -> Int:
 function json_escape(s: String) -> String:
     # Matches pydantic-core JSON string escaping: \" \\ \b \f \n \r \t short
     # forms, other chars < 0x20 as lowercase \u00XX, 0x7f and non-ASCII raw.
-    define out: String as ""
+    define parts: List<String> as empty List<String>
     define n: Int as length of string s
     for i from 0 to n - 1:
         define c: String as char at i of s
         if c == "\"":
-            set out to out + "\\\""
+            append "\\\"" to parts
         else if c == "\\":
-            set out to out + "\\\\"
+            append "\\\\" to parts
         else if c == "\n":
-            set out to out + "\\n"
+            append "\\n" to parts
         else if c == "\r":
-            set out to out + "\\r"
+            append "\\r" to parts
         else if c == "\t":
-            set out to out + "\\t"
+            append "\\t" to parts
         else if c == "\b":
-            set out to out + "\\b"
+            append "\\b" to parts
         else if c == "\f":
-            set out to out + "\\f"
+            append "\\f" to parts
         else if c < " ":
             define code: Int as ctrl_index(c)
             define hi: Int as 0
             if code >= 16:
                 set hi to 1
             define lo: Int as code - (hi * 16)
-            set out to out + "\\u00" + (char at hi of "0123456789abcdef") + (char at lo of "0123456789abcdef")
+            append "\\u00" + (char at hi of "0123456789abcdef") + (char at lo of "0123456789abcdef") to parts
         else:
-            set out to out + c
-    return out
+            append c to parts
+    return join parts with ""
 
 # Assemble the full single-entry lockfile document (no trailing newline; the
 # writer appends "\n" exactly like the Python reference). mod_keys and
 # mod_hashes are parallel lists; empty lists serialize as "module_files": {}.
 function build_lock_document(source_key: String, source_sha: String, canonical: String, mod_keys: List<String>, mod_hashes: List<String>) -> String:
-    define doc: String as "{\n  \"lockfile_version\": 1,\n  \"entries\": {\n    \"" + json_escape(source_key) + "\": {\n"
-    set doc to doc + "      \"source_sha256\": \"" + json_escape(source_sha) + "\",\n"
-    set doc to doc + "      \"provider\": \"heuristic\",\n"
-    set doc to doc + "      \"resolutions\": {},\n"
-    set doc to doc + "      \"pending_ambiguities\": [],\n"
-    set doc to doc + "      \"draft_items\": [],\n"
-    set doc to doc + "      \"canonical_meme\": \"" + json_escape(canonical) + "\",\n"
-    set doc to doc + "      \"ir\": null,\n"
+    define parts: List<String> as empty List<String>
+    append "{\n  \"lockfile_version\": 1,\n  \"entries\": {\n    \"" + json_escape(source_key) + "\": {\n" to parts
+    append "      \"source_sha256\": \"" + json_escape(source_sha) + "\",\n" to parts
+    append "      \"provider\": \"heuristic\",\n" to parts
+    append "      \"resolutions\": {},\n" to parts
+    append "      \"pending_ambiguities\": [],\n" to parts
+    append "      \"draft_items\": [],\n" to parts
+    append "      \"canonical_meme\": \"" + json_escape(canonical) + "\",\n" to parts
+    append "      \"ir\": null,\n" to parts
     define count: Int as length of mod_keys
     if length of mod_hashes < count:
         set count to length of mod_hashes
-    if count == 0:
-        set doc to doc + "      \"module_files\": {}\n"
+    define seen_keys: Set<String> as empty set of String
+    define mod_lines: List<String> as empty List<String>
+    for i from 0 to count - 1:
+        define mk: String as mod_keys[i]
+        if seen_keys contains mk:
+            continue
+        add mk to seen_keys
+        append "        \"" + json_escape(mk) + "\": \"" + json_escape(mod_hashes[i]) + "\"" to mod_lines
+    if length of mod_lines == 0:
+        append "      \"module_files\": {}\n" to parts
     else:
-        set doc to doc + "      \"module_files\": {\n"
-        for i from 0 to count - 1:
-            set doc to doc + "        \"" + json_escape(mod_keys[i]) + "\": \"" + json_escape(mod_hashes[i]) + "\""
-            if i < count - 1:
-                set doc to doc + ","
-            set doc to doc + "\n"
-        set doc to doc + "      }\n"
-    set doc to doc + "    }\n  }\n}"
-    return doc
+        append "      \"module_files\": {\n" to parts
+        append (join mod_lines with ",\n") + "\n" to parts
+        append "      }\n" to parts
+    append "    }\n  }\n}" to parts
+    return join parts with ""
 
 # Extract the module specifier from a top-level `use <spec>` line
 # (spec = ("../")*name, optional trailing whitespace or a trailing comment).
@@ -105,11 +109,15 @@ function use_spec_from_line(line: String) -> Optional<String>:
     if idx >= n or char at idx of line == "#":
         return nothing
     define spec: String as ""
-    # Consume leading "../" strictly in 3-char chunks
+    # Consume leading "../" strictly in 3-char chunks (capped at 16 levels)
+    define up_depth: Int as 0
     while idx + 2 < n:
         if (char at idx of line) == "." and (char at (idx + 1) of line) == "." and (char at (idx + 2) of line) == "/":
+            if up_depth >= 16:
+                return nothing
             set spec to spec + "../"
             set idx to idx + 3
+            set up_depth to up_depth + 1
         else:
             break
     # Module name must match [A-Za-z_][A-Za-z0-9_]*
@@ -149,7 +157,7 @@ function use_spec_from_line(line: String) -> Optional<String>:
     # trailing whitespace only, or a trailing comment
     while idx < n:
         define ch3: String as char at idx of line
-        if ch3 == " " or ch3 == "\t":
+        if ch3 == " " or ch3 == "\t" or ch3 == "\r":
             set idx to idx + 1
             continue
         if ch3 == "#":
