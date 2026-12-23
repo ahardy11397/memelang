@@ -60,7 +60,7 @@ function json_escape(s: String) -> String:
 # mod_hashes are parallel lists; empty lists serialize as "module_files": {}.
 function build_lock_document(source_key: String, source_sha: String, canonical: String, mod_keys: List<String>, mod_hashes: List<String>) -> String:
     define doc: String as "{\n  \"lockfile_version\": 1,\n  \"entries\": {\n    \"" + json_escape(source_key) + "\": {\n"
-    set doc to doc + "      \"source_sha256\": \"" + source_sha + "\",\n"
+    set doc to doc + "      \"source_sha256\": \"" + json_escape(source_sha) + "\",\n"
     set doc to doc + "      \"provider\": \"heuristic\",\n"
     set doc to doc + "      \"resolutions\": {},\n"
     set doc to doc + "      \"pending_ambiguities\": [],\n"
@@ -68,12 +68,14 @@ function build_lock_document(source_key: String, source_sha: String, canonical: 
     set doc to doc + "      \"canonical_meme\": \"" + json_escape(canonical) + "\",\n"
     set doc to doc + "      \"ir\": null,\n"
     define count: Int as length of mod_keys
+    if length of mod_hashes < count:
+        set count to length of mod_hashes
     if count == 0:
         set doc to doc + "      \"module_files\": {}\n"
     else:
         set doc to doc + "      \"module_files\": {\n"
         for i from 0 to count - 1:
-            set doc to doc + "        \"" + json_escape(mod_keys[i]) + "\": \"" + mod_hashes[i] + "\""
+            set doc to doc + "        \"" + json_escape(mod_keys[i]) + "\": \"" + json_escape(mod_hashes[i]) + "\""
             if i < count - 1:
                 set doc to doc + ","
             set doc to doc + "\n"
@@ -103,31 +105,30 @@ function use_spec_from_line(line: String) -> Optional<String>:
     if idx >= n or char at idx of line == "#":
         return nothing
     define spec: String as ""
+    # Consume leading "../" strictly in 3-char chunks
+    while idx + 2 < n:
+        if (char at idx of line) == "." and (char at (idx + 1) of line) == "." and (char at (idx + 2) of line) == "/":
+            set spec to spec + "../"
+            set idx to idx + 3
+        else:
+            break
+    # Module name must match [A-Za-z_][A-Za-z0-9_]*
+    if idx >= n:
+        return nothing
+    define first: String as char at idx of line
+    define first_ok: Bool as false
+    if first >= "a" and first <= "z":
+        set first_ok to true
+    else if first >= "A" and first <= "Z":
+        set first_ok to true
+    else if first == "_":
+        set first_ok to true
+    if not first_ok:
+        return nothing
+    set spec to spec + first
+    set idx to idx + 1
     while idx < n:
         define ch2: String as char at idx of line
-        if ch2 == "#":
-            break
-        if ch2 == " " or ch2 == "\t":
-            break
-        if ch2 == "/" and (length of string spec) >= 2:
-            define prev: String as char at ((length of string spec) - 1) of spec
-            define prev2: String as char at ((length of string spec) - 2) of spec
-            if prev == "." and prev2 == ".":
-                set spec to spec + "/"
-                set idx to idx + 1
-                continue
-            break
-        if ch2 == ".":
-            if length of string spec == 0:
-                set spec to "."
-                set idx to idx + 1
-                continue
-            define prev_dot: String as char at ((length of string spec) - 1) of spec
-            if prev_dot == "." or prev_dot == "/":
-                set spec to spec + "."
-                set idx to idx + 1
-                continue
-            break
         if ch2 >= "a" and ch2 <= "z":
             set spec to spec + ch2
             set idx to idx + 1
@@ -136,17 +137,11 @@ function use_spec_from_line(line: String) -> Optional<String>:
             set spec to spec + ch2
             set idx to idx + 1
             continue
-        if ch2 == "_":
+        if ch2 >= "0" and ch2 <= "9":
             set spec to spec + ch2
             set idx to idx + 1
             continue
-        if ch2 >= "0" and ch2 <= "9":
-            # digits continue a name but never start one ([A-Za-z_]\w* rule)
-            if length of string spec == 0:
-                break
-            define lastc: String as char at ((length of string spec) - 1) of spec
-            if lastc == "." or lastc == "/":
-                break
+        if ch2 == "_":
             set spec to spec + ch2
             set idx to idx + 1
             continue
@@ -160,12 +155,6 @@ function use_spec_from_line(line: String) -> Optional<String>:
         if ch3 == "#":
             set idx to n
             continue
-        return nothing
-    # spec must be ("../")*name - name part non-empty, no trailing "."
-    define trimmed: String as spec
-    define parts: List<String> as split trimmed by "/"
-    define name: String as parts[(length of parts) - 1]
-    if length of string name == 0:
         return nothing
     return optional spec
 
