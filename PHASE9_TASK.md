@@ -1,6 +1,6 @@
 # PHASE9_TASK.md — Native IR embedding in `meme-tools lock` (self-hosting step 7 extension)
 
-**Status:** foundation already in the tree (uncommitted, opencode 2026-12-22).
+**Status:** foundation and use_spec hardening committed in meme-tools (pending remote push).
 **One engine per repo:** agy works `projects/meme-tools/` only; opencode did
 the foundation and stays out. Coordinator verifies + commits.
 

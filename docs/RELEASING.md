@@ -1,7 +1,7 @@
 # Releasing Memelang
 
 This document defines the release artifact contract, automated CI workflows,
-PyPI publishing setup, and manual release boundaries for `ahardy11397/memelang`.
+and manual release boundaries for `ahardy11397/memelang`.
 
 ---
 
@@ -171,7 +171,7 @@ It is **not published to PyPI** (PyPI rejects `memelang` as "too similar to
 an existing project" — `meme-lang`, an unrelated 2022 package — and `meme`
 is already taken). The distribution name stays `memelang` everywhere. Keep
 `version` in `pyproject.toml` and `__version__` in `src/memelang/__init__.py`
-synchronized in PEP 440 form (e.g. `0.7.0b0` for `v0.7.0-beta`) for as long
+synchronized in PEP 440 form (e.g. `0.7.0b0` for `v0.7.0-beta`) for as long as
 the source tree is released via tags.
 
 If a PyPI listing is ever wanted later, a distinct distribution name must be
