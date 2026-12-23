@@ -3,8 +3,21 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
-from memelang.codegen.base import BaseGen, _get_transitive_json_records, _map_types_of, _set_type_of, escape_str, used_builtin_records, validate_ident
+from memelang.codegen.base import (
+    BaseGen,
+    CSI_KEY_TABLE,
+    READ_KEY_CSI_MAX_LEN,
+    READ_KEY_ESC_TIMEOUT_MS,
+    SS3_KEY_TABLE,
+    _get_transitive_json_records,
+    _map_types_of,
+    _set_type_of,
+    escape_str,
+    used_builtin_records,
+    validate_ident,
+)
 from memelang.ir.canonical import format_expr
 from memelang.ir.walk import iter_stmt_bodies
 from memelang.ir.schema import (
@@ -830,25 +843,21 @@ class _GoGen(BaseGen):
                 f"{pad}}}",
             ]
 
-        if isinstance(stmt, PrintStmt):
+        if isinstance(stmt, (PrintStmt, PrintRawStmt, PrintErrorStmt)):
             self.uses_fmt = True
             self.uses_meme_fmt = True
-            if len(stmt.expressions) == 1:
-                return [f"{pad}fmt.Println(_meme_fmt({self.gen_expr(stmt.expressions[0], scope)}))"]
-            self.uses_strings = True
-            args = ", ".join(f"_meme_fmt({self.gen_expr(e, scope)})" for e in stmt.expressions)
-            return [f"{pad}fmt.Println(strings.Join([]string{{{args}}}, \" \"))"]
-
-        if isinstance(stmt, PrintRawStmt):
-            self.uses_fmt = True
-            self.uses_meme_fmt = True
-            if not stmt.expressions:
+            is_err = isinstance(stmt, PrintErrorStmt)
+            is_raw = isinstance(stmt, PrintRawStmt)
+            if is_err:
+                self.uses_os = True
+            call_prefix = "fmt.Fprintln(os.Stderr, " if is_err else ("fmt.Print(" if is_raw else "fmt.Println(")
+            if is_raw and not stmt.expressions:
                 return []
             if len(stmt.expressions) == 1:
-                return [f"{pad}fmt.Print(_meme_fmt({self.gen_expr(stmt.expressions[0], scope)}))"]
+                return [f"{pad}{call_prefix}_meme_fmt({self.gen_expr(stmt.expressions[0], scope)}))"]
             self.uses_strings = True
             args = ", ".join(f"_meme_fmt({self.gen_expr(e, scope)})" for e in stmt.expressions)
-            return [f"{pad}fmt.Print(strings.Join([]string{{{args}}}, \" \"))"]
+            return [f'{pad}{call_prefix}strings.Join([]string{{{args}}}, " "))']
 
         if isinstance(stmt, EnterRawModeStmt):
             self.uses_raw_mode = True
@@ -861,16 +870,6 @@ class _GoGen(BaseGen):
         if isinstance(stmt, SleepMsStmt):
             self.uses_sleep_ms = True
             return [f"{pad}_meme_sleep_ms({self.gen_expr(stmt.duration_ms, scope)})"]
-
-        if isinstance(stmt, PrintErrorStmt):
-            self.uses_os = True
-            self.uses_fmt = True
-            self.uses_meme_fmt = True
-            if len(stmt.expressions) == 1:
-                return [f"{pad}fmt.Fprintln(os.Stderr, _meme_fmt({self.gen_expr(stmt.expressions[0], scope)}))"]
-            self.uses_strings = True
-            args = ", ".join(f"_meme_fmt({self.gen_expr(e, scope)})" for e in stmt.expressions)
-            return [f"{pad}fmt.Fprintln(os.Stderr, strings.Join([]string{{{args}}}, \" \"))"]
 
         if isinstance(stmt, IfStmt):
             lines = [f"{pad}if {self.gen_expr(stmt.condition, scope)} {{"]
@@ -2982,10 +2981,10 @@ def generate_go(ir: ProgramIR) -> str:
             ]
         )
 
-    # Route helper os.Exit(...) calls through _meme_exit when raw mode is used.
+    # Route helper os.Exit(...) statements through _meme_exit when raw mode is used.
     if gen.uses_raw_mode:
         gen.uses_os = True
-        helpers = [line.replace("os.Exit(", "_meme_exit(") for line in helpers]
+        helpers = [re.sub(r"^(\s*)os\.Exit\(", r"\1_meme_exit(", line) for line in helpers]
 
     need_termios = gen.uses_is_terminal or gen.uses_raw_mode or gen.uses_terminal_size
     if need_termios:
@@ -3150,6 +3149,17 @@ def generate_go(ir: ProgramIR) -> str:
         gen.uses_unsafe = True
         helpers.extend(
             [
+                "const (",
+                "    _memePollIn        = 0x0001",
+                "    _memePollErr       = 0x0008",
+                "    _memePollHup       = 0x0010",
+                "    _memePollNval      = 0x0020",
+                "    _memeSysPpollAmd64 = 271",
+                "    _memeSysPpollArm64 = 73",
+                "    _memeSysPpoll386   = 309",
+                "    _memeSysPollDarwin = 230",
+                ")",
+                "",
                 "type _memePollFd struct {",
                 "    Fd      int32",
                 "    Events  int16",
@@ -3157,14 +3167,16 @@ def generate_go(ir: ProgramIR) -> str:
                 "}",
                 "",
                 "func _meme_wait_stdin(hasTimeout bool, deadline time.Time) (bool, bool) {",
-                "    pfd := _memePollFd{Fd: 0, Events: 1}",
+                "    pfd := _memePollFd{Fd: 0, Events: _memePollIn}",
                 '    if runtime.GOOS == "linux" {',
                 "        var sysNo uintptr",
                 '        switch runtime.GOARCH {',
                 '        case "amd64":',
-                "            sysNo = 271",
-                '        case "arm64":',
-                "            sysNo = 73",
+                "            sysNo = _memeSysPpollAmd64",
+                '        case "arm64", "riscv64":',
+                "            sysNo = _memeSysPpollArm64",
+                '        case "386":',
+                "            sysNo = _memeSysPpoll386",
                 "        default:",
                 "            return false, false",
                 "        }",
@@ -3176,7 +3188,7 @@ def generate_go(ir: ProgramIR) -> str:
                 "                if rem < 0 {",
                 "                    rem = 0",
                 "                }",
-                "                ts = syscall.Timespec{Sec: int64(rem / time.Second), Nsec: int64(rem % time.Second)}",
+                "                ts = syscall.NsecToTimespec(rem.Nanoseconds())",
                 "                tsPtr = uintptr(unsafe.Pointer(&ts))",
                 "            }",
                 "            n, _, errno := syscall.Syscall6(sysNo, uintptr(unsafe.Pointer(&pfd)), 1, tsPtr, 0, 8, 0)",
@@ -3186,36 +3198,44 @@ def generate_go(ir: ProgramIR) -> str:
                 "                }",
                 "                continue",
                 "            }",
-                "            if errno != 0 {",
+                "            if errno != 0 || n == 0 {",
                 "                return false, true",
                 "            }",
-                "            return n > 0, true",
+                "            if (pfd.Revents&(_memePollErr|_memePollNval)) != 0 || ((pfd.Revents&_memePollHup) != 0 && (pfd.Revents&_memePollIn) == 0) {",
+                "                return false, true",
+                "            }",
+                "            return true, true",
                 "        }",
                 '    } else if runtime.GOOS == "darwin" {',
                 "        for {",
-                "            var waitMs int64 = -1",
+                "            var waitMs int32 = -1",
                 "            if hasTimeout {",
                 "                rem := time.Until(deadline)",
                 "                if rem <= 0 {",
                 "                    waitMs = 0",
                 "                } else {",
-                "                    waitMs = int64((rem + time.Millisecond - 1) / time.Millisecond)",
-                "                    if waitMs > 2147483647 {",
+                "                    ms := int64((rem + time.Millisecond - 1) / time.Millisecond)",
+                "                    if ms > 2147483647 {",
                 "                        waitMs = 2147483647",
+                "                    } else {",
+                "                        waitMs = int32(ms)",
                 "                    }",
                 "                }",
                 "            }",
-                "            n, _, errno := syscall.Syscall(230, uintptr(unsafe.Pointer(&pfd)), 1, uintptr(waitMs))",
+                "            n, _, errno := syscall.Syscall(_memeSysPollDarwin, uintptr(unsafe.Pointer(&pfd)), 1, uintptr(waitMs))",
                 "            if errno == syscall.EINTR {",
                 "                if hasTimeout && !time.Now().Before(deadline) {",
                 "                    return false, true",
                 "                }",
                 "                continue",
                 "            }",
-                "            if errno != 0 {",
+                "            if errno != 0 || n == 0 {",
                 "                return false, true",
                 "            }",
-                "            return n > 0, true",
+                "            if (pfd.Revents&(_memePollErr|_memePollNval)) != 0 || ((pfd.Revents&_memePollHup) != 0 && (pfd.Revents&_memePollIn) == 0) {",
+                "                return false, true",
+                "            }",
+                "            return true, true",
                 "        }",
                 "    }",
                 "    return false, false",
@@ -3235,29 +3255,10 @@ def generate_go(ir: ProgramIR) -> str:
                 "        }",
                 "    }",
                 "    ready, supported := _meme_wait_stdin(hasTimeout, deadline)",
-                "    if supported {",
-                "        if !ready {",
-                "            return 0, false",
-                "        }",
-                "        var b [1]byte",
-                "        for {",
-                "            n, err := syscall.Read(0, b[:])",
-                "            if n == 1 {",
-                "                return b[0], true",
-                "            }",
-                "            if n == 0 && err == nil {",
-                "                return 0, false",
-                "            }",
-                "            if err == syscall.EINTR {",
-                "                if hasTimeout && !time.Now().Before(deadline) {",
-                "                    return 0, false",
-                "                }",
-                "                continue",
-                "            }",
-                "            return 0, false",
-                "        }",
+                "    if supported && !ready {",
+                "        return 0, false",
                 "    }",
-                "    if hasTimeout {",
+                "    if !supported && hasTimeout {",
                 "        origFlags, _, ferr := syscall.Syscall(syscall.SYS_FCNTL, 0, syscall.F_GETFL, 0)",
                 "        if ferr == 0 && (origFlags&syscall.O_NONBLOCK) == 0 && syscall.SetNonblock(0, true) == nil {",
                 "            defer syscall.SetNonblock(0, false)",
@@ -3278,7 +3279,7 @@ def generate_go(ir: ProgramIR) -> str:
                 "            }",
                 "            continue",
                 "        }",
-                "        if err == syscall.EAGAIN || err == syscall.EWOULDBLOCK {",
+                "        if !supported && (err == syscall.EAGAIN || err == syscall.EWOULDBLOCK) {",
                 "            if hasTimeout {",
                 "                rem := time.Until(deadline)",
                 "                if rem <= 0 {",
@@ -3342,82 +3343,18 @@ def generate_go(ir: ProgramIR) -> str:
                 '                return res("alt+[")',
                 "            }",
                 "            switch string(seq[:slen]) {",
-                '            case "[A":',
-                '                return res("up")',
-                '            case "[B":',
-                '                return res("down")',
-                '            case "[C":',
-                '                return res("right")',
-                '            case "[D":',
-                '                return res("left")',
-                '            case "[H", "[1~", "[7~":',
-                '                return res("home")',
-                '            case "[F", "[4~", "[8~":',
-                '                return res("end")',
-                '            case "[2~":',
-                '                return res("insert")',
-                '            case "[3~":',
-                '                return res("delete")',
-                '            case "[5~":',
-                '                return res("page_up")',
-                '            case "[6~":',
-                '                return res("page_down")',
-                '            case "[Z":',
-                '                return res("shift+tab")',
-                '            case "[11~":',
-                '                return res("f1")',
-                '            case "[12~":',
-                '                return res("f2")',
-                '            case "[13~":',
-                '                return res("f3")',
-                '            case "[14~":',
-                '                return res("f4")',
-                '            case "[15~":',
-                '                return res("f5")',
-                '            case "[17~":',
-                '                return res("f6")',
-                '            case "[18~":',
-                '                return res("f7")',
-                '            case "[19~":',
-                '                return res("f8")',
-                '            case "[20~":',
-                '                return res("f9")',
-                '            case "[21~":',
-                '                return res("f10")',
-                '            case "[23~":',
-                '                return res("f11")',
-                '            case "[24~":',
-                '                return res("f12")',
+                *[f'            case "{seq}": return res("{name}")' for seq, name in CSI_KEY_TABLE],
                 "            default:",
                 '                return res("unknown")',
                 "            }",
                 "        }",
                 "        if b1 == 0x4F {",
-                "            b2, ok := _meme_read_byte(true, 25)",
+                f"            b2, ok := _meme_read_byte(true, {READ_KEY_ESC_TIMEOUT_MS})",
                 "            if !ok {",
                 '                return res("alt+O")',
                 "            }",
                 "            switch b2 {",
-                "            case 'A':",
-                '                return res("up")',
-                "            case 'B':",
-                '                return res("down")',
-                "            case 'C':",
-                '                return res("right")',
-                "            case 'D':",
-                '                return res("left")',
-                "            case 'H':",
-                '                return res("home")',
-                "            case 'F':",
-                '                return res("end")',
-                "            case 'P':",
-                '                return res("f1")',
-                "            case 'Q':",
-                '                return res("f2")',
-                "            case 'R':",
-                '                return res("f3")',
-                "            case 'S':",
-                '                return res("f4")',
+                *[f"            case '{ch}': return res(\"{name}\")" for ch, name in SS3_KEY_TABLE],
                 "            default:",
                 '                return res("unknown")',
                 "            }",

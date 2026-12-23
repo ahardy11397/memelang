@@ -123,6 +123,28 @@ _set_types_of = _set_type_of
 
 _CODEGEN_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
+# Canonical Wave S2 key-decoder constants shared across all six backends.
+READ_KEY_ESC_TIMEOUT_MS = 25
+READ_KEY_CSI_MAX_LEN = 16
+
+CSI_KEY_TABLE: tuple[tuple[str, str], ...] = (
+    ("[A", "up"), ("[B", "down"), ("[C", "right"), ("[D", "left"),
+    ("[H", "home"), ("[1~", "home"), ("[7~", "home"),
+    ("[F", "end"), ("[4~", "end"), ("[8~", "end"),
+    ("[2~", "insert"), ("[3~", "delete"),
+    ("[5~", "page_up"), ("[6~", "page_down"),
+    ("[Z", "shift+tab"),
+    ("[11~", "f1"), ("[12~", "f2"), ("[13~", "f3"), ("[14~", "f4"),
+    ("[15~", "f5"), ("[17~", "f6"), ("[18~", "f7"), ("[19~", "f8"),
+    ("[20~", "f9"), ("[21~", "f10"), ("[23~", "f11"), ("[24~", "f12"),
+)
+
+SS3_KEY_TABLE: tuple[tuple[str, str], ...] = (
+    ("A", "up"), ("B", "down"), ("C", "right"), ("D", "left"),
+    ("H", "home"), ("F", "end"),
+    ("P", "f1"), ("Q", "f2"), ("R", "f3"), ("S", "f4"),
+)
+
 
 def validate_ident(name: str) -> str:
     """Reject unvalidated IR identifiers before emitting target code."""

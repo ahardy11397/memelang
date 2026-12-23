@@ -6,6 +6,10 @@ import json
 
 from memelang.codegen.base import (
     BaseGen,
+    CSI_KEY_TABLE,
+    READ_KEY_CSI_MAX_LEN,
+    READ_KEY_ESC_TIMEOUT_MS,
+    SS3_KEY_TABLE,
     _get_transitive_json_records,
     _map_types_of,
     _set_type_of,
@@ -736,32 +740,17 @@ class _RustGen(BaseGen):
                 f"{pad}}}",
             ]
 
-        if isinstance(stmt, PrintStmt):
-            if len(stmt.expressions) == 1:
-                return [f"{pad}println!(\"{{}}\", {self._fmt_expr_for_print(stmt.expressions[0], scope)});"]
-            fmt_str = " ".join("{}" for _ in stmt.expressions)
-            args = ", ".join(self._fmt_expr_for_print(e, scope) for e in stmt.expressions)
-            return [f'{pad}println!("{fmt_str}", {args});']
-
-        if isinstance(stmt, PrintErrorStmt):
-            if len(stmt.expressions) == 1:
-                return [f"{pad}eprintln!(\"{{}}\", {self._fmt_expr_for_print(stmt.expressions[0], scope)});"]
-            fmt_str = " ".join("{}" for _ in stmt.expressions)
-            args = ", ".join(self._fmt_expr_for_print(e, scope) for e in stmt.expressions)
-            return [f'{pad}eprintln!("{fmt_str}", {args});']
-
-        if isinstance(stmt, PrintRawStmt):
-            if not stmt.expressions:
+        if isinstance(stmt, (PrintStmt, PrintErrorStmt, PrintRawStmt)):
+            is_raw = isinstance(stmt, PrintRawStmt)
+            macro = "print!" if is_raw else ("eprintln!" if isinstance(stmt, PrintErrorStmt) else "println!")
+            if is_raw and not stmt.expressions:
                 return [f"{pad}{{ use std::io::Write; let _ = std::io::stdout().flush(); }}"]
-            if len(stmt.expressions) == 1:
-                return [
-                    f"{pad}{{ use std::io::Write; print!(\"{{}}\", {self._fmt_expr_for_print(stmt.expressions[0], scope)}); let _ = std::io::stdout().flush(); }}"
-                ]
             fmt_str = " ".join("{}" for _ in stmt.expressions)
             args = ", ".join(self._fmt_expr_for_print(e, scope) for e in stmt.expressions)
-            return [
-                f'{pad}{{ use std::io::Write; print!("{fmt_str}", {args}); let _ = std::io::stdout().flush(); }}'
-            ]
+            call = f'{macro}("{fmt_str}", {args})'
+            if is_raw:
+                return [f"{pad}{{ use std::io::Write; {call}; let _ = std::io::stdout().flush(); }}"]
+            return [f"{pad}{call};"]
 
         if isinstance(stmt, EnterRawModeStmt):
             self.uses_raw_mode = True
@@ -2979,6 +2968,9 @@ def generate_rust(ir: ProgramIR) -> str:
             "}",
             "",
             "const _MEME_POLLIN: i16 = 0x0001;",
+            "const _MEME_POLLERR: i16 = 0x0008;",
+            "const _MEME_POLLHUP: i16 = 0x0010;",
+            "const _MEME_POLLNVAL: i16 = 0x0020;",
             "",
         ])
     if need_isatty or gen.uses_read_key:
@@ -3123,6 +3115,9 @@ def generate_rust(ir: ProgramIR) -> str:
             "            }",
             "            return None;",
             "        }",
+            "        if (pfd.revents & (_MEME_POLLERR | _MEME_POLLNVAL)) != 0 || ((pfd.revents & _MEME_POLLHUP) != 0 && (pfd.revents & _MEME_POLLIN) == 0) {",
+            "            return None;",
+            "        }",
             "        let mut b: u8 = 0;",
             "        let n = unsafe { _meme_fd_read(0, &mut b as *mut u8 as *mut std::ffi::c_void, 1) };",
             "        if n == 1 {",
@@ -3181,49 +3176,18 @@ def generate_rust(ir: ProgramIR) -> str:
             "                return Some(String::from(\"alt+[\"));",
             "            }",
             "            let name = match &seq[..slen] {",
-            "                b\"[A\" => \"up\",",
-            "                b\"[B\" => \"down\",",
-            "                b\"[C\" => \"right\",",
-            "                b\"[D\" => \"left\",",
-            "                b\"[H\" | b\"[1~\" | b\"[7~\" => \"home\",",
-            "                b\"[F\" | b\"[4~\" | b\"[8~\" => \"end\",",
-            "                b\"[2~\" => \"insert\",",
-            "                b\"[3~\" => \"delete\",",
-            "                b\"[5~\" => \"page_up\",",
-            "                b\"[6~\" => \"page_down\",",
-            "                b\"[Z\" => \"shift+tab\",",
-            "                b\"[11~\" => \"f1\",",
-            "                b\"[12~\" => \"f2\",",
-            "                b\"[13~\" => \"f3\",",
-            "                b\"[14~\" => \"f4\",",
-            "                b\"[15~\" => \"f5\",",
-            "                b\"[17~\" => \"f6\",",
-            "                b\"[18~\" => \"f7\",",
-            "                b\"[19~\" => \"f8\",",
-            "                b\"[20~\" => \"f9\",",
-            "                b\"[21~\" => \"f10\",",
-            "                b\"[23~\" => \"f11\",",
-            "                b\"[24~\" => \"f12\",",
+            *[f'                b"{seq}" => "{name}",' for seq, name in CSI_KEY_TABLE],
             "                _ => \"unknown\",",
             "            };",
             "            return Some(String::from(name));",
             "        }",
             "        if b1 == 0x4F {",
-            "            let b2 = match _meme_read_byte(true, 25) {",
+            f"            let b2 = match _meme_read_byte(true, {READ_KEY_ESC_TIMEOUT_MS}) {{",
             "                Some(b) => b,",
             "                None => return Some(String::from(\"alt+O\")),",
             "            };",
             "            let name = match b2 {",
-            "                b'A' => \"up\",",
-            "                b'B' => \"down\",",
-            "                b'C' => \"right\",",
-            "                b'D' => \"left\",",
-            "                b'H' => \"home\",",
-            "                b'F' => \"end\",",
-            "                b'P' => \"f1\",",
-            "                b'Q' => \"f2\",",
-            "                b'R' => \"f3\",",
-            "                b'S' => \"f4\",",
+            *[f"                b'{ch}' => \"{name}\"," for ch, name in SS3_KEY_TABLE],
             "                _ => \"unknown\",",
             "            };",
             "            return Some(String::from(name));",

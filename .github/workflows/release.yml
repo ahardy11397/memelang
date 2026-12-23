@@ -44,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${INPUT_TAG:-$REF_NAME}"
-          if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+          if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ || "$TAG" == *".."* ]]; then
             echo "Invalid release tag: $TAG" >&2
             exit 1
           fi
@@ -56,9 +56,10 @@ jobs:
       - name: Checkout repository and submodules
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ env.TAG }}
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Build memelang-compiler from selfhost C
         shell: bash
@@ -240,7 +241,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${INPUT_TAG:-$REF_NAME}"
-          if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+          if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ || "$TAG" == *".."* ]]; then
             echo "Invalid release tag: $TAG" >&2
             exit 1
           fi
@@ -265,7 +266,7 @@ jobs:
             echo "error: no release artifacts to checksum - refusing to publish partial SHA256SUMS" >&2
             exit 1
           fi
-          printf '%s\n' "${files[@]}" | LC_ALL=C sort -u | xargs sha256sum > SHA256SUMS
+          printf '%s\n' "${files[@]}" | LC_ALL=C sort -u | xargs -r -d '\n' sha256sum -- > SHA256SUMS
           cat SHA256SUMS
 
       - name: Create release if missing and upload assets

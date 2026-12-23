@@ -6,6 +6,10 @@ import json
 
 from memelang.codegen.base import (
     BaseGen,
+    CSI_KEY_TABLE,
+    READ_KEY_CSI_MAX_LEN,
+    READ_KEY_ESC_TIMEOUT_MS,
+    SS3_KEY_TABLE,
     _get_transitive_json_records,
     _map_types_of,
     _set_type_of,
@@ -748,34 +752,17 @@ class _CppGen(BaseGen):
                 f"{pad}}}",
             ]
 
-        if isinstance(stmt, PrintStmt):
-            parts: list[str] = []
-            for idx, e in enumerate(stmt.expressions):
-                if idx > 0:
-                    parts.append('" "')
-                parts.append(f"_meme_fmt({self.gen_expr(e, scope)})")
-            chain = " << ".join(parts)
-            return [f"{pad}std::cout << {chain} << '\\n';"]
-
-        if isinstance(stmt, PrintErrorStmt):
-            parts: list[str] = []
-            for idx, e in enumerate(stmt.expressions):
-                if idx > 0:
-                    parts.append('" "')
-                parts.append(f"_meme_fmt({self.gen_expr(e, scope)})")
-            chain = " << ".join(parts)
-            return [f"{pad}std::cerr << {chain} << '\\n';"]
-
-        if isinstance(stmt, PrintRawStmt):
+        if isinstance(stmt, (PrintStmt, PrintErrorStmt, PrintRawStmt)):
+            stream = "std::cerr" if isinstance(stmt, PrintErrorStmt) else "std::cout"
+            suffix = " << std::flush" if isinstance(stmt, PrintRawStmt) else " << '\\n'"
             if not stmt.expressions:
-                return [f"{pad}std::cout << std::flush;"]
+                return [f"{pad}{stream}{suffix};"]
             parts: list[str] = []
             for idx, e in enumerate(stmt.expressions):
                 if idx > 0:
                     parts.append('" "')
                 parts.append(f"_meme_fmt({self.gen_expr(e, scope)})")
-            chain = " << ".join(parts)
-            return [f"{pad}std::cout << {chain} << std::flush;"]
+            return [f"{pad}{stream} << {' << '.join(parts)}{suffix};"]
 
         if isinstance(stmt, EnterRawModeStmt):
             self.uses_raw_mode = True
@@ -3551,6 +3538,9 @@ def generate_cpp(ir: ProgramIR) -> str:
             "            if (has_timeout && _meme_now_ns() < deadline_ns) continue;",
             "            return 0;",
             "        }",
+            "        if ((pfd.revents & (POLLERR | POLLNVAL)) || ((pfd.revents & POLLHUP) && !(pfd.revents & POLLIN))) {",
+            "            return -1;",
+            "        }",
             "        unsigned char b = 0;",
             "        ssize_t n = ::read(STDIN_FILENO, &b, 1);",
             "        if (n == 1) {",
@@ -3587,60 +3577,29 @@ def generate_cpp(ir: ProgramIR) -> str:
             "    }",
             "    if (b0 == 0x1B) {",
             "        unsigned char b1 = 0;",
-            "        if (_meme_read_byte(true, 25LL, &b1) <= 0) {",
+            f"        if (_meme_read_byte(true, {READ_KEY_ESC_TIMEOUT_MS}LL, &b1) <= 0) {{",
             "            return std::string(\"escape\");",
             "        }",
             "        if (b1 == 0x5B) {",
-            "            unsigned char seq[16];",
+            f"            unsigned char seq[{READ_KEY_CSI_MAX_LEN}];",
             "            std::size_t slen = 0;",
             "            seq[slen++] = 0x5B;",
-            "            while (slen < 16) {",
+            f"            while (slen < {READ_KEY_CSI_MAX_LEN}) {{",
             "                unsigned char nb = 0;",
-            "                if (_meme_read_byte(true, 25LL, &nb) <= 0) break;",
+            f"                if (_meme_read_byte(true, {READ_KEY_ESC_TIMEOUT_MS}LL, &nb) <= 0) break;",
             "                seq[slen++] = nb;",
             "                if (nb >= 0x40 && nb <= 0x7E) break;",
             "            }",
             "            if (slen == 1) return std::string(\"alt+[\");",
-            "            if (_meme_csi_eq(seq, slen, \"[A\")) return std::string(\"up\");",
-            "            if (_meme_csi_eq(seq, slen, \"[B\")) return std::string(\"down\");",
-            "            if (_meme_csi_eq(seq, slen, \"[C\")) return std::string(\"right\");",
-            "            if (_meme_csi_eq(seq, slen, \"[D\")) return std::string(\"left\");",
-            "            if (_meme_csi_eq(seq, slen, \"[H\") || _meme_csi_eq(seq, slen, \"[1~\") || _meme_csi_eq(seq, slen, \"[7~\")) return std::string(\"home\");",
-            "            if (_meme_csi_eq(seq, slen, \"[F\") || _meme_csi_eq(seq, slen, \"[4~\") || _meme_csi_eq(seq, slen, \"[8~\")) return std::string(\"end\");",
-            "            if (_meme_csi_eq(seq, slen, \"[2~\")) return std::string(\"insert\");",
-            "            if (_meme_csi_eq(seq, slen, \"[3~\")) return std::string(\"delete\");",
-            "            if (_meme_csi_eq(seq, slen, \"[5~\")) return std::string(\"page_up\");",
-            "            if (_meme_csi_eq(seq, slen, \"[6~\")) return std::string(\"page_down\");",
-            "            if (_meme_csi_eq(seq, slen, \"[Z\")) return std::string(\"shift+tab\");",
-            "            if (_meme_csi_eq(seq, slen, \"[11~\")) return std::string(\"f1\");",
-            "            if (_meme_csi_eq(seq, slen, \"[12~\")) return std::string(\"f2\");",
-            "            if (_meme_csi_eq(seq, slen, \"[13~\")) return std::string(\"f3\");",
-            "            if (_meme_csi_eq(seq, slen, \"[14~\")) return std::string(\"f4\");",
-            "            if (_meme_csi_eq(seq, slen, \"[15~\")) return std::string(\"f5\");",
-            "            if (_meme_csi_eq(seq, slen, \"[17~\")) return std::string(\"f6\");",
-            "            if (_meme_csi_eq(seq, slen, \"[18~\")) return std::string(\"f7\");",
-            "            if (_meme_csi_eq(seq, slen, \"[19~\")) return std::string(\"f8\");",
-            "            if (_meme_csi_eq(seq, slen, \"[20~\")) return std::string(\"f9\");",
-            "            if (_meme_csi_eq(seq, slen, \"[21~\")) return std::string(\"f10\");",
-            "            if (_meme_csi_eq(seq, slen, \"[23~\")) return std::string(\"f11\");",
-            "            if (_meme_csi_eq(seq, slen, \"[24~\")) return std::string(\"f12\");",
+            *[f'            if (_meme_csi_eq(seq, slen, "{seq}")) return std::string("{name}");' for seq, name in CSI_KEY_TABLE],
             "            return std::string(\"unknown\");",
             "        }",
             "        if (b1 == 0x4F) {",
             "            unsigned char b2 = 0;",
-            "            if (_meme_read_byte(true, 25LL, &b2) <= 0) {",
+            f"            if (_meme_read_byte(true, {READ_KEY_ESC_TIMEOUT_MS}LL, &b2) <= 0) {{",
             "                return std::string(\"alt+O\");",
             "            }",
-            "            if (b2 == 'A') return std::string(\"up\");",
-            "            if (b2 == 'B') return std::string(\"down\");",
-            "            if (b2 == 'C') return std::string(\"right\");",
-            "            if (b2 == 'D') return std::string(\"left\");",
-            "            if (b2 == 'H') return std::string(\"home\");",
-            "            if (b2 == 'F') return std::string(\"end\");",
-            "            if (b2 == 'P') return std::string(\"f1\");",
-            "            if (b2 == 'Q') return std::string(\"f2\");",
-            "            if (b2 == 'R') return std::string(\"f3\");",
-            "            if (b2 == 'S') return std::string(\"f4\");",
+            *[f"            if (b2 == '{ch}') return std::string(\"{name}\");" for ch, name in SS3_KEY_TABLE],
             "            return std::string(\"unknown\");",
             "        }",
             "        if (b1 >= 0x20 && b1 <= 0x7E) {",
