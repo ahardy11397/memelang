@@ -119,3 +119,36 @@ Wave S3 buffer I/O plus the endorsed `file`/`pdftotext`/`exiftool` subprocess
 pattern per Wave S1 covers metadata extraction.
 
 - [ ] v1.0 release: single native toolchain with offline deterministic compiler, Memeshell, terminal IDE/TUI, and native neural dictation frontend — gated on ALL systems waves (S1-S4) and every backlog item above being done
+
+---
+
+## Horizon 3: Formally Verified Memelang (v1.x -> v2.0.0)
+
+Meeting the AI-era formal verification paradigm (humans audit concise plain-English specifications while provers or AI agents synthesize proof obligations and the deterministic compiler mathematically gates acceptance) without giving up Memelang's plain-English ergonomics, zero-LLM deterministic verification, or cross-platform native toolchain. **Binding target: all four tracks below ship NLT v2.0.0.**
+
+### Track 1 — Design-by-Contract & SMT Verification (NLT v2.0.0)
+
+- [ ] Plain-English contracts (7-artifact rule + native): `requires <bool>`, `ensures <bool>`, loop and record `invariant <bool>`, and `pure function` markers for side-effect-free specification expressions
+- [ ] Tier A — Zero-dependency contract checking: runtime contract checks across all six targets + static discharge of simple obligations (list bounds, non-nothing `Optional<T>`, integer range checks) in `verifier.py` and native `meme-verify`
+- [ ] Tier B — SMT verification gate (`memelang prove` / `--prove`): deterministic lowering of typed IR + contracts to SMT-LIB2 checked via an SMT solver (e.g. Z3/cvc5), enabling verified elision of proved bounds checks and `Optional<T>` unwraps while keeping the default native compiler binary dependency-free
+
+### Track 2 — Dependent Types, Proof Kernel & Proof Sidecars (NLT v2.0.0)
+
+- [ ] Totality/termination checking and dependent/refinement proof checking via a small, deterministic, Memelang-authored proof-checking kernel (zero LLM in the verification path)
+- [ ] Proof sidecar workflow (`.meme.proof` / `build.lock`-pinned proof certificates): `.meme` source stays clean, low-ceremony plain English while automated provers or AI agents generate machine-checkable proof witnesses verified offline by the compiler (unproved or violated obligations halt compilation, mirroring ambiguity-halt)
+
+### Track 3 — Verified Compilation Backend Path (NLT v2.0.0)
+
+- [ ] Verified C11 codegen subset + CompCert (`ccomp`) backend path via `MEMELANG_CC` (verified-build profile) extending correctness guarantees from emitted C11 down to machine code without sacrificing cross-platform portability
+- [ ] Verified-build parity gate: confirm verified-subset C11 output compiles cleanly under CompCert and preserves byte-identical behavior against the standard C11/reference backends
+
+### Track 4 — Explicit Effects, Co-Located Tests & Structured Compiler Feedback (NLT v2.0.0)
+
+- [ ] Explicit effect & capability annotations (7-artifact rule + native): extend `pure function` with explicit capability clauses (e.g., `uses files, process, env, network`) for total locality, clean effect-mocking in tests, and a crisp pure-vs-effectful boundary for SMT and proof checking
+- [ ] Co-located `test` blocks: allow inline test blocks immediately beside functions and contracts so specification, implementation, and tests live in one local context window
+- [ ] Structured machine-readable diagnostics (`memelang check --json`): compact JSON error/warning output carrying exact source spans, expected vs. actual types (and record fields), and valid in-scope symbols for agent repair loops and `meme-tui`
+- [ ] Typed holes (`todo` / `___`): verifier reports the exact expected type, active effect set, and contract obligations at each hole to turn implementation into guided constraint satisfaction
+
+Design boundaries recorded for Horizon 3 (not adopted): keep Memelang's plain-English canonical surface (no symbol-dense operator syntax), keep nominal `record` types rather than structural typing (paired with field-level JSON diagnostics), and keep the user-locked `Optional<T>` error channel rather than `Result<T, E>`.
+
+- [ ] v2.0.0 release: formally verified Memelang — gated on ALL four Horizon 3 tracks above being shipped and verified
