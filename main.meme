@@ -5,6 +5,7 @@ use emit
 use lexer
 use hasher
 use checker
+use lock
 
 function print_usage() -> Void:
     print "Usage: memetools <command> [args]"
@@ -13,6 +14,7 @@ function print_usage() -> Void:
     print "  emit <file.meme> [-o out.meme]    Emit canonical Memelang source"
     print "  check <file.meme> [...]           Check lockfile freshness"
     print "  hash <file.meme>                  Print computed normalized source hash"
+    print "  lock <file.meme> [-o out.lock]    Validate a source for locking (refuses to write until native IR embedding lands)"
 
 function run_cli() -> Void:
     define argc: Int as argument count
@@ -21,7 +23,7 @@ function run_cli() -> Void:
         exit with code 1
 
     define cmd: String as argument 1
-    if cmd != "parse" and cmd != "emit" and cmd != "check" and cmd != "hash":
+    if cmd != "parse" and cmd != "emit" and cmd != "check" and cmd != "hash" and cmd != "lock":
         print error "Unknown command: " + cmd
         call print_usage()
         exit with code 1
@@ -136,5 +138,48 @@ function run_cli() -> Void:
             exit with code 0
         else:
             exit with code 1
+
+    if cmd == "lock":
+        if argc != 3 and argc != 5:
+            print error "Usage: memetools lock <file.meme> [-o out.lock]"
+            exit with code 1
+        if argc == 5 and argument 3 != "-o":
+            print error "Usage: memetools lock <file.meme> [-o out.lock]"
+            exit with code 1
+
+        define in_path: String as argument 2
+        define content_opt: Optional<String> as read string from file in_path or else nothing
+        if content_opt is nothing:
+            print error "Error: cannot read source file: " + in_path
+            exit with code 1
+        define content: String as value of content_opt
+
+        define tokens: List<Token> as tokenize(content)
+        if token_has_error(tokens):
+            print error token_error_message(tokens)
+            exit with code 1
+
+        define tree_opt: Optional<Node> as parse_source(content)
+        if tree_opt is nothing:
+            print error "Error: failed to parse " + in_path
+            exit with code 1
+
+        define tree: Node as value of tree_opt
+        define canonical: String as emit_program(tree)
+        if length of string canonical == 0:
+            print error "Error: nothing to lock (empty canonical form): " + in_path
+            exit with code 1
+
+        # Honest refusal: the ecosystem contract (meme-lock-check + native
+        # checker) requires compiled IR in every lock entry - an IR-less entry
+        # is verdict INCOMPLETE LOCK, so writing one would create a lockfile
+        # that no checker accepts as fresh. IR lowering (Node tree ->
+        # ProgramIR JSON, byte-identical to the Python reference) is not yet
+        # implemented natively; until it lands, locking stays with the Python
+        # toolchain. The byte-parity document builder below (build_lock_document,
+        # oracle-tested in tests/meme/09) is the foundation that batch finishes.
+        print error "Error: native lock cannot yet embed compiled IR (entries without IR are verdict INCOMPLETE LOCK)"
+        print error "       lock with the Python toolchain: uv run meme build " + in_path + " --provider heuristic"
+        exit with code 1
 
 call run_cli()

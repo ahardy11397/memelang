@@ -45,3 +45,13 @@ test real_examples_invariant_test:
     call verify_file_path_invariant("/mnt/ssd/projects/meme/examples/advanced/538_recursive_optional.meme")
     call verify_file_path_invariant("/mnt/ssd/projects/meme/examples/advanced/539_json_record_collections.meme")
     call verify_file_path_invariant("/mnt/ssd/projects/meme/examples/advanced/541_sha256.meme")
+
+test canonical_layout_no_blank_lines_test:
+    # Canonical form is the plain "\n".join of statement lines, matching the
+    # Python reference (to_canonical_meme): no blank lines between top-level
+    # statements. Layout-only blank lines made emit diverge from the corpus
+    # locks' canonical_meme byte-for-byte.
+    define tree_opt: Optional<Node> as parse_source("print \"a\"\nprint \"b\"")
+    assert tree_opt is not nothing
+    define out: String as emit_program(value of tree_opt)
+    assert out == "print \"a\"\nprint \"b\""

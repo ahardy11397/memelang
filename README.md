@@ -2,7 +2,7 @@
 
 The unified Memelang source-pipeline CLI — self-hosting step 7.
 
-`meme-tools` provides ONE binary for the entire source pipeline: `parse`, `emit`, `check`, and `hash` — written 100% in Memelang, built with `meme build`, with zero dependencies. It ships with Memelang v0.3.0-beta.2 as the language's own native source-processing toolchain.
+`meme-tools` provides ONE binary for the entire source pipeline: `parse`, `emit`, `check`, `hash`, and `lock` — written 100% in Memelang, built with `meme build`, with zero dependencies. It ships with Memelang v0.3.0-beta.2 as the language's own native source-processing toolchain.
 
 ## Commands
 
@@ -24,7 +24,43 @@ The unified Memelang source-pipeline CLI — self-hosting step 7.
 
 # Print the computed normalized source hash:
 ./memetools_bin hash <file.meme>
+
+# Validate a source as lockable (parse + canonical emit). Currently REFUSES
+# before writing: native IR embedding is not implemented yet, and the
+# ecosystem lock contract (see below) requires compiled IR in every entry.
+./memetools_bin lock <file.meme> [-o out.lock]
 ```
+
+### The `lock` command — current contract
+
+The lockfile ecosystem (Python `LockfileManager`, `meme-lock-check`, and the
+native `check` command) requires every lock entry to carry **compiled IR**:
+an entry without `ir` is verdict `INCOMPLETE LOCK` by design (its own test
+suite asserts this), because the IR is the provenance that attests the
+source actually compiled and verified. Lowering the native parse tree to the
+Python-`ProgramIR` JSON schema byte-identically (1146-line schema, 121
+discriminated kinds) is a tracked batch — see the delegated brief at the
+repo root.
+
+What exists and is oracle-tested today (`tests/meme/09_lock_writer_test.meme`):
+
+- `lock.meme` `build_lock_document` — assembles the single-entry lockfile
+  document **byte-identical** to the Python reference writer
+  (`LockfileManager._save_doc`: `model_dump_json(indent=2) + "\n"`) for
+  entries with `"ir": null`, including the exact pydantic-core string
+  escaping rules (`\"` `\\` `\b` `\f` `\n` `\r` `\t` short forms, other
+  chars < 0x20 as lowercase `\u00xx`, 0x7f and non-ASCII raw).
+- `use_spec_from_line` / `parent_dir` — top-level `use` scanning and module
+  path derivation for `module_files` digests.
+- `emit` canonical alignment — `emit_program` no longer inserts blank lines
+  between top-level statements; the canonical form is the plain `"\n".join`
+  of statement lines, byte-identical to Python `to_canonical_meme` (all four
+  compared lock-entry fields — `source_sha256`, `provider`, `canonical_meme`,
+  `module_files` — verified MATCH against the real Python writer on scratch
+  sources with and without imports).
+
+Until the IR batch lands, lock with the Python toolchain:
+`uv run meme build <file.meme> --provider heuristic`.
 
 ### Exit Codes
 
@@ -59,6 +95,7 @@ Output format per file: `<file>: <VERDICT> [detail]`
 | `expr.meme` | Step 5 | `projects/meme-parser` | Clone-light precedence climbing expression parser. |
 | `stmt.meme` | Step 5 | `projects/meme-parser` | Statement parser and block parser (`parse_source`). |
 | `emit.meme` | Step 6 | `projects/meme-parser` | Canonical AST-to-text emitter (`emit_program`). |
+| `lock.meme` | Step 4 extension | `projects/meme-lock-check` | Native lockfile document writer: pydantic-exact JSON escaping, single-entry `build_lock_document` (byte-identical to the Python writer for `"ir": null` entries), `use`-scan and module path derivation. CLI `lock` refuses until native IR embedding lands. |
 | `checker.meme` | Steps 2 & 4 | `projects/meme-canonical-checker` & `projects/meme-lock-check` | Exact hash matching combined with lexical token comparison. |
 | `main.meme` | Step 7 | `projects/meme-tools` | Unified CLI router composing parser, emitter, hasher, and checker into a single tool. |
 

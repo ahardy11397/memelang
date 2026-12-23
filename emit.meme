@@ -497,10 +497,6 @@ function emit_program(root: Node) -> String:
         return ""
     for i from 0 to n - 1:
         define stmt: Node as root.children[i]
-        if i > 0:
-            define prev: Node as root.children[i - 1]
-            if not (prev.kind == "comment" and stmt.kind == "comment"):
-                append "" to lines
         define stmt_lines: List<String> as emit_stmt(stmt, 0)
         for each sl in stmt_lines:
             append sl to lines
