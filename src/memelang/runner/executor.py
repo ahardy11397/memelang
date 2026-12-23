@@ -12,10 +12,12 @@ import tempfile
 
 from memelang.codegen import TargetLang, generate_code
 from memelang.ir.schema import (
+    EnterRawModeStmt,
     IRExpr,
     IRStatement,
     ProgramIR,
     ReadInputExpr,
+    ReadKeyExpr,
     ReadLineOptExpr,
     RunInteractiveExpr,
     TestBlockStmt,
@@ -32,14 +34,16 @@ class ExecutionResult:
 
 
 def _expr_uses_input(expr: IRExpr) -> bool:
-    """Whether evaluating `expr` can consume stdin (`read input`, `read line or else`, `run interactive`)."""
-    if isinstance(expr, (ReadInputExpr, ReadLineOptExpr, RunInteractiveExpr)):
+    """Whether evaluating `expr` can consume stdin (`read input`, `read line or else`, `read key`, `run interactive`)."""
+    if isinstance(expr, (ReadInputExpr, ReadLineOptExpr, RunInteractiveExpr, ReadKeyExpr)):
         return True
     return any(_expr_uses_input(child) for child in iter_child_exprs(expr))
 
 
 def _stmts_use_input(stmts: list[IRStatement]) -> bool:
     for s in stmts:
+        if isinstance(s, EnterRawModeStmt):
+            return True
         if any(_expr_uses_input(child) for child in iter_child_exprs(s)):
             return True
         if any(_stmts_use_input(body) for body in iter_stmt_bodies(s)):

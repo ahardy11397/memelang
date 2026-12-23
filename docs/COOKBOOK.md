@@ -269,6 +269,60 @@ while true:
 
 ---
 
+## 15. ANSI colors & inline progress with non-newline output
+
+Combine `is terminal`, `print without newline`, `character of 27` (ASCII `ESC`),
+and `sleep <ms> milliseconds` to render clean ANSI colors on interactive TTYs
+while keeping piped stdout plain:
+
+```meme
+define tty: Bool as is terminal
+define esc: String as character of 27
+define green: String as esc + "[32m"
+define reset: String as esc + "[0m"
+
+define step: Int as 1
+while step <= 3:
+    if tty:
+        print without newline green, "step", step, reset, " "
+    else:
+        print without newline "step", step, " "
+    sleep 20 milliseconds
+    set step to step + 1
+print ""
+```
+
+---
+
+## 16. Raw-TTY key input loop (TUI starter)
+
+Use `enter raw mode`, `terminal size`, `read key within <ms> milliseconds`,
+and `exit raw mode` to build a non-blocking terminal event loop. Raw mode
+automatically restores the terminal on exit, `fail with`, or runtime errors:
+
+```meme
+if not (is terminal):
+    print "not a terminal"
+    exit with code 0
+
+define sz: TerminalSize as terminal size or else TerminalSize(rows=24, cols=80)
+print "terminal:", sz.rows, "x", sz.cols
+
+enter raw mode
+while true:
+    define key_opt: Optional<String> as read key within 100 milliseconds
+    if key_opt is nothing:
+        continue
+    define key: String as value of key_opt
+    if key == "q" or key == "ctrl+c" or key == "escape":
+        break
+    if key == "up" or key == "down" or key == "enter":
+        print "action:", key
+exit raw mode
+```
+
+---
+
 All recipes use Canonical Structured English supported across the native compiler
 and all six Python toolchain targets. Copy, adapt, and combine them to build
 richer applications.

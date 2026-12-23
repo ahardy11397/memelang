@@ -72,7 +72,7 @@ Design spec: [2026-11-30-post-v050-roadmap-and-batch-c1-design.md](superpowers/s
 
 ### v0.8 — Terminal IDE & Compiler TUI (`meme-tui`, Track 3)
 
-- [ ] Systems Wave S2 (7-artifact rule + native, for TUI): raw TTY mode, terminal dimensions, key input, non-newline write, millisecond sleep
+- [x] Systems Wave S2 (7-artifact rule + native, for TUI): raw TTY mode, terminal dimensions, key input, non-newline write, millisecond sleep
 - [ ] Single-binary terminal IDE & compiler TUI written in Memelang (zero GUI dependencies): multi-file editor, live parse/type-check/ambiguity-halt inspector, canonical-form preview, build/run output, embedded Memeshell pane
 
 ### v0.9 -> v1.0 — Native Neural Network Compiler (`meme-nn`, Track 4)

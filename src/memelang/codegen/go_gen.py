@@ -6,6 +6,7 @@ import json
 import subprocess
 from memelang.codegen.base import BaseGen, _get_transitive_json_records, _map_types_of, _set_type_of, escape_str, used_builtin_records, validate_ident
 from memelang.ir.canonical import format_expr
+from memelang.ir.walk import iter_stmt_bodies
 from memelang.ir.schema import (
     AppendFileStmt,
     ArgAtExpr,
@@ -27,7 +28,9 @@ from memelang.ir.schema import (
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptySetExpr,
+    EnterRawModeStmt,
     EnvVarExpr,
+    ExitRawModeStmt,
     ExitStmt,
     FailStmt,
     FileExistsExpr,
@@ -46,6 +49,7 @@ from memelang.ir.schema import (
     IsLetterExpr,
     IsUpperExpr,
     IsLowerExpr,
+    IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
     ListIndexExpr,
@@ -70,6 +74,7 @@ from memelang.ir.schema import (
     ParseIntExpr,
     ParseIntOrDefaultExpr,
     PrintErrorStmt,
+    PrintRawStmt,
     PrintStmt,
     ProgramIR,
     RandomIntExpr,
@@ -80,6 +85,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadKeyExpr,
     ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
@@ -95,6 +101,7 @@ from memelang.ir.schema import (
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
+    SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
@@ -111,6 +118,7 @@ from memelang.ir.schema import (
     StringUpperExpr,
     SwitchCase,
     SwitchStmt,
+    TerminalSizeExpr,
     TestBlockStmt,
     TryChangeDirExpr,
     UnaryOpExpr,
@@ -182,6 +190,8 @@ class _GoGen(BaseGen):
         self.uses_strconv = False
         self.uses_strings = False
         self.uses_syscall = False
+        self.uses_runtime = False
+        self.uses_unsafe = False
         self.uses_errors = False
         self.uses_bytes = False
         self.uses_crypto_rand = False
@@ -210,6 +220,12 @@ class _GoGen(BaseGen):
         self.uses_change_dir = False
         self.uses_set_env_var = False
         self.uses_read_line_opt = False
+        self.uses_raw_mode = False
+        self.uses_is_terminal = False
+        self.uses_terminal_size = False
+        self.uses_read_key = False
+        self.uses_sleep_ms = False
+        self.has_raw_mode = False
 
         self.uses_meme_fmt = False
         self.uses_int_div = False
@@ -237,6 +253,10 @@ class _GoGen(BaseGen):
 
         self.func_returns: dict[str, MemeType] = {}
         self.records: dict[str, dict[str, MemeType]] = {}
+
+    @property
+    def exit_fn(self) -> str:
+        return "_meme_exit" if self.has_raw_mode else "os.Exit"
 
     def gen_expr(self, expr: IRExpr, scope: dict[str, MemeType]) -> str:
         if isinstance(expr, LiteralExpr):
@@ -650,6 +670,20 @@ class _GoGen(BaseGen):
                 return f"_meme_unwrap_or_else({call}, func() string {{ return {d} }})"
             return call
 
+        if isinstance(expr, IsTerminalExpr):
+            self.uses_is_terminal = True
+            return "_meme_is_terminal()"
+
+        if isinstance(expr, TerminalSizeExpr):
+            self.uses_terminal_size = True
+            return "_meme_terminal_size()"
+
+        if isinstance(expr, ReadKeyExpr):
+            self.uses_read_key = True
+            if expr.timeout_ms is None:
+                return "_meme_read_key(false, 0)"
+            return f"_meme_read_key(true, {self.gen_expr(expr.timeout_ms, scope)})"
+
         raise TypeError(f"Unsupported IRExpr: {type(expr)!r}")
 
     def gen_stmt(
@@ -774,13 +808,13 @@ class _GoGen(BaseGen):
             msg = self.gen_expr(stmt.message, scope)
             return [
                 f"{pad}fmt.Println(_meme_fmt({msg}))",
-                f"{pad}os.Exit(1)",
+                f"{pad}{self.exit_fn}(1)",
             ]
 
         if isinstance(stmt, ExitStmt):
             self.uses_os = True
             code = self.gen_expr(stmt.code, scope)
-            return [f"{pad}os.Exit(int(({code}) & 0xFF))"]
+            return [f"{pad}{self.exit_fn}(int(({code}) & 0xFF))"]
 
         if isinstance(stmt, AssertStmt):
             self.uses_os = True
@@ -792,7 +826,7 @@ class _GoGen(BaseGen):
             return [
                 f"{pad}if !({cond}) {{",
                 f"{pad}    fmt.Fprintf(os.Stderr, \"ASSERT FAILED line %d: %s\\n\", {line}, {escaped_src})",
-                f"{pad}    os.Exit(1)",
+                f"{pad}    {self.exit_fn}(1)",
                 f"{pad}}}",
             ]
 
@@ -804,6 +838,29 @@ class _GoGen(BaseGen):
             self.uses_strings = True
             args = ", ".join(f"_meme_fmt({self.gen_expr(e, scope)})" for e in stmt.expressions)
             return [f"{pad}fmt.Println(strings.Join([]string{{{args}}}, \" \"))"]
+
+        if isinstance(stmt, PrintRawStmt):
+            self.uses_fmt = True
+            self.uses_meme_fmt = True
+            if not stmt.expressions:
+                return []
+            if len(stmt.expressions) == 1:
+                return [f"{pad}fmt.Print(_meme_fmt({self.gen_expr(stmt.expressions[0], scope)}))"]
+            self.uses_strings = True
+            args = ", ".join(f"_meme_fmt({self.gen_expr(e, scope)})" for e in stmt.expressions)
+            return [f"{pad}fmt.Print(strings.Join([]string{{{args}}}, \" \"))"]
+
+        if isinstance(stmt, EnterRawModeStmt):
+            self.uses_raw_mode = True
+            return [f"{pad}_meme_enter_raw_mode()"]
+
+        if isinstance(stmt, ExitRawModeStmt):
+            self.uses_raw_mode = True
+            return [f"{pad}_meme_exit_raw_mode()"]
+
+        if isinstance(stmt, SleepMsStmt):
+            self.uses_sleep_ms = True
+            return [f"{pad}_meme_sleep_ms({self.gen_expr(stmt.duration_ms, scope)})"]
 
         if isinstance(stmt, PrintErrorStmt):
             self.uses_os = True
@@ -1428,8 +1485,18 @@ def _emit_go_json_record_writer(r_name: str, fields: dict[str, MemeType]) -> lis
     return lines
 
 
+def _stmts_use_raw_mode(stmts: list[IRStatement]) -> bool:
+    for s in stmts:
+        if isinstance(s, (EnterRawModeStmt, ExitRawModeStmt)):
+            return True
+        if any(_stmts_use_raw_mode(body) for body in iter_stmt_bodies(s)):
+            return True
+    return False
+
+
 def generate_go(ir: ProgramIR) -> str:
     gen = _GoGen()
+    gen.has_raw_mode = _stmts_use_raw_mode([*ir.imported_definitions, *ir.statements])
     records: list[RecordDefStmt] = []
     funcs: list[FuncDefStmt] = []
     test_blocks: list[TestBlockStmt] = []
@@ -1508,7 +1575,7 @@ def generate_go(ir: ProgramIR) -> str:
             main_lines.append("            return")
         main_lines.append("        default:")
         main_lines.append("            fmt.Fprintf(os.Stderr, \"Unknown test block: %s\\n\", os.Args[2])")
-        main_lines.append("            os.Exit(1)")
+        main_lines.append(f"            {gen.exit_fn}(1)")
         main_lines.append("        }")
         main_lines.append("    }")
     for stmt in main_stmts:
@@ -2915,6 +2982,517 @@ def generate_go(ir: ProgramIR) -> str:
             ]
         )
 
+    # Route helper os.Exit(...) calls through _meme_exit when raw mode is used.
+    if gen.uses_raw_mode:
+        gen.uses_os = True
+        helpers = [line.replace("os.Exit(", "_meme_exit(") for line in helpers]
+
+    need_termios = gen.uses_is_terminal or gen.uses_raw_mode or gen.uses_terminal_size
+    if need_termios:
+        gen.uses_runtime = True
+        gen.uses_syscall = True
+        gen.uses_unsafe = True
+        helpers.extend(
+            [
+                "type _memeTermiosLinux struct {",
+                "    Iflag  uint32",
+                "    Oflag  uint32",
+                "    Cflag  uint32",
+                "    Lflag  uint32",
+                "    Line   uint8",
+                "    Cc     [32]uint8",
+                "    Ispeed uint32",
+                "    Ospeed uint32",
+                "}",
+                "",
+                "type _memeTermiosDarwin struct {",
+                "    Iflag  uint64",
+                "    Oflag  uint64",
+                "    Cflag  uint64",
+                "    Lflag  uint64",
+                "    Cc     [20]uint8",
+                "    Ispeed uint64",
+                "    Ospeed uint64",
+                "}",
+                "",
+                "func _meme_is_tty(fd uintptr) bool {",
+                '    if runtime.GOOS == "darwin" {',
+                "        var t _memeTermiosDarwin",
+                "        _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, 0x40487413, uintptr(unsafe.Pointer(&t)))",
+                "        return errno == 0",
+                "    }",
+                "    var t _memeTermiosLinux",
+                "    _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, 0x5401, uintptr(unsafe.Pointer(&t)))",
+                "    return errno == 0",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_raw_mode:
+        gen.uses_os = True
+        helpers.extend(
+            [
+                "var _meme_raw_mode_active bool",
+                "var _meme_orig_termios_linux _memeTermiosLinux",
+                "var _meme_orig_termios_darwin _memeTermiosDarwin",
+                "",
+                "func _meme_exit_raw_mode() {",
+                "    if !_meme_raw_mode_active {",
+                "        return",
+                "    }",
+                "    _meme_raw_mode_active = false",
+                "    if !_meme_is_tty(0) {",
+                "        return",
+                "    }",
+                '    if runtime.GOOS == "darwin" {',
+                "        t := _meme_orig_termios_darwin",
+                "        _, _, _ = syscall.Syscall(syscall.SYS_IOCTL, 0, 0x80487416, uintptr(unsafe.Pointer(&t)))",
+                "    } else {",
+                "        t := _meme_orig_termios_linux",
+                "        _, _, _ = syscall.Syscall(syscall.SYS_IOCTL, 0, 0x5404, uintptr(unsafe.Pointer(&t)))",
+                "    }",
+                "}",
+                "",
+                "func _meme_exit(code int) {",
+                "    _meme_exit_raw_mode()",
+                "    os.Exit(code)",
+                "}",
+                "",
+                "func _meme_enter_raw_mode() {",
+                "    if _meme_raw_mode_active || !_meme_is_tty(0) {",
+                "        return",
+                "    }",
+                '    if runtime.GOOS == "darwin" {',
+                "        var orig _memeTermiosDarwin",
+                "        if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, 0, 0x40487413, uintptr(unsafe.Pointer(&orig))); errno != 0 {",
+                "            return",
+                "        }",
+                "        raw := orig",
+                "        raw.Iflag &^= 0x0002 | 0x0100 | 0x0010 | 0x0020 | 0x0200",
+                "        raw.Cflag |= 0x0300",
+                "        raw.Lflag &^= 0x0008 | 0x0100 | 0x0400 | 0x0080",
+                "        raw.Cc[16] = 1",
+                "        raw.Cc[17] = 0",
+                "        if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, 0, 0x80487416, uintptr(unsafe.Pointer(&raw))); errno != 0 {",
+                "            return",
+                "        }",
+                "        _meme_orig_termios_darwin = orig",
+                "    } else {",
+                "        var orig _memeTermiosLinux",
+                "        if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, 0, 0x5401, uintptr(unsafe.Pointer(&orig))); errno != 0 {",
+                "            return",
+                "        }",
+                "        raw := orig",
+                "        raw.Iflag &^= 0x0002 | 0x0100 | 0x0010 | 0x0020 | 0x0400",
+                "        raw.Cflag |= 0x0030",
+                "        raw.Lflag &^= 0x0008 | 0x0002 | 0x8000 | 0x0001",
+                "        raw.Cc[6] = 1",
+                "        raw.Cc[5] = 0",
+                "        if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, 0, 0x5404, uintptr(unsafe.Pointer(&raw))); errno != 0 {",
+                "            return",
+                "        }",
+                "        _meme_orig_termios_linux = orig",
+                "    }",
+                "    _meme_raw_mode_active = true",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_is_terminal:
+        helpers.extend(
+            [
+                "func _meme_is_terminal() bool {",
+                "    return _meme_is_tty(0) && _meme_is_tty(1)",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_terminal_size:
+        ts_type = _go_ident("TerminalSize")
+        ts_rows = _go_ident("rows")
+        ts_cols = _go_ident("cols")
+        helpers.extend(
+            [
+                f"func _meme_terminal_size() *{ts_type} {{",
+                "    type _memeWinsize struct {",
+                "        Row    uint16",
+                "        Col    uint16",
+                "        Xpixel uint16",
+                "        Ypixel uint16",
+                "    }",
+                "    var req uintptr = 0x5413",
+                '    if runtime.GOOS == "darwin" {',
+                "        req = 0x40087468",
+                "    }",
+                "    for _, fd := range []uintptr{1, 0} {",
+                "        if !_meme_is_tty(fd) {",
+                "            continue",
+                "        }",
+                "        var ws _memeWinsize",
+                "        if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(unsafe.Pointer(&ws))); errno == 0 && ws.Row > 0 && ws.Col > 0 {",
+                f"            res := {ts_type}{{{ts_rows}: int64(ws.Row), {ts_cols}: int64(ws.Col)}}",
+                "            return &res",
+                "        }",
+                "    }",
+                "    return nil",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_read_key:
+        gen.uses_runtime = True
+        gen.uses_syscall = True
+        gen.uses_time = True
+        gen.uses_unsafe = True
+        helpers.extend(
+            [
+                "type _memePollFd struct {",
+                "    Fd      int32",
+                "    Events  int16",
+                "    Revents int16",
+                "}",
+                "",
+                "func _meme_wait_stdin(hasTimeout bool, deadline time.Time) (bool, bool) {",
+                "    pfd := _memePollFd{Fd: 0, Events: 1}",
+                '    if runtime.GOOS == "linux" {',
+                "        var sysNo uintptr",
+                '        switch runtime.GOARCH {',
+                '        case "amd64":',
+                "            sysNo = 271",
+                '        case "arm64":',
+                "            sysNo = 73",
+                "        default:",
+                "            return false, false",
+                "        }",
+                "        for {",
+                "            var ts syscall.Timespec",
+                "            var tsPtr uintptr",
+                "            if hasTimeout {",
+                "                rem := time.Until(deadline)",
+                "                if rem < 0 {",
+                "                    rem = 0",
+                "                }",
+                "                ts = syscall.Timespec{Sec: int64(rem / time.Second), Nsec: int64(rem % time.Second)}",
+                "                tsPtr = uintptr(unsafe.Pointer(&ts))",
+                "            }",
+                "            n, _, errno := syscall.Syscall6(sysNo, uintptr(unsafe.Pointer(&pfd)), 1, tsPtr, 0, 8, 0)",
+                "            if errno == syscall.EINTR {",
+                "                if hasTimeout && !time.Now().Before(deadline) {",
+                "                    return false, true",
+                "                }",
+                "                continue",
+                "            }",
+                "            if errno != 0 {",
+                "                return false, true",
+                "            }",
+                "            return n > 0, true",
+                "        }",
+                '    } else if runtime.GOOS == "darwin" {',
+                "        for {",
+                "            var waitMs int64 = -1",
+                "            if hasTimeout {",
+                "                rem := time.Until(deadline)",
+                "                if rem <= 0 {",
+                "                    waitMs = 0",
+                "                } else {",
+                "                    waitMs = int64((rem + time.Millisecond - 1) / time.Millisecond)",
+                "                    if waitMs > 2147483647 {",
+                "                        waitMs = 2147483647",
+                "                    }",
+                "                }",
+                "            }",
+                "            n, _, errno := syscall.Syscall(230, uintptr(unsafe.Pointer(&pfd)), 1, uintptr(waitMs))",
+                "            if errno == syscall.EINTR {",
+                "                if hasTimeout && !time.Now().Before(deadline) {",
+                "                    return false, true",
+                "                }",
+                "                continue",
+                "            }",
+                "            if errno != 0 {",
+                "                return false, true",
+                "            }",
+                "            return n > 0, true",
+                "        }",
+                "    }",
+                "    return false, false",
+                "}",
+                "",
+                "func _meme_read_byte(hasTimeout bool, timeoutMs int64) (byte, bool) {",
+                "    const maxDurationMs int64 = 9223372036854",
+                "    var deadline time.Time",
+                "    if hasTimeout {",
+                "        if timeoutMs < 0 {",
+                "            timeoutMs = 0",
+                "        }",
+                "        if timeoutMs > maxDurationMs {",
+                "            hasTimeout = false",
+                "        } else {",
+                "            deadline = time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)",
+                "        }",
+                "    }",
+                "    ready, supported := _meme_wait_stdin(hasTimeout, deadline)",
+                "    if supported {",
+                "        if !ready {",
+                "            return 0, false",
+                "        }",
+                "        var b [1]byte",
+                "        for {",
+                "            n, err := syscall.Read(0, b[:])",
+                "            if n == 1 {",
+                "                return b[0], true",
+                "            }",
+                "            if n == 0 && err == nil {",
+                "                return 0, false",
+                "            }",
+                "            if err == syscall.EINTR {",
+                "                if hasTimeout && !time.Now().Before(deadline) {",
+                "                    return 0, false",
+                "                }",
+                "                continue",
+                "            }",
+                "            return 0, false",
+                "        }",
+                "    }",
+                "    if hasTimeout {",
+                "        origFlags, _, ferr := syscall.Syscall(syscall.SYS_FCNTL, 0, syscall.F_GETFL, 0)",
+                "        if ferr == 0 && (origFlags&syscall.O_NONBLOCK) == 0 && syscall.SetNonblock(0, true) == nil {",
+                "            defer syscall.SetNonblock(0, false)",
+                "        }",
+                "    }",
+                "    var b [1]byte",
+                "    for {",
+                "        n, err := syscall.Read(0, b[:])",
+                "        if n == 1 {",
+                "            return b[0], true",
+                "        }",
+                "        if n == 0 && err == nil {",
+                "            return 0, false",
+                "        }",
+                "        if err == syscall.EINTR {",
+                "            if hasTimeout && !time.Now().Before(deadline) {",
+                "                return 0, false",
+                "            }",
+                "            continue",
+                "        }",
+                "        if err == syscall.EAGAIN || err == syscall.EWOULDBLOCK {",
+                "            if hasTimeout {",
+                "                rem := time.Until(deadline)",
+                "                if rem <= 0 {",
+                "                    return 0, false",
+                "                }",
+                "                if rem > time.Millisecond {",
+                "                    rem = time.Millisecond",
+                "                }",
+                "                time.Sleep(rem)",
+                "            } else {",
+                "                time.Sleep(time.Millisecond)",
+                "            }",
+                "            continue",
+                "        }",
+                "        return 0, false",
+                "    }",
+                "}",
+                "",
+                "func _meme_read_key(hasTimeout bool, timeoutMs int64) *string {",
+                "    b0, ok := _meme_read_byte(hasTimeout, timeoutMs)",
+                "    if !ok {",
+                "        return nil",
+                "    }",
+                "    res := func(s string) *string { return &s }",
+                "    if b0 == 0x0D || b0 == 0x0A {",
+                '        return res("enter")',
+                "    }",
+                "    if b0 == 0x09 {",
+                '        return res("tab")',
+                "    }",
+                "    if b0 == 0x7F || b0 == 0x08 {",
+                '        return res("backspace")',
+                "    }",
+                "    if b0 == 0x00 {",
+                '        return res("ctrl+space")',
+                "    }",
+                "    if b0 >= 0x01 && b0 <= 0x1A {",
+                '        return res("ctrl+" + string(rune(b0+0x60)))',
+                "    }",
+                "    if b0 == 0x1B {",
+                "        b1, ok := _meme_read_byte(true, 25)",
+                "        if !ok {",
+                '            return res("escape")',
+                "        }",
+                "        if b1 == 0x5B {",
+                "            var seq [16]byte",
+                "            slen := 1",
+                "            seq[0] = 0x5B",
+                "            for slen < 16 {",
+                "                nb, ok := _meme_read_byte(true, 25)",
+                "                if !ok {",
+                "                    break",
+                "                }",
+                "                seq[slen] = nb",
+                "                slen++",
+                "                if nb >= 0x40 && nb <= 0x7E {",
+                "                    break",
+                "                }",
+                "            }",
+                "            if slen == 1 {",
+                '                return res("alt+[")',
+                "            }",
+                "            switch string(seq[:slen]) {",
+                '            case "[A":',
+                '                return res("up")',
+                '            case "[B":',
+                '                return res("down")',
+                '            case "[C":',
+                '                return res("right")',
+                '            case "[D":',
+                '                return res("left")',
+                '            case "[H", "[1~", "[7~":',
+                '                return res("home")',
+                '            case "[F", "[4~", "[8~":',
+                '                return res("end")',
+                '            case "[2~":',
+                '                return res("insert")',
+                '            case "[3~":',
+                '                return res("delete")',
+                '            case "[5~":',
+                '                return res("page_up")',
+                '            case "[6~":',
+                '                return res("page_down")',
+                '            case "[Z":',
+                '                return res("shift+tab")',
+                '            case "[11~":',
+                '                return res("f1")',
+                '            case "[12~":',
+                '                return res("f2")',
+                '            case "[13~":',
+                '                return res("f3")',
+                '            case "[14~":',
+                '                return res("f4")',
+                '            case "[15~":',
+                '                return res("f5")',
+                '            case "[17~":',
+                '                return res("f6")',
+                '            case "[18~":',
+                '                return res("f7")',
+                '            case "[19~":',
+                '                return res("f8")',
+                '            case "[20~":',
+                '                return res("f9")',
+                '            case "[21~":',
+                '                return res("f10")',
+                '            case "[23~":',
+                '                return res("f11")',
+                '            case "[24~":',
+                '                return res("f12")',
+                "            default:",
+                '                return res("unknown")',
+                "            }",
+                "        }",
+                "        if b1 == 0x4F {",
+                "            b2, ok := _meme_read_byte(true, 25)",
+                "            if !ok {",
+                '                return res("alt+O")',
+                "            }",
+                "            switch b2 {",
+                "            case 'A':",
+                '                return res("up")',
+                "            case 'B':",
+                '                return res("down")',
+                "            case 'C':",
+                '                return res("right")',
+                "            case 'D':",
+                '                return res("left")',
+                "            case 'H':",
+                '                return res("home")',
+                "            case 'F':",
+                '                return res("end")',
+                "            case 'P':",
+                '                return res("f1")',
+                "            case 'Q':",
+                '                return res("f2")',
+                "            case 'R':",
+                '                return res("f3")',
+                "            case 'S':",
+                '                return res("f4")',
+                "            default:",
+                '                return res("unknown")',
+                "            }",
+                "        }",
+                "        if b1 >= 0x20 && b1 <= 0x7E {",
+                '            return res("alt+" + string(byte(b1)))',
+                "        }",
+                '        return res("unknown")',
+                "    }",
+                "    if b0 >= 0x20 && b0 <= 0x7E {",
+                "        return res(string(byte(b0)))",
+                "    }",
+                "    if b0 >= 0xC2 && b0 <= 0xF4 {",
+                "        need := 4",
+                "        if b0 <= 0xDF {",
+                "            need = 2",
+                "        } else if b0 <= 0xEF {",
+                "            need = 3",
+                "        }",
+                "        var u [4]byte",
+                "        u[0] = b0",
+                "        for i := 1; i < need; i++ {",
+                "            nb, ok := _meme_read_byte(true, 25)",
+                "            if !ok || (nb&0xC0) != 0x80 {",
+                '                return res("unknown")',
+                "            }",
+                "            u[i] = nb",
+                "        }",
+                "        var cp uint32",
+                "        if need == 2 {",
+                "            cp = (uint32(u[0]&0x1F) << 6) | uint32(u[1]&0x3F)",
+                "            if cp < 0x80 || cp > 0x7FF {",
+                '                return res("unknown")',
+                "            }",
+                "        } else if need == 3 {",
+                "            cp = (uint32(u[0]&0x0F) << 12) | (uint32(u[1]&0x3F) << 6) | uint32(u[2]&0x3F)",
+                "            if cp < 0x800 || cp > 0xFFFF || (cp >= 0xD800 && cp <= 0xDFFF) {",
+                '                return res("unknown")',
+                "            }",
+                "        } else {",
+                "            cp = (uint32(u[0]&0x07) << 18) | (uint32(u[1]&0x3F) << 12) | (uint32(u[2]&0x3F) << 6) | uint32(u[3]&0x3F)",
+                "            if cp < 0x10000 || cp > 0x10FFFF {",
+                '                return res("unknown")',
+                "            }",
+                "        }",
+                "        return res(string(u[:need]))",
+                "    }",
+                '    return res("unknown")',
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_sleep_ms:
+        gen.uses_time = True
+        helpers.extend(
+            [
+                "func _meme_sleep_ms(ms int64) {",
+                "    if ms <= 0 {",
+                "        return",
+                "    }",
+                "    const maxChunk int64 = 9223372036854",
+                "    for ms > 0 {",
+                "        chunk := ms",
+                "        if chunk > maxChunk {",
+                "            chunk = maxChunk",
+                "        }",
+                "        time.Sleep(time.Duration(chunk) * time.Millisecond)",
+                "        ms -= chunk",
+                "    }",
+                "}",
+                "",
+            ]
+        )
+
     # Collect required imports in sorted order
     imports: list[str] = []
     if gen.uses_bytes:
@@ -2946,6 +3524,8 @@ def generate_go(ir: ProgramIR) -> str:
         imports.append('"path/filepath"')
     if gen.uses_reflect:
         imports.append('"reflect"')
+    if gen.uses_runtime:
+        imports.append('"runtime"')
     if gen.uses_slices:
         imports.append('"slices"')
     if gen.uses_sort:
@@ -2958,6 +3538,8 @@ def generate_go(ir: ProgramIR) -> str:
         imports.append('"syscall"')
     if gen.uses_time:
         imports.append('"time"')
+    if gen.uses_unsafe:
+        imports.append('"unsafe"')
 
     out: list[str] = ["package main", ""]
     if imports:
@@ -2977,6 +3559,8 @@ def generate_go(ir: ProgramIR) -> str:
         out.extend(fn_blocks)
 
     out.append("func main() {")
+    if gen.uses_raw_mode:
+        out.append("    defer _meme_exit_raw_mode()")
     if main_lines:
         out.extend(main_lines)
     out.append("}")

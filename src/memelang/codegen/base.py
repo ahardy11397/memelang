@@ -32,6 +32,7 @@ from memelang.ir.schema import (
     IsDigitExpr,
     IsLetterExpr,
     IsLowerExpr,
+    IsTerminalExpr,
     IsUpperExpr,
     ListFilesExpr,
     ListIndexExpr,
@@ -59,6 +60,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadKeyExpr,
     ReadLineOptExpr,
     RecordDefStmt,
     RecordFieldExpr,
@@ -81,6 +83,7 @@ from memelang.ir.schema import (
     StringSplitExpr,
     StringTrimExpr,
     StringUpperExpr,
+    TerminalSizeExpr,
     TryChangeDirExpr,
     UnaryOpExpr,
     VarDeclStmt,
@@ -234,6 +237,8 @@ def _collect_builtin_names_from_type(meme_type: str, used: set[str]) -> None:
 def _scan_expr_builtin_records(expr: IRExpr, used: set[str]) -> None:
     if isinstance(expr, RunCommandExpr):
         used.add("ProcessResult")
+    elif isinstance(expr, TerminalSizeExpr):
+        used.add("TerminalSize")
     elif isinstance(expr, ListLiteralExpr):
         _collect_builtin_names_from_type(expr.element_type, used)
     elif isinstance(expr, MapLiteralExpr):
@@ -347,6 +352,12 @@ class BaseGen:
         if isinstance(expr, ReadLineOptExpr):
             if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
                 return "String"
+            return "Optional<String>"
+        if isinstance(expr, IsTerminalExpr):
+            return "Bool"
+        if isinstance(expr, TerminalSizeExpr):
+            return "Optional<TerminalSize>"
+        if isinstance(expr, ReadKeyExpr):
             return "Optional<String>"
         if isinstance(expr, StringSplitExpr):
             return "List<String>"

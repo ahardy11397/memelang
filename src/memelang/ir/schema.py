@@ -17,6 +17,10 @@ BUILTIN_RECORDS: dict[str, tuple[tuple[str, str], ...]] = {
         ("stdout", "String"),
         ("stderr", "String"),
     ),
+    "TerminalSize": (
+        ("rows", "Int"),
+        ("cols", "Int"),
+    ),
 }
 
 # Scope guard (Phase 2 Task 16): Bitwise and shift operators (`&`, `|`, `^`, `<<`, `>>`)
@@ -469,6 +473,19 @@ class ReadLineOptExpr(IRNode):
     default_val: IRExpr | None = None
 
 
+class IsTerminalExpr(IRNode):
+    expr_type: Literal["is_terminal"] = "is_terminal"
+
+
+class TerminalSizeExpr(IRNode):
+    expr_type: Literal["terminal_size"] = "terminal_size"
+
+
+class ReadKeyExpr(IRNode):
+    expr_type: Literal["read_key"] = "read_key"
+    timeout_ms: IRExpr | None = None
+
+
 IRExpr = Annotated[
     LiteralExpr
     | ListLiteralExpr
@@ -534,7 +551,10 @@ IRExpr = Annotated[
     | RunInteractiveExpr
     | CurrentDirExpr
     | TryChangeDirExpr
-    | ReadLineOptExpr,
+    | ReadLineOptExpr
+    | IsTerminalExpr
+    | TerminalSizeExpr
+    | ReadKeyExpr,
     Field(discriminator="expr_type"),
 ]
 
@@ -890,6 +910,28 @@ class SetEnvVarStmt(IRNode):
     source_line: int | None = None
 
 
+class EnterRawModeStmt(IRNode):
+    op: Literal["enter_raw_mode"] = "enter_raw_mode"
+    source_line: int | None = None
+
+
+class ExitRawModeStmt(IRNode):
+    op: Literal["exit_raw_mode"] = "exit_raw_mode"
+    source_line: int | None = None
+
+
+class PrintRawStmt(IRNode):
+    op: Literal["print_raw"] = "print_raw"
+    expressions: list[IRExpr]
+    source_line: int | None = None
+
+
+class SleepMsStmt(IRNode):
+    op: Literal["sleep_ms"] = "sleep_ms"
+    duration_ms: IRExpr
+    source_line: int | None = None
+
+
 IRStatement = Annotated[
     VarDeclStmt
     | AssignStmt
@@ -932,7 +974,11 @@ IRStatement = Annotated[
     | ImportStmt
     | CallStmt
     | ChangeDirStmt
-    | SetEnvVarStmt,
+    | SetEnvVarStmt
+    | EnterRawModeStmt
+    | ExitRawModeStmt
+    | PrintRawStmt
+    | SleepMsStmt,
     Field(discriminator="op"),
 ]
 
@@ -1045,6 +1091,9 @@ RunInteractiveExpr.model_rebuild()
 CurrentDirExpr.model_rebuild()
 TryChangeDirExpr.model_rebuild()
 ReadLineOptExpr.model_rebuild()
+IsTerminalExpr.model_rebuild()
+TerminalSizeExpr.model_rebuild()
+ReadKeyExpr.model_rebuild()
 VarDeclStmt.model_rebuild()
 AssignStmt.model_rebuild()
 CompoundAssignStmt.model_rebuild()
@@ -1087,6 +1136,10 @@ ImportStmt.model_rebuild()
 CallStmt.model_rebuild()
 ChangeDirStmt.model_rebuild()
 SetEnvVarStmt.model_rebuild()
+EnterRawModeStmt.model_rebuild()
+ExitRawModeStmt.model_rebuild()
+PrintRawStmt.model_rebuild()
+SleepMsStmt.model_rebuild()
 AmbiguityCandidate.model_rebuild()
 AmbiguityDiagnostic.model_rebuild()
 SynthesisResult.model_rebuild()

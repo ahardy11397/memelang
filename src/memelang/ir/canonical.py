@@ -25,6 +25,8 @@ from memelang.ir.schema import (
     DeleteFileStmt,
     EmptySetExpr,
     EnvVarExpr,
+    EnterRawModeStmt,
+    ExitRawModeStmt,
     ExitStmt,
     FailStmt,
     FileExistsExpr,
@@ -43,6 +45,7 @@ from memelang.ir.schema import (
     IsLetterExpr,
     IsUpperExpr,
     IsLowerExpr,
+    IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
     ListIndexExpr,
@@ -66,6 +69,7 @@ from memelang.ir.schema import (
     ParseIntExpr,
     ParseIntOrDefaultExpr,
     PrintErrorStmt,
+    PrintRawStmt,
     PrintStmt,
     ProgramIR,
     RandomIntExpr,
@@ -76,6 +80,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadKeyExpr,
     ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
@@ -91,6 +96,7 @@ from memelang.ir.schema import (
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
+    SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
@@ -106,6 +112,7 @@ from memelang.ir.schema import (
     StringTrimExpr,
     StringUpperExpr,
     SwitchStmt,
+    TerminalSizeExpr,
     TestBlockStmt,
     TryChangeDirExpr,
     UnaryOpExpr,
@@ -427,6 +434,17 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
             res = f"read line or else {format_expr(expr.default_val, 4)}"
         return f"({res})" if parent_prec > 3 else res
 
+    if isinstance(expr, IsTerminalExpr):
+        return "is terminal"
+
+    if isinstance(expr, TerminalSizeExpr):
+        return "terminal size"
+
+    if isinstance(expr, ReadKeyExpr):
+        if expr.timeout_ms is None:
+            return "read key"
+        return f"read key within {format_expr(expr.timeout_ms)} milliseconds"
+
     raise TypeError(f"Unsupported expression node: {type(expr)!r}")
 
 
@@ -627,6 +645,19 @@ def _format_stmt(stmt: IRStatement, indent: int = 0) -> list[str]:
 
     if isinstance(stmt, SetEnvVarStmt):
         return [f"{pad}set environment variable {format_expr(stmt.var_name)} to {format_expr(stmt.value)}"]
+
+    if isinstance(stmt, EnterRawModeStmt):
+        return [f"{pad}enter raw mode"]
+
+    if isinstance(stmt, ExitRawModeStmt):
+        return [f"{pad}exit raw mode"]
+
+    if isinstance(stmt, PrintRawStmt):
+        exprs = ", ".join(format_expr(e) for e in stmt.expressions)
+        return [f"{pad}print without newline {exprs}"]
+
+    if isinstance(stmt, SleepMsStmt):
+        return [f"{pad}sleep {format_expr(stmt.duration_ms)} milliseconds"]
 
     if isinstance(stmt, ImportStmt):
         return [f"{pad}use {stmt.module}"]

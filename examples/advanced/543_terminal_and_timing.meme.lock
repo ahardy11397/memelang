@@ -1,0 +1,813 @@
+{
+  "lockfile_version": 1,
+  "entries": {
+    "examples/advanced/543_terminal_and_timing.meme": {
+      "source_sha256": "d16650277a1305e5e1801d0da956cdccc3b25f6f7391c70381b121f1119288c0",
+      "provider": "heuristic",
+      "resolutions": {},
+      "pending_ambiguities": [],
+      "draft_items": [
+        {
+          "op": "var_decl",
+          "name": "tty",
+          "var_type": "Bool",
+          "value": {
+            "expr_type": "is_terminal"
+          },
+          "source_line": 4
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "is terminal:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "tty"
+            }
+          ],
+          "source_line": 5
+        },
+        {
+          "op": "var_decl",
+          "name": "fallback",
+          "var_type": "TerminalSize",
+          "value": {
+            "expr_type": "record_literal",
+            "record_name": "TerminalSize",
+            "fields": [
+              {
+                "name": "rows",
+                "value": {
+                  "expr_type": "literal",
+                  "value": 24,
+                  "data_type": "Int"
+                }
+              },
+              {
+                "name": "cols",
+                "value": {
+                  "expr_type": "literal",
+                  "value": 80,
+                  "data_type": "Int"
+                }
+              }
+            ]
+          },
+          "source_line": 8
+        },
+        {
+          "op": "var_decl",
+          "name": "sz",
+          "var_type": "TerminalSize",
+          "value": {
+            "expr_type": "optional_unwrap_or_default",
+            "target": {
+              "expr_type": "terminal_size"
+            },
+            "default_val": {
+              "expr_type": "var_ref",
+              "name": "fallback"
+            }
+          },
+          "source_line": 9
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "rows:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "sz"
+              },
+              "field_name": "rows"
+            }
+          ],
+          "source_line": 10
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "cols:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "sz"
+              },
+              "field_name": "cols"
+            }
+          ],
+          "source_line": 11
+        },
+        {
+          "op": "enter_raw_mode",
+          "source_line": 14
+        },
+        {
+          "op": "enter_raw_mode",
+          "source_line": 15
+        },
+        {
+          "op": "exit_raw_mode",
+          "source_line": 16
+        },
+        {
+          "op": "exit_raw_mode",
+          "source_line": 17
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "raw mode ok:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "literal",
+              "value": true,
+              "data_type": "Bool"
+            }
+          ],
+          "source_line": 18
+        },
+        {
+          "op": "print_raw",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "progress:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            }
+          ],
+          "source_line": 21
+        },
+        {
+          "op": "print_raw",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": " ",
+              "data_type": "String"
+            }
+          ],
+          "source_line": 22
+        },
+        {
+          "op": "print_raw",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "of",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "literal",
+              "value": 2,
+              "data_type": "Int"
+            }
+          ],
+          "source_line": 23
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "",
+              "data_type": "String"
+            }
+          ],
+          "source_line": 24
+        },
+        {
+          "op": "var_decl",
+          "name": "esc",
+          "var_type": "String",
+          "value": {
+            "expr_type": "character_of",
+            "target": {
+              "expr_type": "literal",
+              "value": 27,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 28
+        },
+        {
+          "op": "var_decl",
+          "name": "ansi_reset",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "esc"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "[0m",
+              "data_type": "String"
+            }
+          },
+          "source_line": 29
+        },
+        {
+          "op": "if_stmt",
+          "condition": {
+            "expr_type": "var_ref",
+            "name": "tty"
+          },
+          "then_body": [
+            {
+              "op": "print_raw",
+              "expressions": [
+                {
+                  "expr_type": "var_ref",
+                  "name": "ansi_reset"
+                }
+              ],
+              "source_line": 31
+            }
+          ],
+          "else_body": [],
+          "source_line": 30
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "ansi reset len:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "string_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "ansi_reset"
+              }
+            }
+          ],
+          "source_line": 32
+        },
+        {
+          "op": "sleep_ms",
+          "duration_ms": {
+            "expr_type": "literal",
+            "value": 0,
+            "data_type": "Int"
+          },
+          "source_line": 35
+        },
+        {
+          "op": "sleep_ms",
+          "duration_ms": {
+            "expr_type": "literal",
+            "value": -5,
+            "data_type": "Int"
+          },
+          "source_line": 36
+        },
+        {
+          "op": "sleep_ms",
+          "duration_ms": {
+            "expr_type": "literal",
+            "value": 1,
+            "data_type": "Int"
+          },
+          "source_line": 37
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "sleep ok:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "literal",
+              "value": true,
+              "data_type": "Bool"
+            }
+          ],
+          "source_line": 38
+        },
+        {
+          "op": "var_decl",
+          "name": "key_name",
+          "var_type": "String",
+          "value": {
+            "expr_type": "optional_unwrap_or_default",
+            "target": {
+              "expr_type": "read_key",
+              "timeout_ms": {
+                "expr_type": "literal",
+                "value": 5,
+                "data_type": "Int"
+              }
+            },
+            "default_val": {
+              "expr_type": "literal",
+              "value": "none",
+              "data_type": "String"
+            }
+          },
+          "source_line": 41
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "key:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "key_name"
+            }
+          ],
+          "source_line": 42
+        },
+        {
+          "op": "if_stmt",
+          "condition": {
+            "expr_type": "var_ref",
+            "name": "tty"
+          },
+          "then_body": [
+            {
+              "op": "enter_raw_mode",
+              "source_line": 46
+            },
+            {
+              "op": "var_decl",
+              "name": "next_key",
+              "var_type": "Optional<String>",
+              "value": {
+                "expr_type": "read_key",
+                "timeout_ms": {
+                  "expr_type": "literal",
+                  "value": 10,
+                  "data_type": "Int"
+                }
+              },
+              "source_line": 47
+            },
+            {
+              "op": "print_stmt",
+              "expressions": [
+                {
+                  "expr_type": "literal",
+                  "value": "next key present:",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "optional_is_nothing",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "next_key"
+                  },
+                  "negated": true
+                }
+              ],
+              "source_line": 48
+            },
+            {
+              "op": "exit_raw_mode",
+              "source_line": 49
+            }
+          ],
+          "else_body": [],
+          "source_line": 45
+        }
+      ],
+      "canonical_meme": "define tty: Bool as is terminal\nprint \"is terminal:\", tty\ndefine fallback: TerminalSize as TerminalSize(rows=24, cols=80)\ndefine sz: TerminalSize as value of terminal size or else fallback\nprint \"rows:\", sz.rows\nprint \"cols:\", sz.cols\nenter raw mode\nenter raw mode\nexit raw mode\nexit raw mode\nprint \"raw mode ok:\", true\nprint without newline \"progress:\", 1\nprint without newline \" \"\nprint without newline \"of\", 2\nprint \"\"\ndefine esc: String as character of 27\ndefine ansi_reset: String as esc + \"[0m\"\nif tty:\n    print without newline ansi_reset\nprint \"ansi reset len:\", length of string ansi_reset\nsleep 0 milliseconds\nsleep -5 milliseconds\nsleep 1 milliseconds\nprint \"sleep ok:\", true\ndefine key_name: String as value of read key within 5 milliseconds or else \"none\"\nprint \"key:\", key_name\nif tty:\n    enter raw mode\n    define next_key: Optional<String> as read key within 10 milliseconds\n    print \"next key present:\", next_key is not nothing\n    exit raw mode",
+      "ir": {
+        "statements": [
+          {
+            "op": "var_decl",
+            "name": "tty",
+            "var_type": "Bool",
+            "value": {
+              "expr_type": "is_terminal"
+            },
+            "source_line": 4
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "is terminal:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "tty"
+              }
+            ],
+            "source_line": 5
+          },
+          {
+            "op": "var_decl",
+            "name": "fallback",
+            "var_type": "TerminalSize",
+            "value": {
+              "expr_type": "record_literal",
+              "record_name": "TerminalSize",
+              "fields": [
+                {
+                  "name": "rows",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": 24,
+                    "data_type": "Int"
+                  }
+                },
+                {
+                  "name": "cols",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": 80,
+                    "data_type": "Int"
+                  }
+                }
+              ]
+            },
+            "source_line": 8
+          },
+          {
+            "op": "var_decl",
+            "name": "sz",
+            "var_type": "TerminalSize",
+            "value": {
+              "expr_type": "optional_unwrap_or_default",
+              "target": {
+                "expr_type": "terminal_size"
+              },
+              "default_val": {
+                "expr_type": "var_ref",
+                "name": "fallback"
+              }
+            },
+            "source_line": 9
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "rows:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "sz"
+                },
+                "field_name": "rows"
+              }
+            ],
+            "source_line": 10
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "cols:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "sz"
+                },
+                "field_name": "cols"
+              }
+            ],
+            "source_line": 11
+          },
+          {
+            "op": "enter_raw_mode",
+            "source_line": 14
+          },
+          {
+            "op": "enter_raw_mode",
+            "source_line": 15
+          },
+          {
+            "op": "exit_raw_mode",
+            "source_line": 16
+          },
+          {
+            "op": "exit_raw_mode",
+            "source_line": 17
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "raw mode ok:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "literal",
+                "value": true,
+                "data_type": "Bool"
+              }
+            ],
+            "source_line": 18
+          },
+          {
+            "op": "print_raw",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "progress:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "literal",
+                "value": 1,
+                "data_type": "Int"
+              }
+            ],
+            "source_line": 21
+          },
+          {
+            "op": "print_raw",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": " ",
+                "data_type": "String"
+              }
+            ],
+            "source_line": 22
+          },
+          {
+            "op": "print_raw",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "of",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "literal",
+                "value": 2,
+                "data_type": "Int"
+              }
+            ],
+            "source_line": 23
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "",
+                "data_type": "String"
+              }
+            ],
+            "source_line": 24
+          },
+          {
+            "op": "var_decl",
+            "name": "esc",
+            "var_type": "String",
+            "value": {
+              "expr_type": "character_of",
+              "target": {
+                "expr_type": "literal",
+                "value": 27,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 28
+          },
+          {
+            "op": "var_decl",
+            "name": "ansi_reset",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "esc"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "[0m",
+                "data_type": "String"
+              }
+            },
+            "source_line": 29
+          },
+          {
+            "op": "if_stmt",
+            "condition": {
+              "expr_type": "var_ref",
+              "name": "tty"
+            },
+            "then_body": [
+              {
+                "op": "print_raw",
+                "expressions": [
+                  {
+                    "expr_type": "var_ref",
+                    "name": "ansi_reset"
+                  }
+                ],
+                "source_line": 31
+              }
+            ],
+            "else_body": [],
+            "source_line": 30
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "ansi reset len:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "string_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "ansi_reset"
+                }
+              }
+            ],
+            "source_line": 32
+          },
+          {
+            "op": "sleep_ms",
+            "duration_ms": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            },
+            "source_line": 35
+          },
+          {
+            "op": "sleep_ms",
+            "duration_ms": {
+              "expr_type": "literal",
+              "value": -5,
+              "data_type": "Int"
+            },
+            "source_line": 36
+          },
+          {
+            "op": "sleep_ms",
+            "duration_ms": {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            },
+            "source_line": 37
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "sleep ok:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "literal",
+                "value": true,
+                "data_type": "Bool"
+              }
+            ],
+            "source_line": 38
+          },
+          {
+            "op": "var_decl",
+            "name": "key_name",
+            "var_type": "String",
+            "value": {
+              "expr_type": "optional_unwrap_or_default",
+              "target": {
+                "expr_type": "read_key",
+                "timeout_ms": {
+                  "expr_type": "literal",
+                  "value": 5,
+                  "data_type": "Int"
+                }
+              },
+              "default_val": {
+                "expr_type": "literal",
+                "value": "none",
+                "data_type": "String"
+              }
+            },
+            "source_line": 41
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "key:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "key_name"
+              }
+            ],
+            "source_line": 42
+          },
+          {
+            "op": "if_stmt",
+            "condition": {
+              "expr_type": "var_ref",
+              "name": "tty"
+            },
+            "then_body": [
+              {
+                "op": "enter_raw_mode",
+                "source_line": 46
+              },
+              {
+                "op": "var_decl",
+                "name": "next_key",
+                "var_type": "Optional<String>",
+                "value": {
+                  "expr_type": "read_key",
+                  "timeout_ms": {
+                    "expr_type": "literal",
+                    "value": 10,
+                    "data_type": "Int"
+                  }
+                },
+                "source_line": 47
+              },
+              {
+                "op": "print_stmt",
+                "expressions": [
+                  {
+                    "expr_type": "literal",
+                    "value": "next key present:",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "optional_is_nothing",
+                    "target": {
+                      "expr_type": "var_ref",
+                      "name": "next_key"
+                    },
+                    "negated": true
+                  }
+                ],
+                "source_line": 48
+              },
+              {
+                "op": "exit_raw_mode",
+                "source_line": 49
+              }
+            ],
+            "else_body": [],
+            "source_line": 45
+          }
+        ],
+        "imported_definitions": [],
+        "module_files": {}
+      },
+      "module_files": {}
+    }
+  }
+}

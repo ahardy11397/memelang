@@ -1179,6 +1179,131 @@ define line_opt: Optional<String> as read line or else nothing
 
 ---
 
+## 11n. Terminal Control, Key Input & Timing
+
+Build interactive terminal UIs, progress displays, and bounded polling loops
+using raw TTY mode, terminal dimensions, canonical key decoding, non-newline
+flushed output, and `EINTR`-safe millisecond sleep:
+
+```meme
+define tty: Bool as is terminal
+define sz: TerminalSize as terminal size or else TerminalSize(rows=24, cols=80)
+print "size:", sz.rows, sz.cols
+
+enter raw mode
+print without newline "progress:", 1, "/", 2
+print ""
+sleep 25 milliseconds
+define key: String as read key within 50 milliseconds or else "none"
+print "key:", key
+exit raw mode
+```
+
+### Built-in `TerminalSize` Record
+- `TerminalSize` has fields `rows: Int`, `cols: Int`.
+- Always available without declaration (including `Optional<TerminalSize>`,
+  `List<TerminalSize>`, `Map<String, TerminalSize>`, record fields, and
+  function parameters/returns).
+- Redefining `record TerminalSize:` is rejected statically with
+  `cannot redefine built-in record TerminalSize`.
+- Backends emit `TerminalSize` lazily only when `TerminalSize` or
+  `terminal size` is referenced in the program.
+
+### Static Rules & Parity Semantics
+- **`enter raw mode`** (statement): safe, idempotent no-op when stdin (`fd 0`)
+  is not a TTY. On first activation saves the original POSIX `termios` state,
+  disables `BRKINT | ICRNL | INPCK | ISTRIP | IXON` and
+  `ECHO | ICANON | IEXTEN | ISIG`, enables `CS8`, sets `VMIN = 1`, `VTIME = 0`,
+  and leaves `c_oflag` untouched so `OPOST`/`ONLCR` remain active (preventing
+  staircased error or `print` output). Registers an automatic exit-restore
+  hook (`atexit` in C/C++/Python/Rust, exit-wrapped `os.Exit` + return restore
+  in Go, `process.on("exit", ...)` in Node/TS) so `fail with`, `exit with code`,
+  assertions, and runtime errors never leave the terminal stuck in raw mode.
+  Automatic exit restoration runs on normal exit, `exit with code`, `fail with`,
+  assertions, and runtime errors/panics (`atexit`/terminate/`defer`/
+  `process.on("exit")`); uncatchable kills (`SIGKILL`) and external termination
+  signals (`SIGTERM`/`SIGHUP`) do not run exit hooks.
+  The Node.js/TypeScript backend delegates `enter raw mode` and `exit raw mode`
+  to `process.stdin.setRawMode(true/false)` (libuv) with `process.on("exit", ...)`
+  restoration rather than calling POSIX `tcsetattr(..., TCSAFLUSH, ...)` directly.
+- **`exit raw mode`** (statement): safe, idempotent no-op when raw mode is not
+  active; otherwise restores the saved `termios` via `TCSAFLUSH` and clears the
+  active flag.
+- **`is terminal`** (→ `Bool`): returns `true` iff **both** stdin and stdout are
+  interactive TTYs (`isatty(0) && isatty(1)`).
+- **`terminal size`** (→ `Optional<TerminalSize>`): queries `TIOCGWINSZ` on
+  stdout first, falling back to stdin. Returns `optional TerminalSize(rows, cols)`
+  iff `rows > 0` and `cols > 0`; otherwise returns `nothing`.
+- **`read key`** / **`read key within <ms> milliseconds`** (`timeout_ms: Int`
+  when present → `Optional<String>`): reads one key or escape sequence from
+  unbuffered stdin (`fd 0`) using a monotonic deadline (`EINTR`-safe). Bare
+  `read key` blocks until a byte arrives or EOF; negative `<ms>` clamps to `0`
+  (instant non-blocking poll). Returns `nothing` on EOF or timeout before the
+  first byte. Avoid interleaving buffered `read line` with unbuffered `read key`
+  on pipes. After `ESC` (`0x1b`), polls up to `25 ms` per follow-up byte and
+  caps CSI/SS3 reads at **16 bytes** after `ESC` so malformed input cannot hang
+  or allocate unboundedly.
+- **`print without newline <e1>, <e2>, ...`** (statement, requires at least one
+  non-`Void` expression): formats each expression identically to `print`
+  (single ASCII space separator), emits no trailing `\n`, and flushes stdout
+  immediately. Combine with `character of 27` for plain ANSI color/control
+  strings.
+- **`sleep <ms> milliseconds`** (statement, `duration_ms: Int`): `<= 0` is an
+  immediate no-op; positive durations sleep with `EINTR` retry across all
+  targets.
+
+### Canonical Key Names (`read key` / `read key within <ms> milliseconds`)
+
+| Input Bytes | Returned String |
+|---|---|
+| `0x0d` (`\r`), `0x0a` (`\n`) | `"enter"` |
+| `0x09` (`\t`) | `"tab"` |
+| `0x7f`, `0x08` (`\b`) | `"backspace"` |
+| `0x00` | `"ctrl+space"` |
+| `0x01..0x1a` (excluding `0x08`, `0x09`, `0x0a`, `0x0d`) | `"ctrl+a"` .. `"ctrl+z"` |
+| `0x1b` alone (no byte within 25 ms) | `"escape"` |
+| `ESC [ A` / `ESC O A` | `"up"` |
+| `ESC [ B` / `ESC O B` | `"down"` |
+| `ESC [ C` / `ESC O C` | `"right"` |
+| `ESC [ D` / `ESC O D` | `"left"` |
+| `ESC [ H` / `ESC O H` / `ESC [ 1 ~` / `ESC [ 7 ~` | `"home"` |
+| `ESC [ F` / `ESC O F` / `ESC [ 4 ~` / `ESC [ 8 ~` | `"end"` |
+| `ESC [ 2 ~` | `"insert"` |
+| `ESC [ 3 ~` | `"delete"` |
+| `ESC [ 5 ~` | `"page_up"` |
+| `ESC [ 6 ~` | `"page_down"` |
+| `ESC [ Z` | `"shift+tab"` |
+| `ESC O P` / `ESC [ 1 1 ~` | `"f1"` |
+| `ESC O Q` / `ESC [ 1 2 ~` | `"f2"` |
+| `ESC O R` / `ESC [ 1 3 ~` | `"f3"` |
+| `ESC O S` / `ESC [ 1 4 ~` | `"f4"` |
+| `ESC [ 1 5 ~` | `"f5"` |
+| `ESC [ 1 7 ~` | `"f6"` |
+| `ESC [ 1 8 ~` | `"f7"` |
+| `ESC [ 1 9 ~` | `"f8"` |
+| `ESC [ 2 0 ~` | `"f9"` |
+| `ESC [ 2 1 ~` | `"f10"` |
+| `ESC [ 2 3 ~` | `"f11"` |
+| `ESC [ 2 4 ~` | `"f12"` |
+| `ESC` + printable ASCII `0x20..0x7e` (including lone `ESC [` -> `"alt+["`, lone `ESC O` -> `"alt+O"`) | `"alt+<ch>"` |
+| Printable ASCII `0x20..0x7e` | 1-char string (`"a"`, `" "`, `"~"`, etc.) |
+| Valid UTF-8 sequence (overlongs, surrogates, `> U+10FFFF` rejected) | decoded UTF-8 character string |
+| Any other / invalid / truncated / >16-byte CSI sequence | `"unknown"` |
+
+### Disambiguation Notes
+- `enter` and `sleep` are **not** reserved keywords — variables or functions
+  named `enter` or `sleep` remain valid identifiers.
+- `print without newline` is distinct from `print`, avoiding collisions with
+  variables named `raw`.
+- `exit raw mode` is matched before `exit with code <expr>`.
+- `is terminal` is matched before `is digit` / `is upper` / `is lower` /
+  `is letter`; `terminal size` does not shadow variables named `terminal` or
+  `size`.
+- `read key within <ms> milliseconds` scans for `milliseconds` at paren/bracket
+  depth 0 so arithmetic expressions and trailing `or else` parse cleanly.
+
+---
+
 ## 12. CLI Cheat Sheet
 
 **Native driver** (the shipped compiler — Canonical Structured English):
@@ -1373,6 +1498,12 @@ the `heuristic` provider or an LLM provider).
 | Current working directory | `current directory` *(returns `String`)* | **native** |
 | Change directory | `change directory <path>` *(exits 1)* / `try change directory <path>` *(returns `Bool`)* | **native** |
 | Read stdin line (EOF-aware) | `read line or else nothing` / `read line or else <default>` | **native** |
+| Raw TTY mode | `enter raw mode` / `exit raw mode` | **native** *(Wave S2)* |
+| TTY detection | `is terminal` *(returns `Bool`)* | **native** *(Wave S2)* |
+| Terminal dimensions | `terminal size` *(returns `Optional<TerminalSize>`)* | **native** *(Wave S2)* |
+| Key input (decoded) | `read key` / `read key within <ms> milliseconds` *(returns `Optional<String>`)* | **native** *(Wave S2)* |
+| Non-newline flushed print | `print without newline <e1>, <e2>, ...` | **native** *(Wave S2)* |
+| Millisecond sleep | `sleep <ms> milliseconds` | **native** *(Wave S2)* |
 | Define empty set | `define s as empty set of <T>` / `define s: Set<T> as empty Set<T>` | **native** |
 | Add to set / membership / length | `add <item> to set s` / `s contains <item>` / `length of s` | **native** |
 | Remove from set | `remove <item> from set s` | **native** |

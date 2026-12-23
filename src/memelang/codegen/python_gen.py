@@ -35,7 +35,9 @@ from memelang.ir.schema import (
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptySetExpr,
+    EnterRawModeStmt,
     EnvVarExpr,
+    ExitRawModeStmt,
     ExitStmt,
     FailStmt,
     FileExistsExpr,
@@ -54,6 +56,7 @@ from memelang.ir.schema import (
     IsLetterExpr,
     IsUpperExpr,
     IsLowerExpr,
+    IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
     ListIndexExpr,
@@ -78,6 +81,7 @@ from memelang.ir.schema import (
     ParseIntExpr,
     ParseIntOrDefaultExpr,
     PrintErrorStmt,
+    PrintRawStmt,
     PrintStmt,
     ProgramIR,
     RandomIntExpr,
@@ -88,6 +92,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadKeyExpr,
     ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
@@ -103,6 +108,7 @@ from memelang.ir.schema import (
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
+    SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
@@ -119,6 +125,7 @@ from memelang.ir.schema import (
     StringUpperExpr,
     SwitchCase,
     SwitchStmt,
+    TerminalSizeExpr,
     TestBlockStmt,
     TryChangeDirExpr,
     UnaryOpExpr,
@@ -170,6 +177,11 @@ class _PyGen(BaseGen):
         self.uses_change_dir = False
         self.uses_set_env_var = False
         self.uses_read_line_opt = False
+        self.uses_raw_mode = False
+        self.uses_is_terminal = False
+        self.uses_terminal_size = False
+        self.uses_read_key = False
+        self.uses_sleep_ms = False
         self.json_records_read: set[str] = set()
         self.json_record_lists_read: set[str] = set()
         self.json_records_write: set[str] = set()
@@ -501,6 +513,20 @@ class _PyGen(BaseGen):
             call = f"_meme_read_line_opt({repr(expr.prompt)})"
             return self._emit_opt_or_else(call, expr.default_val, scope)
 
+        if isinstance(expr, IsTerminalExpr):
+            self.uses_is_terminal = True
+            return "_meme_is_terminal()"
+
+        if isinstance(expr, TerminalSizeExpr):
+            self.uses_terminal_size = True
+            return "_meme_terminal_size()"
+
+        if isinstance(expr, ReadKeyExpr):
+            self.uses_read_key = True
+            if expr.timeout_ms is None:
+                return "_meme_read_key(None)"
+            return f"_meme_read_key({self.gen_expr(expr.timeout_ms, scope)})"
+
         raise TypeError(f"Unsupported IRExpr: {type(expr)!r}")
 
     def gen_stmt(
@@ -608,6 +634,22 @@ class _PyGen(BaseGen):
             self.uses_stderr = True
             parts = ", ".join(f"_meme_fmt({self.gen_expr(e, scope)})" for e in stmt.expressions)
             return [f"{pad}_meme_builtins.print({parts}, file=_meme_sys.stderr)"]
+
+        if isinstance(stmt, PrintRawStmt):
+            parts = ", ".join(f"_meme_fmt({self.gen_expr(e, scope)})" for e in stmt.expressions)
+            return [f"{pad}_meme_builtins.print({parts}, end='', flush=True)"]
+
+        if isinstance(stmt, EnterRawModeStmt):
+            self.uses_raw_mode = True
+            return [f"{pad}_meme_enter_raw_mode()"]
+
+        if isinstance(stmt, ExitRawModeStmt):
+            self.uses_raw_mode = True
+            return [f"{pad}_meme_exit_raw_mode()"]
+
+        if isinstance(stmt, SleepMsStmt):
+            self.uses_sleep_ms = True
+            return [f"{pad}_meme_sleep_ms({self.gen_expr(stmt.duration_ms, scope)})"]
 
         if isinstance(stmt, IfStmt):
             lines = [f"{pad}if {self.gen_expr(stmt.condition, scope)}:"]
@@ -1148,7 +1190,7 @@ def generate_python(ir: ProgramIR) -> str:
         header.append("from dataclasses import dataclass as _meme_dataclass")
     if gen.uses_json_io:
         header.append("import json as _meme_json")
-    if gen.uses_json_io or gen.uses_file_io or gen.uses_input or gen.uses_env or gen.uses_current_dir or gen.uses_change_dir or gen.uses_set_env_var or gen.uses_read_line_opt or gen.uses_run_interactive:
+    if gen.uses_json_io or gen.uses_file_io or gen.uses_input or gen.uses_env or gen.uses_current_dir or gen.uses_change_dir or gen.uses_set_env_var or gen.uses_read_line_opt or gen.uses_run_interactive or gen.uses_raw_mode or gen.uses_is_terminal or gen.uses_terminal_size or gen.uses_read_key:
         header.append("import os as _meme_os")
     if gen.uses_json_io or gen.uses_file_io or gen.uses_argv or gen.uses_assert or gen.uses_stderr or gen.uses_read_line_opt or gen.uses_input or gen.uses_run_interactive:
         header.append("import sys as _meme_sys")
@@ -1165,8 +1207,18 @@ def generate_python(ir: ProgramIR) -> str:
         header.append("import math as _meme_math")
     if gen.uses_random:
         header.append("import random as _meme_random")
-    if gen.uses_time:
+    if gen.uses_time or gen.uses_read_key or gen.uses_sleep_ms:
         header.append("import time as _meme_time")
+    if gen.uses_raw_mode or gen.uses_terminal_size:
+        header.append("import termios as _meme_termios")
+    if gen.uses_raw_mode:
+        header.append("import atexit as _meme_atexit")
+    if gen.uses_terminal_size:
+        header.append("import fcntl as _meme_fcntl")
+        header.append("import struct as _meme_struct")
+    if gen.uses_read_key:
+        header.append("import select as _meme_select")
+        header.append("import errno as _meme_errno")
     if gen.uses_sha256:
         header.append("import hashlib as _meme_hashlib")
     header.append("")
@@ -1946,6 +1998,230 @@ def generate_python(ir: ProgramIR) -> str:
     )
     if record_lines:
         header.extend(record_lines)
+    if gen.uses_raw_mode:
+        header.extend(
+            [
+                "_meme_raw_mode_active = False",
+                "_meme_orig_termios = None",
+                "_meme_raw_atexit_registered = False",
+                "",
+                "def _meme_exit_raw_mode() -> None:",
+                "    global _meme_raw_mode_active",
+                "    if not _meme_raw_mode_active:",
+                "        return",
+                "    _meme_raw_mode_active = False",
+                "    if _meme_orig_termios is not None:",
+                "        try:",
+                "            if _meme_os.isatty(0):",
+                "                _meme_termios.tcsetattr(0, _meme_termios.TCSAFLUSH, _meme_orig_termios)",
+                "        except (_meme_builtins.OSError, _meme_termios.error):",
+                "            pass",
+                "",
+                "def _meme_enter_raw_mode() -> None:",
+                "    global _meme_raw_mode_active, _meme_orig_termios, _meme_raw_atexit_registered",
+                "    if _meme_raw_mode_active:",
+                "        return",
+                "    if not _meme_os.isatty(0):",
+                "        return",
+                "    try:",
+                "        _orig = _meme_termios.tcgetattr(0)",
+                "        _raw = [_orig[0], _orig[1], _orig[2], _orig[3], _orig[4], _orig[5], _meme_builtins.list(_orig[6])]",
+                "        _raw[0] &= ~(_meme_termios.BRKINT | _meme_termios.ICRNL | _meme_termios.INPCK | _meme_termios.ISTRIP | _meme_termios.IXON)",
+                "        _raw[2] |= _meme_termios.CS8",
+                "        _raw[3] &= ~(_meme_termios.ECHO | _meme_termios.ICANON | _meme_termios.IEXTEN | _meme_termios.ISIG)",
+                "        _raw[6][_meme_termios.VMIN] = 1",
+                "        _raw[6][_meme_termios.VTIME] = 0",
+                "        _meme_termios.tcsetattr(0, _meme_termios.TCSAFLUSH, _raw)",
+                "        _meme_orig_termios = _orig",
+                "        _meme_raw_mode_active = True",
+                "        if not _meme_raw_atexit_registered:",
+                "            _meme_atexit.register(_meme_exit_raw_mode)",
+                "            _meme_raw_atexit_registered = True",
+                "    except (_meme_builtins.OSError, _meme_termios.error):",
+                "        pass",
+                "",
+            ]
+        )
+    if gen.uses_is_terminal:
+        header.extend(
+            [
+                "def _meme_is_terminal() -> bool:",
+                "    try:",
+                "        return _meme_os.isatty(0) and _meme_os.isatty(1)",
+                "    except _meme_builtins.OSError:",
+                "        return False",
+                "",
+            ]
+        )
+    if gen.uses_terminal_size:
+        header.extend(
+            [
+                "def _meme_terminal_size():",
+                "    for _fd in (1, 0):",
+                "        try:",
+                "            if not _meme_os.isatty(_fd):",
+                "                continue",
+                "            _buf = _meme_fcntl.ioctl(_fd, _meme_termios.TIOCGWINSZ, b'\\x00' * 8)",
+                "            _rows, _cols, _, _ = _meme_struct.unpack('HHHH', _buf)",
+                "            if _rows > 0 and _cols > 0:",
+                "                return TerminalSize(rows=_rows, cols=_cols)",
+                "        except _meme_builtins.OSError:",
+                "            continue",
+                "    return None",
+                "",
+            ]
+        )
+    if gen.uses_read_key:
+        header.extend(
+            [
+                "_MEME_CSI_KEYS = {",
+                "    b'[A': 'up', b'[B': 'down', b'[C': 'right', b'[D': 'left',",
+                "    b'[H': 'home', b'[1~': 'home', b'[7~': 'home',",
+                "    b'[F': 'end', b'[4~': 'end', b'[8~': 'end',",
+                "    b'[2~': 'insert', b'[3~': 'delete',",
+                "    b'[5~': 'page_up', b'[6~': 'page_down',",
+                "    b'[Z': 'shift+tab',",
+                "    b'[11~': 'f1', b'[12~': 'f2', b'[13~': 'f3', b'[14~': 'f4',",
+                "    b'[15~': 'f5', b'[17~': 'f6', b'[18~': 'f7', b'[19~': 'f8',",
+                "    b'[20~': 'f9', b'[21~': 'f10', b'[23~': 'f11', b'[24~': 'f12',",
+                "}",
+                "_MEME_SS3_KEYS = {",
+                "    65: 'up', 66: 'down', 67: 'right', 68: 'left',",
+                "    72: 'home', 70: 'end',",
+                "    80: 'f1', 81: 'f2', 82: 'f3', 83: 'f4',",
+                "}",
+                "",
+                "def _meme_read_byte(timeout_ms):",
+                "    if timeout_ms is None:",
+                "        _has_to = False",
+                "        _deadline = 0.0",
+                "    else:",
+                "        _has_to = True",
+                "        _ms = _meme_builtins.int(timeout_ms)",
+                "        if _ms < 0:",
+                "            _ms = 0",
+                "        _deadline = _meme_time.monotonic() + (_ms / 1000.0)",
+                "    _poller = _meme_select.poll() if _meme_builtins.hasattr(_meme_select, 'poll') else None",
+                "    if _poller is not None:",
+                "        try:",
+                "            _poller.register(0, _meme_select.POLLIN)",
+                "        except (_meme_builtins.OSError, _meme_builtins.ValueError):",
+                "            return None",
+                "    while True:",
+                "        if _has_to:",
+                "            _rem = _deadline - _meme_time.monotonic()",
+                "            _wait_s = 0.0 if _rem <= 0.0 else _rem",
+                "        else:",
+                "            _wait_s = None",
+                "        try:",
+                "            if _poller is not None:",
+                "                _wait_ms = -1 if _wait_s is None else (2147483647 if _wait_s >= 2147483.647 else _meme_builtins.min(2147483647, _meme_builtins.int(_wait_s * 1000.0 + 0.999999)))",
+                "                _evs = _poller.poll(_wait_ms)",
+                "                if not _evs:",
+                "                    if _has_to and _meme_time.monotonic() < _deadline:",
+                "                        continue",
+                "                    return None",
+                "            else:",
+                "                _sel_s = None if _wait_s is None else _meme_builtins.min(_wait_s, 2147483.647)",
+                "                _r, _, _ = _meme_select.select([0], [], [], _sel_s)",
+                "                if not _r:",
+                "                    if _has_to and _meme_time.monotonic() < _deadline:",
+                "                        continue",
+                "                    return None",
+                "            _ch = _meme_os.read(0, 1)",
+                "        except _meme_builtins.OSError as _e:",
+                "            if _e.errno in (_meme_errno.EINTR, _meme_errno.EAGAIN, _meme_errno.EWOULDBLOCK):",
+                "                if _has_to and _meme_time.monotonic() >= _deadline:",
+                "                    return None",
+                "                continue",
+                "            return None",
+                "        except _meme_builtins.ValueError:",
+                "            return None",
+                "        if not _ch:",
+                "            return None",
+                "        return _ch[0]",
+                "",
+                "def _meme_read_key(timeout_ms):",
+                "    _b0 = _meme_read_byte(timeout_ms)",
+                "    if _b0 is None:",
+                "        return None",
+                "    if _b0 in (0x0D, 0x0A):",
+                "        return 'enter'",
+                "    if _b0 == 0x09:",
+                "        return 'tab'",
+                "    if _b0 in (0x7F, 0x08):",
+                "        return 'backspace'",
+                "    if _b0 == 0x00:",
+                "        return 'ctrl+space'",
+                "    if 0x01 <= _b0 <= 0x1A:",
+                "        return 'ctrl+' + _meme_builtins.chr(_b0 + 0x60)",
+                "    if _b0 == 0x1B:",
+                "        _b1 = _meme_read_byte(25)",
+                "        if _b1 is None:",
+                "            return 'escape'",
+                "        if _b1 == 0x5B:",
+                "            _seq = _meme_builtins.bytearray([0x5B])",
+                "            while _meme_builtins.len(_seq) < 16:",
+                "                _nb = _meme_read_byte(25)",
+                "                if _nb is None:",
+                "                    break",
+                "                _seq.append(_nb)",
+                "                if 0x40 <= _nb <= 0x7E:",
+                "                    break",
+                "            if _meme_builtins.len(_seq) == 1:",
+                "                return 'alt+['",
+                "            return _MEME_CSI_KEYS.get(_meme_builtins.bytes(_seq), 'unknown')",
+                "        if _b1 == 0x4F:",
+                "            _b2 = _meme_read_byte(25)",
+                "            if _b2 is None:",
+                "                return 'alt+O'",
+                "            return _MEME_SS3_KEYS.get(_b2, 'unknown')",
+                "        if 0x20 <= _b1 <= 0x7E:",
+                "            return 'alt+' + _meme_builtins.chr(_b1)",
+                "        return 'unknown'",
+                "    if 0x20 <= _b0 <= 0x7E:",
+                "        return _meme_builtins.chr(_b0)",
+                "    if 0xC2 <= _b0 <= 0xF4:",
+                "        if _b0 <= 0xDF:",
+                "            _need = 2",
+                "        elif _b0 <= 0xEF:",
+                "            _need = 3",
+                "        else:",
+                "            _need = 4",
+                "        _bs = _meme_builtins.bytearray([_b0])",
+                "        for _ in _meme_builtins.range(_need - 1):",
+                "            _nb = _meme_read_byte(25)",
+                "            if _nb is None or (_nb & 0xC0) != 0x80:",
+                "                return 'unknown'",
+                "            _bs.append(_nb)",
+                "        if _need == 2:",
+                "            _cp = ((_bs[0] & 0x1F) << 6) | (_bs[1] & 0x3F)",
+                "            if _cp < 0x80 or _cp > 0x7FF:",
+                "                return 'unknown'",
+                "        elif _need == 3:",
+                "            _cp = ((_bs[0] & 0x0F) << 12) | ((_bs[1] & 0x3F) << 6) | (_bs[2] & 0x3F)",
+                "            if _cp < 0x800 or _cp > 0xFFFF or (0xD800 <= _cp <= 0xDFFF):",
+                "                return 'unknown'",
+                "        else:",
+                "            _cp = ((_bs[0] & 0x07) << 18) | ((_bs[1] & 0x3F) << 12) | ((_bs[2] & 0x3F) << 6) | (_bs[3] & 0x3F)",
+                "            if _cp < 0x10000 or _cp > 0x10FFFF:",
+                "                return 'unknown'",
+                "        return _bs.decode('utf-8')",
+                "    return 'unknown'",
+                "",
+            ]
+        )
+    if gen.uses_sleep_ms:
+        header.extend(
+            [
+                "def _meme_sleep_ms(ms: int) -> None:",
+                "    _ms = _meme_builtins.int(ms)",
+                "    if _ms <= 0:",
+                "        return",
+                "    _meme_time.sleep(_ms / 1000.0)",
+                "",
+            ]
+        )
     header.append("def main() -> None:")
     header.extend(body_lines)
     header.extend(["", 'if __name__ == "__main__":', "    main()", ""])

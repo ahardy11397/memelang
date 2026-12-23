@@ -1,0 +1,49 @@
+# Wave S2: Terminal control, key input, non-newline output, and millisecond timing
+
+# 1. TTY detection (false when run non-interactively / piped)
+define tty: Bool as is terminal
+print "is terminal:", tty
+
+# 2. Terminal dimensions with built-in TerminalSize fallback
+define fallback: TerminalSize as TerminalSize(rows=24, cols=80)
+define sz: TerminalSize as terminal size or else fallback
+print "rows:", sz.rows
+print "cols:", sz.cols
+
+# 3. Raw TTY mode (safe idempotent no-op when stdin is not a TTY)
+enter raw mode
+enter raw mode
+exit raw mode
+exit raw mode
+print "raw mode ok:", true
+
+# 4. Non-newline output (space-separated, flushed immediately, no trailing newline)
+print without newline "progress:", 1
+print without newline " "
+print without newline "of", 2
+print ""
+
+# ANSI reset sequence using character of 27 (emit only on an interactive TTY
+# to keep non-TTY corpus stdout clean printable ASCII)
+define esc: String as character of 27
+define ansi_reset: String as esc + "[0m"
+if tty:
+    print without newline ansi_reset
+print "ansi reset len:", length of string ansi_reset
+
+# 5. Millisecond sleep (non-positive is an immediate no-op; positive is EINTR-safe)
+sleep 0 milliseconds
+sleep -5 milliseconds
+sleep 1 milliseconds
+print "sleep ok:", true
+
+# 6. Timed key input (returns nothing -> "none" on EOF / /dev/null / empty pipe)
+define key_name: String as read key within 5 milliseconds or else "none"
+print "key:", key_name
+
+# Guarded interactive check (bounded timeout even on a real TTY)
+if tty:
+    enter raw mode
+    define next_key: Optional<String> as read key within 10 milliseconds
+    print "next key present:", next_key is not nothing
+    exit raw mode

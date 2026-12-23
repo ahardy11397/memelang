@@ -37,6 +37,8 @@ from memelang.ir.schema import (
     DeleteFileStmt,
     EmptySetExpr,
     EnvVarExpr,
+    EnterRawModeStmt,
+    ExitRawModeStmt,
     ExitStmt,
     FailStmt,
     FileExistsExpr,
@@ -56,6 +58,7 @@ from memelang.ir.schema import (
     IsLetterExpr,
     IsUpperExpr,
     IsLowerExpr,
+    IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
     ListIndexExpr,
@@ -81,6 +84,7 @@ from memelang.ir.schema import (
     ParseIntExpr,
     ParseIntOrDefaultExpr,
     PrintErrorStmt,
+    PrintRawStmt,
     PrintStmt,
     ProgramIR,
     RandomIntExpr,
@@ -91,6 +95,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadKeyExpr,
     ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
@@ -108,6 +113,7 @@ from memelang.ir.schema import (
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
+    SleepMsStmt,
     SortCollectionStmt,
     SortDirection,
     StrContainsExpr,
@@ -127,6 +133,7 @@ from memelang.ir.schema import (
     SwitchStmt,
     SynthesisItem,
     SynthesisResult,
+    TerminalSizeExpr,
     TestBlockStmt,
     TryChangeDirExpr,
     UnaryOpExpr,
@@ -509,6 +516,8 @@ class _ExprParser:
             self.consume("IDENT")
             self.consume("IDENT")
             right = self.parse_or_else()
+            if isinstance(left, ReadKeyExpr) and isinstance(right, OptionalNoneExpr):
+                return left
             return OptionalUnwrapOrDefaultExpr(target=left, default_val=right)
         return left
 
@@ -829,6 +838,28 @@ class _ExprParser:
                     dflt_e = self.parse_add()
                     return ParseIntOrDefaultExpr(target=tgt_e, default_val=dflt_e)
                 return ParseIntExpr(target=tgt_e)
+
+            if (
+                t.val.lower() == "is"
+                and t.val not in self.symbols
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "terminal"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                return IsTerminalExpr()
+
+            if (
+                self._is_unshadowed_keyword(t)
+                and t.val.lower() == "terminal"
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "size"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                return TerminalSizeExpr()
 
             if (
                 t.val.lower() == "is"
@@ -1168,6 +1199,55 @@ class _ExprParser:
                 self.consume("IDENT", "exists")
                 fp = self.parse_postfix()
                 return FileExistsExpr(filepath=fp)
+
+            if (
+                self._is_unshadowed_keyword(t)
+                and t.val.lower() == "read"
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "key"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                if (
+                    (nxt := self.peek())
+                    and nxt.kind == "IDENT"
+                    and nxt.val.lower() == "within"
+                ):
+                    self.consume("IDENT")
+                    start_idx = self.pos
+                    depth = 0
+                    end_idx = -1
+                    for scan in range(start_idx, len(self.tokens)):
+                        tok = self.tokens[scan]
+                        if tok.kind == "OP" and tok.val in ("(", "[", "{"):
+                            depth += 1
+                        elif tok.kind == "OP" and tok.val in (")", "]", "}"):
+                            if depth == 0:
+                                break
+                            depth -= 1
+                        elif (
+                            depth == 0
+                            and tok.kind == "IDENT"
+                            and tok.val.lower() == "milliseconds"
+                        ):
+                            end_idx = scan
+                            break
+                    if end_idx == -1:
+                        raise LLMProviderError(
+                            "Expected 'milliseconds' in 'read key within ... milliseconds' expression"
+                        )
+                    if end_idx == start_idx:
+                        raise LLMProviderError(
+                            "Expected timeout expression between 'within' and 'milliseconds' in 'read key within'"
+                        )
+                    timeout_tokens = self.tokens[start_idx:end_idx]
+                    timeout_expr = _ExprParser(
+                        timeout_tokens, self.symbols, self.func_returns, self.records
+                    ).parse()
+                    self.pos = end_idx + 1
+                    return ReadKeyExpr(timeout_ms=timeout_expr)
+                return ReadKeyExpr(timeout_ms=None)
 
             if (
                 t.val == "read"
@@ -1896,9 +1976,13 @@ def _guess_expr_type(
         if expr.default_val is not None and not isinstance(expr.default_val, OptionalNoneExpr):
             return "String"
         return "Optional<String>"
+    if isinstance(expr, TerminalSizeExpr):
+        return "Optional<TerminalSize>"
+    if isinstance(expr, ReadKeyExpr):
+        return "Optional<String>"
     if isinstance(expr, (StringSplitExpr, ListFilesExpr)):
         return "List<String>"
-    if isinstance(expr, (StrEndsWithExpr, StrStartsWithExpr, StrContainsExpr, FileExistsExpr, IsDigitExpr, IsLetterExpr, IsUpperExpr, IsLowerExpr)):
+    if isinstance(expr, (StrEndsWithExpr, StrStartsWithExpr, StrContainsExpr, FileExistsExpr, IsDigitExpr, IsLetterExpr, IsUpperExpr, IsLowerExpr, IsTerminalExpr)):
         return "Bool"
     if isinstance(
         expr,
@@ -2900,6 +2984,23 @@ class HeuristicProvider:
                 source_line=line.lineno,
             )
 
+        # `enter raw mode`
+        if re.fullmatch(r"enter\s+raw\s+mode", text, flags=re.IGNORECASE):
+            return EnterRawModeStmt(source_line=line.lineno)
+
+        # `exit raw mode` (must precede `exit with code <expr>`)
+        if re.fullmatch(r"exit\s+raw\s+mode", text, flags=re.IGNORECASE):
+            return ExitRawModeStmt(source_line=line.lineno)
+
+        # `sleep <expr> milliseconds`
+        m_sleep = re.fullmatch(
+            r"sleep\s+(\S.*?)\s+milliseconds", text, flags=re.IGNORECASE
+        )
+        if m_sleep:
+            return SleepMsStmt(
+                duration_ms=_pe(m_sleep.group(1)), source_line=line.lineno
+            )
+
         # `exit with code <expr>`
         m_exit = re.fullmatch(r"exit\s+with\s+code\s+(.+)", text, flags=re.IGNORECASE)
         if m_exit:
@@ -2916,6 +3017,24 @@ class HeuristicProvider:
                 condition=_pe(cond_str),
                 source_line=line.lineno,
                 source_text=cond_str,
+            )
+
+        # `print without newline <expr1>, <expr2>, ...` (must precede `print <expr>`)
+        if re.fullmatch(r"print\s+without\s+newline", text, flags=re.IGNORECASE):
+            raise LLMProviderError(
+                f"Expected at least one expression after 'print without newline' at line {line.lineno}"
+            )
+        m_print_raw = re.fullmatch(
+            r"print\s+without\s+newline\s+(.+)", text, flags=re.IGNORECASE
+        )
+        if m_print_raw:
+            chunks = _split_top_level_commas(m_print_raw.group(1))
+            if not chunks:
+                raise LLMProviderError(
+                    f"Expected at least one expression after 'print without newline' at line {line.lineno}"
+                )
+            return PrintRawStmt(
+                expressions=[_pe(c) for c in chunks], source_line=line.lineno
             )
 
         # `print error <expr1>, <expr2>, ...`

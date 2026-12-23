@@ -78,13 +78,11 @@ def _bool(val: bool) -> LiteralExpr:
 
 
 def test_builtin_records_and_helper():
-    assert BUILTIN_RECORDS == {
-        "ProcessResult": (
-            ("exit_code", "Int"),
-            ("stdout", "String"),
-            ("stderr", "String"),
-        ),
-    }
+    assert BUILTIN_RECORDS["ProcessResult"] == (
+        ("exit_code", "Int"),
+        ("stdout", "String"),
+        ("stderr", "String"),
+    )
     stmt = builtin_record_stmt("ProcessResult")
     assert stmt == RecordDefStmt(
         name="ProcessResult",

@@ -1,6 +1,6 @@
 {
   "corpus_version": 1,
-  "total_scripts": 38,
+  "total_scripts": 39,
   "scripts": [
     {
       "id": 501,
@@ -642,6 +642,23 @@
       "stdin": "",
       "expected_status": "ok",
       "expected_stdout_contains": "eof fallback: eof-default",
+      "feature_tags": [],
+      "extensibility_gaps": {
+        "examples": [],
+        "language": []
+      }
+    },
+    {
+      "id": 539,
+      "slug": "543_terminal_and_timing",
+      "path": "examples/advanced/543_terminal_and_timing.meme",
+      "course": "advanced",
+      "topic": "terminal_and_timing",
+      "title": "Terminal Control, Key Input, and Timing",
+      "style": "clean",
+      "stdin": "",
+      "expected_status": "ok",
+      "expected_stdout_contains": "key: none",
       "feature_tags": [],
       "extensibility_gaps": {
         "examples": [],

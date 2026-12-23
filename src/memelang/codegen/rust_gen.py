@@ -35,7 +35,9 @@ from memelang.ir.schema import (
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptySetExpr,
+    EnterRawModeStmt,
     EnvVarExpr,
+    ExitRawModeStmt,
     ExitStmt,
     FailStmt,
     FileExistsExpr,
@@ -52,8 +54,9 @@ from memelang.ir.schema import (
     ImportStmt,
     IsDigitExpr,
     IsLetterExpr,
-    IsUpperExpr,
     IsLowerExpr,
+    IsTerminalExpr,
+    IsUpperExpr,
     ListAppendStmt,
     ListFilesExpr,
     ListIndexExpr,
@@ -78,6 +81,7 @@ from memelang.ir.schema import (
     ParseIntExpr,
     ParseIntOrDefaultExpr,
     PrintErrorStmt,
+    PrintRawStmt,
     PrintStmt,
     ProgramIR,
     RandomIntExpr,
@@ -88,6 +92,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadKeyExpr,
     ReadLineOptExpr,
     RenameFileStmt,
     RecordDefStmt,
@@ -103,6 +108,7 @@ from memelang.ir.schema import (
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
+    SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
@@ -119,6 +125,7 @@ from memelang.ir.schema import (
     StringUpperExpr,
     SwitchCase,
     SwitchStmt,
+    TerminalSizeExpr,
     TestBlockStmt,
     TryChangeDirExpr,
     UnaryOpExpr,
@@ -212,6 +219,11 @@ class _RustGen(BaseGen):
         self.uses_change_dir = False
         self.uses_set_env_var = False
         self.uses_read_line_opt = False
+        self.uses_is_terminal = False
+        self.uses_raw_mode = False
+        self.uses_terminal_size = False
+        self.uses_read_key = False
+        self.uses_sleep_ms = False
         self.json_records_read: set[str] = set()
         self.json_record_lists_read: set[str] = set()
         self.json_records_write: set[str] = set()
@@ -600,6 +612,20 @@ class _RustGen(BaseGen):
                 return f"{call}.unwrap_or_else(|| {d})"
             return call
 
+        if isinstance(expr, IsTerminalExpr):
+            self.uses_is_terminal = True
+            return "_meme_is_terminal()"
+
+        if isinstance(expr, TerminalSizeExpr):
+            self.uses_terminal_size = True
+            return "_meme_terminal_size()"
+
+        if isinstance(expr, ReadKeyExpr):
+            self.uses_read_key = True
+            if expr.timeout_ms is None:
+                return "_meme_read_key(false, 0_i64)"
+            return f"_meme_read_key(true, {self.gen_expr(expr.timeout_ms, scope)})"
+
         raise TypeError(f"Unsupported IRExpr: {type(expr)!r}")
 
     def _fmt_expr_for_print(self, expr: IRExpr, scope: dict[str, MemeType]) -> str:
@@ -723,6 +749,31 @@ class _RustGen(BaseGen):
             fmt_str = " ".join("{}" for _ in stmt.expressions)
             args = ", ".join(self._fmt_expr_for_print(e, scope) for e in stmt.expressions)
             return [f'{pad}eprintln!("{fmt_str}", {args});']
+
+        if isinstance(stmt, PrintRawStmt):
+            if not stmt.expressions:
+                return [f"{pad}{{ use std::io::Write; let _ = std::io::stdout().flush(); }}"]
+            if len(stmt.expressions) == 1:
+                return [
+                    f"{pad}{{ use std::io::Write; print!(\"{{}}\", {self._fmt_expr_for_print(stmt.expressions[0], scope)}); let _ = std::io::stdout().flush(); }}"
+                ]
+            fmt_str = " ".join("{}" for _ in stmt.expressions)
+            args = ", ".join(self._fmt_expr_for_print(e, scope) for e in stmt.expressions)
+            return [
+                f'{pad}{{ use std::io::Write; print!("{fmt_str}", {args}); let _ = std::io::stdout().flush(); }}'
+            ]
+
+        if isinstance(stmt, EnterRawModeStmt):
+            self.uses_raw_mode = True
+            return [f"{pad}_meme_enter_raw_mode();"]
+
+        if isinstance(stmt, ExitRawModeStmt):
+            self.uses_raw_mode = True
+            return [f"{pad}_meme_exit_raw_mode();"]
+
+        if isinstance(stmt, SleepMsStmt):
+            self.uses_sleep_ms = True
+            return [f"{pad}_meme_sleep_ms({self.gen_expr(stmt.duration_ms, scope)});"]
 
         if isinstance(stmt, IfStmt):
             lines = [f"{pad}if {self.gen_expr(stmt.condition, scope)} {{"]
@@ -2801,5 +2852,424 @@ def generate_rust(ir: ProgramIR) -> str:
             "",
         ])
 
-    out = preamble + record_blocks + process_helpers + fn_blocks + ["fn main() {"] + main_lines + ["}", ""]
+    terminal_helpers: list[str] = []
+    need_isatty = gen.uses_is_terminal or gen.uses_raw_mode or gen.uses_terminal_size
+    if gen.uses_raw_mode:
+        terminal_helpers.extend([
+            "#[cfg(target_os = \"linux\")]",
+            "type _MemeTcflag = u32;",
+            "#[cfg(target_os = \"macos\")]",
+            "type _MemeTcflag = u64;",
+            "",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_NCCS: usize = 32;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_NCCS: usize = 20;",
+            "",
+            "#[cfg(target_os = \"linux\")]",
+            "#[repr(C)]",
+            "#[derive(Clone, Copy)]",
+            "struct _MemeTermios {",
+            "    c_iflag: _MemeTcflag,",
+            "    c_oflag: _MemeTcflag,",
+            "    c_cflag: _MemeTcflag,",
+            "    c_lflag: _MemeTcflag,",
+            "    c_line: u8,",
+            "    c_cc: [u8; _MEME_NCCS],",
+            "    c_ispeed: u32,",
+            "    c_ospeed: u32,",
+            "}",
+            "",
+            "#[cfg(target_os = \"macos\")]",
+            "#[repr(C)]",
+            "#[derive(Clone, Copy)]",
+            "struct _MemeTermios {",
+            "    c_iflag: _MemeTcflag,",
+            "    c_oflag: _MemeTcflag,",
+            "    c_cflag: _MemeTcflag,",
+            "    c_lflag: _MemeTcflag,",
+            "    c_cc: [u8; _MEME_NCCS],",
+            "    c_ispeed: u64,",
+            "    c_ospeed: u64,",
+            "}",
+            "",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_BRKINT: _MemeTcflag = 0x0002;",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_ICRNL: _MemeTcflag = 0x0100;",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_INPCK: _MemeTcflag = 0x0010;",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_ISTRIP: _MemeTcflag = 0x0020;",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_IXON: _MemeTcflag = 0x0400;",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_CS8: _MemeTcflag = 0x0030;",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_ECHO: _MemeTcflag = 0x0008;",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_ICANON: _MemeTcflag = 0x0002;",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_IEXTEN: _MemeTcflag = 0x8000;",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_ISIG: _MemeTcflag = 0x0001;",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_VMIN: usize = 6;",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_VTIME: usize = 5;",
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_TCSAFLUSH: i32 = 2;",
+            "",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_BRKINT: _MemeTcflag = 0x0002;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_ICRNL: _MemeTcflag = 0x0100;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_INPCK: _MemeTcflag = 0x0010;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_ISTRIP: _MemeTcflag = 0x0020;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_IXON: _MemeTcflag = 0x0200;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_CS8: _MemeTcflag = 0x0300;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_ECHO: _MemeTcflag = 0x0008;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_ICANON: _MemeTcflag = 0x0100;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_IEXTEN: _MemeTcflag = 0x0400;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_ISIG: _MemeTcflag = 0x0080;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_VMIN: usize = 16;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_VTIME: usize = 17;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_TCSAFLUSH: i32 = 2;",
+            "",
+        ])
+    if gen.uses_terminal_size:
+        terminal_helpers.extend([
+            "#[cfg(target_os = \"linux\")]",
+            "const _MEME_TIOCGWINSZ: usize = 0x5413;",
+            "#[cfg(target_os = \"macos\")]",
+            "const _MEME_TIOCGWINSZ: usize = 0x40087468;",
+            "",
+            "#[repr(C)]",
+            "struct _MemeWinsize {",
+            "    ws_row: u16,",
+            "    ws_col: u16,",
+            "    ws_xpixel: u16,",
+            "    ws_ypixel: u16,",
+            "}",
+            "",
+        ])
+    if gen.uses_read_key:
+        terminal_helpers.extend([
+            "#[cfg(target_os = \"linux\")]",
+            "type _MemeNfds = u64;",
+            "#[cfg(target_os = \"macos\")]",
+            "type _MemeNfds = u32;",
+            "",
+            "#[repr(C)]",
+            "struct _MemePollFd {",
+            "    fd: i32,",
+            "    events: i16,",
+            "    revents: i16,",
+            "}",
+            "",
+            "const _MEME_POLLIN: i16 = 0x0001;",
+            "",
+        ])
+    if need_isatty or gen.uses_read_key:
+        terminal_helpers.append("extern \"C\" {")
+        if need_isatty:
+            terminal_helpers.append("    #[link_name = \"isatty\"] fn _meme_isatty(fd: i32) -> i32;")
+        if gen.uses_terminal_size:
+            terminal_helpers.append("    #[link_name = \"ioctl\"] fn _meme_ioctl(fd: i32, request: usize, ...) -> i32;")
+        if gen.uses_raw_mode:
+            terminal_helpers.append("    #[link_name = \"tcgetattr\"] fn _meme_tcgetattr(fd: i32, termios_p: *mut _MemeTermios) -> i32;")
+            terminal_helpers.append("    #[link_name = \"tcsetattr\"] fn _meme_tcsetattr(fd: i32, optional_actions: i32, termios_p: *const _MemeTermios) -> i32;")
+            terminal_helpers.append("    #[link_name = \"atexit\"] fn _meme_atexit(cb: extern \"C\" fn()) -> i32;")
+        if gen.uses_read_key:
+            terminal_helpers.append("    #[link_name = \"poll\"] fn _meme_poll(fds: *mut _MemePollFd, nfds: _MemeNfds, timeout: i32) -> i32;")
+            terminal_helpers.append("    #[link_name = \"read\"] fn _meme_fd_read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;")
+        terminal_helpers.extend(["}", ""])
+
+    if gen.uses_is_terminal:
+        terminal_helpers.extend([
+            "fn _meme_is_terminal() -> bool {",
+            "    unsafe { _meme_isatty(0) != 0 && _meme_isatty(1) != 0 }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_raw_mode:
+        terminal_helpers.extend([
+            "static _MEME_RAW_STATE: std::sync::Mutex<Option<_MemeTermios>> = std::sync::Mutex::new(None);",
+            "static _MEME_RAW_ATEXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);",
+            "",
+            "extern \"C\" fn _meme_exit_raw_mode() {",
+            "    let saved = _MEME_RAW_STATE.lock().unwrap_or_else(|e| e.into_inner()).take();",
+            "    if let Some(orig) = saved {",
+            "        unsafe {",
+            "            if _meme_isatty(0) != 0 {",
+            "                let _ = _meme_tcsetattr(0, _MEME_TCSAFLUSH, &orig);",
+            "            }",
+            "        }",
+            "    }",
+            "}",
+            "",
+            "fn _meme_enter_raw_mode() {",
+            "    let mut guard = _MEME_RAW_STATE.lock().unwrap_or_else(|e| e.into_inner());",
+            "    if guard.is_some() {",
+            "        return;",
+            "    }",
+            "    unsafe {",
+            "        if _meme_isatty(0) == 0 {",
+            "            return;",
+            "        }",
+            "        let mut orig: _MemeTermios = std::mem::zeroed();",
+            "        if _meme_tcgetattr(0, &mut orig) != 0 {",
+            "            return;",
+            "        }",
+            "        let mut raw = orig;",
+            "        raw.c_iflag &= !(_MEME_BRKINT | _MEME_ICRNL | _MEME_INPCK | _MEME_ISTRIP | _MEME_IXON);",
+            "        raw.c_cflag |= _MEME_CS8;",
+            "        raw.c_lflag &= !(_MEME_ECHO | _MEME_ICANON | _MEME_IEXTEN | _MEME_ISIG);",
+            "        raw.c_cc[_MEME_VMIN] = 1;",
+            "        raw.c_cc[_MEME_VTIME] = 0;",
+            "        if _meme_tcsetattr(0, _MEME_TCSAFLUSH, &raw) != 0 {",
+            "            return;",
+            "        }",
+            "        *guard = Some(orig);",
+            "        if !_MEME_RAW_ATEXIT.swap(true, std::sync::atomic::Ordering::SeqCst) {",
+            "            let _ = _meme_atexit(_meme_exit_raw_mode);",
+            "        }",
+            "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_terminal_size:
+        ts_rows = _rust_ident("rows")
+        ts_cols = _rust_ident("cols")
+        terminal_helpers.extend([
+            "fn _meme_terminal_size() -> Option<TerminalSize> {",
+            "    let mut ws = _MemeWinsize { ws_row: 0, ws_col: 0, ws_xpixel: 0, ws_ypixel: 0 };",
+            "    let ok = unsafe {",
+            "        if _meme_isatty(1) != 0 && _meme_ioctl(1, _MEME_TIOCGWINSZ, &mut ws as *mut _MemeWinsize) == 0 && ws.ws_row > 0 && ws.ws_col > 0 {",
+            "            true",
+            "        } else {",
+            "            ws = _MemeWinsize { ws_row: 0, ws_col: 0, ws_xpixel: 0, ws_ypixel: 0 };",
+            "            _meme_isatty(0) != 0 && _meme_ioctl(0, _MEME_TIOCGWINSZ, &mut ws as *mut _MemeWinsize) == 0 && ws.ws_row > 0 && ws.ws_col > 0",
+            "        }",
+            "    };",
+            "    if !ok {",
+            "        return None;",
+            "    }",
+            "    Some(TerminalSize {",
+            f"        {ts_rows}: ws.ws_row as i64,",
+            f"        {ts_cols}: ws.ws_col as i64,",
+            "    })",
+            "}",
+            "",
+        ])
+
+    if gen.uses_read_key:
+        terminal_helpers.extend([
+            "fn _meme_read_byte(has_timeout: bool, timeout_ms: i64) -> Option<u8> {",
+            "    let deadline = if has_timeout {",
+            "        let clamped = if timeout_ms < 0 { 0_u64 } else { timeout_ms as u64 };",
+            "        std::time::Instant::now().checked_add(std::time::Duration::from_millis(clamped))",
+            "    } else {",
+            "        None",
+            "    };",
+            "    loop {",
+            "        let wait_ms: i32 = if !has_timeout {",
+            "            -1",
+            "        } else if let Some(dl) = deadline {",
+            "            let now = std::time::Instant::now();",
+            "            if now >= dl {",
+            "                0",
+            "            } else {",
+            "                let rem_ns = dl.duration_since(now).as_nanos();",
+            "                let rem_ms = rem_ns / 1_000_000 + if rem_ns % 1_000_000 != 0 { 1 } else { 0 };",
+            "                if rem_ms > i32::MAX as u128 { i32::MAX } else { rem_ms as i32 }",
+            "            }",
+            "        } else {",
+            "            i32::MAX",
+            "        };",
+            "        let mut pfd = _MemePollFd { fd: 0, events: _MEME_POLLIN, revents: 0 };",
+            "        let pr = unsafe { _meme_poll(&mut pfd, 1, wait_ms) };",
+            "        if pr < 0 {",
+            "            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {",
+            "                if let Some(dl) = deadline {",
+            "                    if std::time::Instant::now() >= dl {",
+            "                        return None;",
+            "                    }",
+            "                }",
+            "                continue;",
+            "            }",
+            "            return None;",
+            "        }",
+            "        if pr == 0 {",
+            "            if has_timeout {",
+            "                match deadline {",
+            "                    Some(dl) if std::time::Instant::now() < dl => continue,",
+            "                    None => continue,",
+            "                    _ => {}",
+            "                }",
+            "            }",
+            "            return None;",
+            "        }",
+            "        let mut b: u8 = 0;",
+            "        let n = unsafe { _meme_fd_read(0, &mut b as *mut u8 as *mut std::ffi::c_void, 1) };",
+            "        if n == 1 {",
+            "            return Some(b);",
+            "        }",
+            "        if n == 0 {",
+            "            return None;",
+            "        }",
+            "        let kind = std::io::Error::last_os_error().kind();",
+            "        if kind == std::io::ErrorKind::Interrupted || kind == std::io::ErrorKind::WouldBlock {",
+            "            if let Some(dl) = deadline {",
+            "                if std::time::Instant::now() >= dl {",
+            "                    return None;",
+            "                }",
+            "            }",
+            "            continue;",
+            "        }",
+            "        return None;",
+            "    }",
+            "}",
+            "",
+            "fn _meme_read_key(has_timeout: bool, timeout_ms: i64) -> Option<String> {",
+            "    let b0 = _meme_read_byte(has_timeout, timeout_ms)?;",
+            "    if b0 == 0x0D || b0 == 0x0A { return Some(String::from(\"enter\")); }",
+            "    if b0 == 0x09 { return Some(String::from(\"tab\")); }",
+            "    if b0 == 0x7F || b0 == 0x08 { return Some(String::from(\"backspace\")); }",
+            "    if b0 == 0x00 { return Some(String::from(\"ctrl+space\")); }",
+            "    if (0x01..=0x1A).contains(&b0) {",
+            "        let mut s = String::with_capacity(6);",
+            "        s.push_str(\"ctrl+\");",
+            "        s.push((b0 + 0x60) as char);",
+            "        return Some(s);",
+            "    }",
+            "    if b0 == 0x1B {",
+            "        let b1 = match _meme_read_byte(true, 25) {",
+            "            Some(b) => b,",
+            "            None => return Some(String::from(\"escape\")),",
+            "        };",
+            "        if b1 == 0x5B {",
+            "            let mut seq = [0_u8; 16];",
+            "            let mut slen: usize = 0;",
+            "            seq[slen] = 0x5B;",
+            "            slen += 1;",
+            "            while slen < 16 {",
+            "                let nb = match _meme_read_byte(true, 25) {",
+            "                    Some(b) => b,",
+            "                    None => break,",
+            "                };",
+            "                seq[slen] = nb;",
+            "                slen += 1;",
+            "                if (0x40..=0x7E).contains(&nb) {",
+            "                    break;",
+            "                }",
+            "            }",
+            "            if slen == 1 {",
+            "                return Some(String::from(\"alt+[\"));",
+            "            }",
+            "            let name = match &seq[..slen] {",
+            "                b\"[A\" => \"up\",",
+            "                b\"[B\" => \"down\",",
+            "                b\"[C\" => \"right\",",
+            "                b\"[D\" => \"left\",",
+            "                b\"[H\" | b\"[1~\" | b\"[7~\" => \"home\",",
+            "                b\"[F\" | b\"[4~\" | b\"[8~\" => \"end\",",
+            "                b\"[2~\" => \"insert\",",
+            "                b\"[3~\" => \"delete\",",
+            "                b\"[5~\" => \"page_up\",",
+            "                b\"[6~\" => \"page_down\",",
+            "                b\"[Z\" => \"shift+tab\",",
+            "                b\"[11~\" => \"f1\",",
+            "                b\"[12~\" => \"f2\",",
+            "                b\"[13~\" => \"f3\",",
+            "                b\"[14~\" => \"f4\",",
+            "                b\"[15~\" => \"f5\",",
+            "                b\"[17~\" => \"f6\",",
+            "                b\"[18~\" => \"f7\",",
+            "                b\"[19~\" => \"f8\",",
+            "                b\"[20~\" => \"f9\",",
+            "                b\"[21~\" => \"f10\",",
+            "                b\"[23~\" => \"f11\",",
+            "                b\"[24~\" => \"f12\",",
+            "                _ => \"unknown\",",
+            "            };",
+            "            return Some(String::from(name));",
+            "        }",
+            "        if b1 == 0x4F {",
+            "            let b2 = match _meme_read_byte(true, 25) {",
+            "                Some(b) => b,",
+            "                None => return Some(String::from(\"alt+O\")),",
+            "            };",
+            "            let name = match b2 {",
+            "                b'A' => \"up\",",
+            "                b'B' => \"down\",",
+            "                b'C' => \"right\",",
+            "                b'D' => \"left\",",
+            "                b'H' => \"home\",",
+            "                b'F' => \"end\",",
+            "                b'P' => \"f1\",",
+            "                b'Q' => \"f2\",",
+            "                b'R' => \"f3\",",
+            "                b'S' => \"f4\",",
+            "                _ => \"unknown\",",
+            "            };",
+            "            return Some(String::from(name));",
+            "        }",
+            "        if (0x20..=0x7E).contains(&b1) {",
+            "            let mut s = String::with_capacity(5);",
+            "            s.push_str(\"alt+\");",
+            "            s.push(b1 as char);",
+            "            return Some(s);",
+            "        }",
+            "        return Some(String::from(\"unknown\"));",
+            "    }",
+            "    if (0x20..=0x7E).contains(&b0) {",
+            "        return Some((b0 as char).to_string());",
+            "    }",
+            "    if (0xC2..=0xF4).contains(&b0) {",
+            "        let need: usize = if b0 <= 0xDF { 2 } else if b0 <= 0xEF { 3 } else { 4 };",
+            "        let mut ubuf = [0_u8; 4];",
+            "        ubuf[0] = b0;",
+            "        for i in 1..need {",
+            "            let nb = match _meme_read_byte(true, 25) {",
+            "                Some(b) if (b & 0xC0) == 0x80 => b,",
+            "                _ => return Some(String::from(\"unknown\")),",
+            "            };",
+            "            ubuf[i] = nb;",
+            "        }",
+            "        return match std::str::from_utf8(&ubuf[..need]) {",
+            "            Ok(s) => Some(s.to_string()),",
+            "            Err(_) => Some(String::from(\"unknown\")),",
+            "        };",
+            "    }",
+            "    Some(String::from(\"unknown\"))",
+            "}",
+            "",
+        ])
+
+    if gen.uses_sleep_ms:
+        terminal_helpers.extend([
+            "fn _meme_sleep_ms(ms: i64) {",
+            "    if ms <= 0 {",
+            "        return;",
+            "    }",
+            "    std::thread::sleep(std::time::Duration::from_millis(ms as u64));",
+            "}",
+            "",
+        ])
+
+    out = preamble + record_blocks + process_helpers + terminal_helpers + fn_blocks + ["fn main() {"] + main_lines + ["}", ""]
     return "\n".join(out)

@@ -47,7 +47,9 @@ from memelang.ir.schema import (
     CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
+    EnterRawModeStmt,
     EnvVarExpr,
+    ExitRawModeStmt,
     ExitStmt,
     FailStmt,
     FileExistsExpr,
@@ -66,6 +68,7 @@ from memelang.ir.schema import (
     IsLetterExpr,
     IsUpperExpr,
     IsLowerExpr,
+    IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
     ListIndexExpr,
@@ -96,6 +99,7 @@ from memelang.ir.schema import (
     ParseIntExpr,
     ParseIntOrDefaultExpr,
     PrintErrorStmt,
+    PrintRawStmt,
     PrintStmt,
     ProgramIR,
     RandomIntExpr,
@@ -106,6 +110,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadKeyExpr,
     ReadLineOptExpr,
     RecordDefStmt,
     RecordFieldExpr,
@@ -116,6 +121,7 @@ from memelang.ir.schema import (
     RunCommandExpr,
     RunInteractiveExpr,
     Sha256Expr,
+    SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
@@ -131,6 +137,7 @@ from memelang.ir.schema import (
     StringTrimExpr,
     StringUpperExpr,
     SwitchStmt,
+    TerminalSizeExpr,
     TestBlockStmt,
     TryChangeDirExpr,
     UnaryOpExpr,
@@ -241,6 +248,14 @@ def _collect_types_from_expr(expr: IRExpr, out: set[str]) -> None:
     elif isinstance(expr, (ReadLineOptExpr, ReadInputExpr, EnvVarExpr)):
         out.add("String")
         out.add("Optional<String>")
+    elif isinstance(expr, IsTerminalExpr):
+        out.add("Bool")
+    elif isinstance(expr, TerminalSizeExpr):
+        out.add("TerminalSize")
+        out.add("Optional<TerminalSize>")
+    elif isinstance(expr, ReadKeyExpr):
+        out.add("String")
+        out.add("Optional<String>")
     elif isinstance(expr, ReadFileLinesExpr):
         out.add("List<String>")
         out.add("String")
@@ -304,6 +319,10 @@ class _CGen(BaseGen):
         self.uses_change_dir = False
         self.uses_set_env_var = False
         self.uses_read_line_opt = False
+        self.uses_raw_mode = False
+        self.uses_terminal_size = False
+        self.uses_read_key = False
+        self.uses_sleep_ms = False
         self.json_records_read: set[str] = set()
         self.json_record_lists_read: set[str] = set()
         self.json_records_write: set[str] = set()
@@ -829,6 +848,19 @@ class _CGen(BaseGen):
                 return f"__extension__ ({{ meme_opt_String {tmp_o} = ({call}); {tmp_o}.present ? {tmp_o}.value : ({d}); }})"
             return call
 
+        if isinstance(expr, IsTerminalExpr):
+            return "((bool)(isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)))"
+
+        if isinstance(expr, TerminalSizeExpr):
+            self.uses_terminal_size = True
+            return "_meme_terminal_size()"
+
+        if isinstance(expr, ReadKeyExpr):
+            self.uses_read_key = True
+            if expr.timeout_ms is None:
+                return "_meme_read_key(false, 0LL)"
+            return f"_meme_read_key(true, {self.gen_expr(expr.timeout_ms, scope, 'Int')})"
+
         raise NotImplementedError(f"Unsupported expression: {type(expr).__name__}")
 
     def gen_stmt(self, stmt: IRStatement, scope: dict[str, MemeType], indent: int = 1) -> list[str]:
@@ -1001,6 +1033,32 @@ class _CGen(BaseGen):
                 fmts.append(f"{fmt_fn}({self.gen_expr(e, scope)})")
             fmt_str = " ".join(["%s"] * len(stmt.expressions)) + "\\n"
             return [f'{pad}fprintf(stderr, "{fmt_str}", {", ".join(fmts)});']
+
+        if isinstance(stmt, PrintRawStmt):
+            if not stmt.expressions:
+                return [f"{pad}fflush(stdout);"]
+            fmts: list[str] = []
+            for e in stmt.expressions:
+                t = self.infer_type(e, scope)
+                fmt_fn = self._fmt_function_name(t)
+                fmts.append(f"{fmt_fn}({self.gen_expr(e, scope)})")
+            fmt_str = " ".join(["%s"] * len(stmt.expressions))
+            return [
+                f'{pad}printf("{fmt_str}", {", ".join(fmts)});',
+                f"{pad}fflush(stdout);",
+            ]
+
+        if isinstance(stmt, EnterRawModeStmt):
+            self.uses_raw_mode = True
+            return [f"{pad}_meme_enter_raw_mode();"]
+
+        if isinstance(stmt, ExitRawModeStmt):
+            self.uses_raw_mode = True
+            return [f"{pad}_meme_exit_raw_mode();"]
+
+        if isinstance(stmt, SleepMsStmt):
+            self.uses_sleep_ms = True
+            return [f"{pad}_meme_sleep_ms({self.gen_expr(stmt.duration_ms, scope, 'Int')});"]
 
         if isinstance(stmt, IfStmt):
             lines = [f"{pad}if ({self.gen_expr(stmt.condition, scope)}) {{"]
@@ -5089,11 +5147,288 @@ def generate_c(ir: ProgramIR) -> str:
             "",
         ])
 
+    terminal_helpers: list[str] = []
+    if gen.uses_raw_mode:
+        terminal_helpers.extend([
+            "static struct termios _meme_orig_termios;",
+            "static bool _meme_raw_mode_active = false;",
+            "static bool _meme_raw_atexit_registered = false;",
+            "",
+            "static void _meme_exit_raw_mode(void) {",
+            "    if (!_meme_raw_mode_active) return;",
+            "    _meme_raw_mode_active = false;",
+            "    if (isatty(STDIN_FILENO)) {",
+            "        (void)tcsetattr(STDIN_FILENO, TCSAFLUSH, &_meme_orig_termios);",
+            "    }",
+            "}",
+            "",
+            "static inline void _meme_enter_raw_mode(void) {",
+            "    if (_meme_raw_mode_active) return;",
+            "    if (!isatty(STDIN_FILENO)) return;",
+            "    struct termios orig;",
+            "    if (tcgetattr(STDIN_FILENO, &orig) != 0) return;",
+            "    struct termios raw = orig;",
+            "    raw.c_iflag &= (tcflag_t)~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);",
+            "    raw.c_cflag |= (tcflag_t)CS8;",
+            "    raw.c_lflag &= (tcflag_t)~(ECHO | ICANON | IEXTEN | ISIG);",
+            "    raw.c_cc[VMIN] = 1;",
+            "    raw.c_cc[VTIME] = 0;",
+            "    if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) != 0) return;",
+            "    _meme_orig_termios = orig;",
+            "    _meme_raw_mode_active = true;",
+            "    if (!_meme_raw_atexit_registered) {",
+            "        atexit(_meme_exit_raw_mode);",
+            "        _meme_raw_atexit_registered = true;",
+            "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_terminal_size:
+        terminal_helpers.extend([
+            "static inline meme_opt_TerminalSize _meme_terminal_size(void) {",
+            "    struct winsize ws;",
+            "    int ok = 0;",
+            "    memset(&ws, 0, sizeof(ws));",
+            "    if (isatty(STDOUT_FILENO) && ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row > 0 && ws.ws_col > 0) {",
+            "        ok = 1;",
+            "    } else {",
+            "        memset(&ws, 0, sizeof(ws));",
+            "        if (isatty(STDIN_FILENO) && ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row > 0 && ws.ws_col > 0) {",
+            "            ok = 1;",
+            "        }",
+            "    }",
+            "    if (!ok) return (meme_opt_TerminalSize){0};",
+            "    TerminalSize* ts = (TerminalSize*)malloc(sizeof(TerminalSize));",
+            "    if (!ts) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    ts->rows = (int64_t)ws.ws_row;",
+            "    ts->cols = (int64_t)ws.ws_col;",
+            "    return (meme_opt_TerminalSize){ .present = true, .value = ts };",
+            "}",
+            "",
+        ])
+
+    if gen.uses_read_key:
+        terminal_helpers.extend([
+            "static inline int64_t _meme_now_ns(void) {",
+            "    struct timespec ts;",
+            "    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;",
+            "    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;",
+            "}",
+            "",
+            "static inline int _meme_read_byte(bool has_timeout, int64_t timeout_ms, unsigned char* out) {",
+            "    int64_t deadline_ns = 0;",
+            "    if (has_timeout) {",
+            "        if (timeout_ms < 0) timeout_ms = 0;",
+            "        int64_t now_ns = _meme_now_ns();",
+            "        if (timeout_ms > INT64_MAX / 1000000LL || (now_ns > 0 && timeout_ms > (INT64_MAX - now_ns) / 1000000LL)) {",
+            "            deadline_ns = INT64_MAX;",
+            "        } else {",
+            "            deadline_ns = now_ns + timeout_ms * 1000000LL;",
+            "        }",
+            "    }",
+            "    for (;;) {",
+            "        int wait_ms = -1;",
+            "        if (has_timeout) {",
+            "            int64_t rem_ns = deadline_ns - _meme_now_ns();",
+            "            if (rem_ns <= 0) {",
+            "                wait_ms = 0;",
+            "            } else {",
+            "                int64_t rem_ms = rem_ns / 1000000LL + ((rem_ns % 1000000LL) != 0 ? 1LL : 0LL);",
+            "                wait_ms = rem_ms > (int64_t)INT_MAX ? INT_MAX : (int)rem_ms;",
+            "            }",
+            "        }",
+            "        struct pollfd pfd;",
+            "        pfd.fd = STDIN_FILENO;",
+            "        pfd.events = POLLIN;",
+            "        pfd.revents = 0;",
+            "        int pr = poll(&pfd, 1, wait_ms);",
+            "        if (pr < 0) {",
+            "            if (errno == EINTR) {",
+            "                if (has_timeout && _meme_now_ns() >= deadline_ns) return 0;",
+            "                continue;",
+            "            }",
+            "            return -1;",
+            "        }",
+            "        if (pr == 0) {",
+            "            if (has_timeout && _meme_now_ns() < deadline_ns) continue;",
+            "            return 0;",
+            "        }",
+            "        unsigned char b = 0;",
+            "        ssize_t n = read(STDIN_FILENO, &b, 1);",
+            "        if (n == 1) {",
+            "            *out = b;",
+            "            return 1;",
+            "        }",
+            "        if (n == 0) return -1;",
+            "        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {",
+            "            if (has_timeout && _meme_now_ns() >= deadline_ns) return 0;",
+            "            continue;",
+            "        }",
+            "        return -1;",
+            "    }",
+            "}",
+            "",
+            "static inline meme_opt_String _meme_opt_str_lit(const char* s) {",
+            "    return (meme_opt_String){ .present = true, .value = s };",
+            "}",
+            "",
+            "static inline meme_opt_String _meme_opt_str_buf(const char* buf, size_t len) {",
+            "    char* res = (char*)malloc(len + 1);",
+            "    if (!res) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    memcpy(res, buf, len);",
+            "    res[len] = '\\0';",
+            "    return (meme_opt_String){ .present = true, .value = res };",
+            "}",
+            "",
+            "static inline bool _meme_csi_eq(const unsigned char* seq, size_t len, const char* pat) {",
+            "    size_t plen = strlen(pat);",
+            "    return len == plen && memcmp(seq, pat, plen) == 0;",
+            "}",
+            "",
+            "static inline meme_opt_String _meme_read_key(bool has_timeout, int64_t timeout_ms) {",
+            "    unsigned char b0 = 0;",
+            "    if (_meme_read_byte(has_timeout, timeout_ms, &b0) <= 0) {",
+            "        return (meme_opt_String){0};",
+            "    }",
+            "    if (b0 == 0x0D || b0 == 0x0A) return _meme_opt_str_lit(\"enter\");",
+            "    if (b0 == 0x09) return _meme_opt_str_lit(\"tab\");",
+            "    if (b0 == 0x7F || b0 == 0x08) return _meme_opt_str_lit(\"backspace\");",
+            "    if (b0 == 0x00) return _meme_opt_str_lit(\"ctrl+space\");",
+            "    if (b0 >= 0x01 && b0 <= 0x1A) {",
+            "        char buf[6];",
+            "        memcpy(buf, \"ctrl+\", 5);",
+            "        buf[5] = (char)(b0 + 0x60);",
+            "        return _meme_opt_str_buf(buf, 6);",
+            "    }",
+            "    if (b0 == 0x1B) {",
+            "        unsigned char b1 = 0;",
+            "        if (_meme_read_byte(true, 25LL, &b1) <= 0) {",
+            "            return _meme_opt_str_lit(\"escape\");",
+            "        }",
+            "        if (b1 == 0x5B) {",
+            "            unsigned char seq[16];",
+            "            size_t slen = 0;",
+            "            seq[slen++] = 0x5B;",
+            "            while (slen < 16) {",
+            "                unsigned char nb = 0;",
+            "                if (_meme_read_byte(true, 25LL, &nb) <= 0) break;",
+            "                seq[slen++] = nb;",
+            "                if (nb >= 0x40 && nb <= 0x7E) break;",
+            "            }",
+            "            if (slen == 1) return _meme_opt_str_lit(\"alt+[\");",
+            "            if (_meme_csi_eq(seq, slen, \"[A\")) return _meme_opt_str_lit(\"up\");",
+            "            if (_meme_csi_eq(seq, slen, \"[B\")) return _meme_opt_str_lit(\"down\");",
+            "            if (_meme_csi_eq(seq, slen, \"[C\")) return _meme_opt_str_lit(\"right\");",
+            "            if (_meme_csi_eq(seq, slen, \"[D\")) return _meme_opt_str_lit(\"left\");",
+            "            if (_meme_csi_eq(seq, slen, \"[H\") || _meme_csi_eq(seq, slen, \"[1~\") || _meme_csi_eq(seq, slen, \"[7~\")) return _meme_opt_str_lit(\"home\");",
+            "            if (_meme_csi_eq(seq, slen, \"[F\") || _meme_csi_eq(seq, slen, \"[4~\") || _meme_csi_eq(seq, slen, \"[8~\")) return _meme_opt_str_lit(\"end\");",
+            "            if (_meme_csi_eq(seq, slen, \"[2~\")) return _meme_opt_str_lit(\"insert\");",
+            "            if (_meme_csi_eq(seq, slen, \"[3~\")) return _meme_opt_str_lit(\"delete\");",
+            "            if (_meme_csi_eq(seq, slen, \"[5~\")) return _meme_opt_str_lit(\"page_up\");",
+            "            if (_meme_csi_eq(seq, slen, \"[6~\")) return _meme_opt_str_lit(\"page_down\");",
+            "            if (_meme_csi_eq(seq, slen, \"[Z\")) return _meme_opt_str_lit(\"shift+tab\");",
+            "            if (_meme_csi_eq(seq, slen, \"[11~\")) return _meme_opt_str_lit(\"f1\");",
+            "            if (_meme_csi_eq(seq, slen, \"[12~\")) return _meme_opt_str_lit(\"f2\");",
+            "            if (_meme_csi_eq(seq, slen, \"[13~\")) return _meme_opt_str_lit(\"f3\");",
+            "            if (_meme_csi_eq(seq, slen, \"[14~\")) return _meme_opt_str_lit(\"f4\");",
+            "            if (_meme_csi_eq(seq, slen, \"[15~\")) return _meme_opt_str_lit(\"f5\");",
+            "            if (_meme_csi_eq(seq, slen, \"[17~\")) return _meme_opt_str_lit(\"f6\");",
+            "            if (_meme_csi_eq(seq, slen, \"[18~\")) return _meme_opt_str_lit(\"f7\");",
+            "            if (_meme_csi_eq(seq, slen, \"[19~\")) return _meme_opt_str_lit(\"f8\");",
+            "            if (_meme_csi_eq(seq, slen, \"[20~\")) return _meme_opt_str_lit(\"f9\");",
+            "            if (_meme_csi_eq(seq, slen, \"[21~\")) return _meme_opt_str_lit(\"f10\");",
+            "            if (_meme_csi_eq(seq, slen, \"[23~\")) return _meme_opt_str_lit(\"f11\");",
+            "            if (_meme_csi_eq(seq, slen, \"[24~\")) return _meme_opt_str_lit(\"f12\");",
+            "            return _meme_opt_str_lit(\"unknown\");",
+            "        }",
+            "        if (b1 == 0x4F) {",
+            "            unsigned char b2 = 0;",
+            "            if (_meme_read_byte(true, 25LL, &b2) <= 0) {",
+            "                return _meme_opt_str_lit(\"alt+O\");",
+            "            }",
+            "            if (b2 == 'A') return _meme_opt_str_lit(\"up\");",
+            "            if (b2 == 'B') return _meme_opt_str_lit(\"down\");",
+            "            if (b2 == 'C') return _meme_opt_str_lit(\"right\");",
+            "            if (b2 == 'D') return _meme_opt_str_lit(\"left\");",
+            "            if (b2 == 'H') return _meme_opt_str_lit(\"home\");",
+            "            if (b2 == 'F') return _meme_opt_str_lit(\"end\");",
+            "            if (b2 == 'P') return _meme_opt_str_lit(\"f1\");",
+            "            if (b2 == 'Q') return _meme_opt_str_lit(\"f2\");",
+            "            if (b2 == 'R') return _meme_opt_str_lit(\"f3\");",
+            "            if (b2 == 'S') return _meme_opt_str_lit(\"f4\");",
+            "            return _meme_opt_str_lit(\"unknown\");",
+            "        }",
+            "        if (b1 >= 0x20 && b1 <= 0x7E) {",
+            "            char buf[5];",
+            "            memcpy(buf, \"alt+\", 4);",
+            "            buf[4] = (char)b1;",
+            "            return _meme_opt_str_buf(buf, 5);",
+            "        }",
+            "        return _meme_opt_str_lit(\"unknown\");",
+            "    }",
+            "    if (b0 >= 0x20 && b0 <= 0x7E) {",
+            "        char ch = (char)b0;",
+            "        return _meme_opt_str_buf(&ch, 1);",
+            "    }",
+            "    if (b0 >= 0xC2 && b0 <= 0xF4) {",
+            "        size_t need = (b0 <= 0xDF) ? 2 : ((b0 <= 0xEF) ? 3 : 4);",
+            "        unsigned char ubuf[4];",
+            "        ubuf[0] = b0;",
+            "        for (size_t i = 1; i < need; ++i) {",
+            "            unsigned char nb = 0;",
+            "            if (_meme_read_byte(true, 25LL, &nb) <= 0 || (nb & 0xC0) != 0x80) {",
+            "                return _meme_opt_str_lit(\"unknown\");",
+            "            }",
+            "            ubuf[i] = nb;",
+            "        }",
+            "        uint32_t cp = 0;",
+            "        if (need == 2) {",
+            "            cp = ((uint32_t)(ubuf[0] & 0x1F) << 6) | (uint32_t)(ubuf[1] & 0x3F);",
+            "            if (cp < 0x80 || cp > 0x7FF) return _meme_opt_str_lit(\"unknown\");",
+            "        } else if (need == 3) {",
+            "            cp = ((uint32_t)(ubuf[0] & 0x0F) << 12) | ((uint32_t)(ubuf[1] & 0x3F) << 6) | (uint32_t)(ubuf[2] & 0x3F);",
+            "            if (cp < 0x800 || cp > 0xFFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return _meme_opt_str_lit(\"unknown\");",
+            "        } else {",
+            "            cp = ((uint32_t)(ubuf[0] & 0x07) << 18) | ((uint32_t)(ubuf[1] & 0x3F) << 12) | ((uint32_t)(ubuf[2] & 0x3F) << 6) | (uint32_t)(ubuf[3] & 0x3F);",
+            "            if (cp < 0x10000 || cp > 0x10FFFF) return _meme_opt_str_lit(\"unknown\");",
+            "        }",
+            "        return _meme_opt_str_buf((const char*)ubuf, need);",
+            "    }",
+            "    return _meme_opt_str_lit(\"unknown\");",
+            "}",
+            "",
+        ])
+
+    if gen.uses_sleep_ms:
+        terminal_helpers.extend([
+            "static inline void _meme_sleep_ms(int64_t ms) {",
+            "    if (ms <= 0) return;",
+            "    struct timespec req;",
+            "    struct timespec rem;",
+            "    req.tv_sec = (time_t)(ms / 1000LL);",
+            "    req.tv_nsec = (long)((ms % 1000LL) * 1000000LL);",
+            "    while (nanosleep(&req, &rem) < 0 && errno == EINTR) {",
+            "        req = rem;",
+            "    }",
+            "}",
+            "",
+        ])
+
     if gen.uses_run_command or gen.uses_run_interactive:
         headers[-1:-1] = [
             "#include <poll.h>",
             "#include <signal.h>",
             "#include <sys/wait.h>",
+        ]
+    elif gen.uses_read_key:
+        headers[-1:-1] = [
+            "#include <poll.h>",
+        ]
+    if gen.uses_raw_mode or gen.uses_terminal_size:
+        headers[-1:-1] = [
+            "#include <termios.h>",
+            "#include <sys/ioctl.h>",
         ]
 
     out = (
@@ -5118,6 +5453,7 @@ def generate_c(ir: ProgramIR) -> str:
         + record_writers
         + opt_file_helpers
         + process_helpers
+        + terminal_helpers
         + fn_fwd_decls
         + fn_blocks
         + main_lines

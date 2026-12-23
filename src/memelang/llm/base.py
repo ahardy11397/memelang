@@ -52,7 +52,7 @@ Translate the user's English `.meme` source file into a strict JSON object match
 
 ### Allowed Static Types (`MemeType`)
 `"Int"`, `"Float"`, `"Bool"`, `"String"`, `"List<Int>"`, `"List<Float>"`, `"List<Bool>"`, `"List<String>"`, `"List<List<Int>>"`, `"List<List<Float>>"`, `"List<List<Bool>>"`, `"List<List<String>>"`, `"Map<K, V>"` (where `K` is `"Int"`, `"Bool"`, or `"String"`), `"Optional<T>"` (where `T` is any scalar, record, `List`, or `Map`), `<RecordName>`, `"List<<RecordName>>"`, `"Void"`.
-Built-in record (always available without `record_def`; never redefine): `ProcessResult(exit_code: Int, stdout: String, stderr: String)`.
+Built-in records (always available without `record_def`; never redefine): `ProcessResult(exit_code: Int, stdout: String, stderr: String)`, `TerminalSize(rows: Int, cols: Int)`.
 
 ### Allowed Expressions (`expr_type` REQUIRED on every expression)
 - `{"expr_type": "literal", "value": 10, "data_type": "Int"}` (also `"Float"`, `"Bool"`, `"String"`)
@@ -104,6 +104,9 @@ Built-in record (always available without `record_def`; never redefine): `Proces
 - `{"expr_type": "current_dir"}` (`current directory`, returns `"String"`)
 - `{"expr_type": "try_change_dir", "path": <String expr>}` (`try change directory <path>`, changes process cwd and returns `"Bool"`)
 - `{"expr_type": "read_line_opt", "prompt": "", "default_val": <optional default expr>}` (`read line or else nothing` -> `"Optional<String>"`, or `read line or else <fallback>` -> `"String"`, EOF-aware single-line stdin read)
+- `{"expr_type": "is_terminal"}` (`is terminal`, returns `"Bool"`, true iff both stdin and stdout are TTYs)
+- `{"expr_type": "terminal_size"}` (`terminal size`, returns `"Optional<TerminalSize>"`, `nothing` when not a TTY or unavailable)
+- `{"expr_type": "read_key", "timeout_ms": <optional Int expr or null>}` (`read key` or `read key within <ms> milliseconds`, returns `"Optional<String>"` decoded canonical key name or `nothing` on EOF/timeout)
 - `{"expr_type": "read_json_list", "filepath": <String expr>, "element_type": "Float", "default_val": <optional default expr>}` (`read json file <path> as List<T> or else nothing` where `element_type` is `"Int"`, `"Float"`, `"String"`, or `"Bool"`, or `read JSON number list from <path>` defaulting to `"Float"`)
 - `{"expr_type": "read_json_record", "record_name": "User", "filepath": <String expr>, "default_val": <optional default expr>}` (`read json record <RecordName> from file <path> or else nothing`, returns `"Optional<RecordName>"`)
 - `{"expr_type": "read_json_records", "record_name": "User", "filepath": <String expr>, "default_val": <optional default expr>}` (`read json records <RecordName> from file <path> or else nothing`, returns `"Optional<List<RecordName>>"`)
@@ -157,6 +160,10 @@ Built-in record (always available without `record_def`; never redefine): `Proces
 - `{"op": "create_directory", "path": <String expr>}` (`create directory <path>`, idempotent mkdir -p)
 - `{"op": "change_dir", "path": <String expr>}` (`change directory <path>`, changes process cwd or prints error and exits 1)
 - `{"op": "set_env_var", "var_name": <String expr>, "value": <String expr>}` (`set environment variable <name> to <value>`, updates env var in-place or exits 1 on invalid name)
+- `{"op": "enter_raw_mode"}` (`enter raw mode`, enables raw TTY input mode if stdin is a TTY and registers auto-restore on exit)
+- `{"op": "exit_raw_mode"}` (`exit raw mode`, restores original TTY mode if raw mode is active)
+- `{"op": "print_raw", "expressions": [<expr>, ...]}` (`print without newline <expr>, ...`, space-separated stdout output with no trailing newline and immediate flush)
+- `{"op": "sleep_ms", "duration_ms": <Int expr>}` (`sleep <ms> milliseconds`, EINTR-safe millisecond sleep; `<= 0` is a no-op)
 - `{"op": "import_stmt", "module": "math_utils"}` (`use <module-name>`, bare identifier, top-level only)
 - `{"op": "test_block_stmt", "name": "my_test", "body": [...]}` (`test <name>:` top-level test block with assertions, skipped during normal execution, runnable via `--meme-test <name>`)
 

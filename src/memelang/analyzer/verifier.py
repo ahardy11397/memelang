@@ -34,7 +34,9 @@ from memelang.ir.schema import (
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptySetExpr,
+    EnterRawModeStmt,
     EnvVarExpr,
+    ExitRawModeStmt,
     ExitStmt,
     FailStmt,
     FileExistsExpr,
@@ -53,6 +55,7 @@ from memelang.ir.schema import (
     IsLetterExpr,
     IsUpperExpr,
     IsLowerExpr,
+    IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
     ListIndexExpr,
@@ -77,6 +80,7 @@ from memelang.ir.schema import (
     ParseIntExpr,
     ParseIntOrDefaultExpr,
     PrintErrorStmt,
+    PrintRawStmt,
     PrintStmt,
     ProgramIR,
     RandomIntExpr,
@@ -87,6 +91,7 @@ from memelang.ir.schema import (
     ReadJsonListExpr,
     ReadJsonRecordExpr,
     ReadJsonRecordsExpr,
+    ReadKeyExpr,
     ReadLineOptExpr,
     RecordDefStmt,
     RecordFieldExpr,
@@ -102,6 +107,7 @@ from memelang.ir.schema import (
     SetLengthExpr,
     SetRemoveStmt,
     Sha256Expr,
+    SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
@@ -119,6 +125,7 @@ from memelang.ir.schema import (
     SwitchStmt,
     SynthesisItem,
     SynthesisResult,
+    TerminalSizeExpr,
     TestBlockStmt,
     TryChangeDirExpr,
     UnaryOpExpr,
@@ -1350,6 +1357,23 @@ class _StaticChecker:
                 expr.default_val, "String", expr.expr_type, scope, stmt_idx
             )
 
+        if isinstance(expr, IsTerminalExpr):
+            return "Bool"
+
+        if isinstance(expr, TerminalSizeExpr):
+            return "Optional<TerminalSize>"
+
+        if isinstance(expr, ReadKeyExpr):
+            if expr.timeout_ms is not None:
+                self._expect_type(
+                    expr.timeout_ms,
+                    "Int",
+                    scope,
+                    stmt_idx,
+                    "`read_key` timeout must be Int",
+                )
+            return "Optional<String>"
+
         if isinstance(expr, (ReadJsonRecordExpr, ReadJsonRecordsExpr)):
             self._expect_type(
                 expr.filepath,
@@ -1848,8 +1872,13 @@ class _StaticChecker:
                 )
             return False
 
-        if isinstance(stmt, (PrintStmt, PrintErrorStmt)):
-            kw = "print error" if isinstance(stmt, PrintErrorStmt) else "print"
+        if isinstance(stmt, (PrintStmt, PrintErrorStmt, PrintRawStmt)):
+            if isinstance(stmt, PrintErrorStmt):
+                kw = "print error"
+            elif isinstance(stmt, PrintRawStmt):
+                kw = "print without newline"
+            else:
+                kw = "print"
             if not stmt.expressions:
                 raise StaticVerificationError(f"`{kw}` requires at least one expression", stmt_idx)
             for e in stmt.expressions:
@@ -2287,6 +2316,19 @@ class _StaticChecker:
             )
             self._expect_type(
                 stmt.value, "String", scope, stmt_idx, f"`{stmt.op}` value must be String"
+            )
+            return False
+
+        if isinstance(stmt, (EnterRawModeStmt, ExitRawModeStmt)):
+            return False
+
+        if isinstance(stmt, SleepMsStmt):
+            self._expect_type(
+                stmt.duration_ms,
+                "Int",
+                scope,
+                stmt_idx,
+                "`sleep_ms` duration must be Int",
             )
             return False
 
