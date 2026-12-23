@@ -29,9 +29,8 @@ SHA256SUMS
   - `README.txt` — version- and platform-matched quick-start text generated
     from the release tag in CI so releases never ship a stale version string
 - **`SHA256SUMS`**: standard GNU `sha256sum` format (`<64-hex>  <filename>`),
-  sorted with `LC_ALL=C`, one line per tarball **plus one line for the wheel
-  and the sdist** (both checksummed alongside the native tarballs since the
-  build-python checkout is pinned to the same tag).
+  sorted with `LC_ALL=C`, one line per tarball. Native-only since the Python
+  wheel/sdist stopped being published (see section 4).
 
 ---
 
@@ -149,31 +148,40 @@ To backfill multi-platform tarballs and `SHA256SUMS` onto the already-published
 
 ---
 
-## 4. Python wheel publishing (no PyPI)
+## 4. Python toolchain: source-only, not published
 
-The Python reference toolchain (`memelang` import package, `meme` CLI) is **not
-published to PyPI**: PyPI rejects `memelang` as "too similar to an existing
-project" (`meme-lang`, an unrelated 2022 package), and `meme` is already taken.
-The distribution name stays `memelang` everywhere.
+As of this contract change, the release pipeline publishes **native tarballs
+only**. The Python wheel and sdist are no longer built by CI and no longer
+attached to GitHub Releases, so users never receive an unmaintained-looking
+duplicate distribution of the toolchain. The `build-python` job was removed
+from `.github/workflows/release.yml` and `SHA256SUMS` covers the four
+tarballs only.
 
-Instead, the `build-python` job in `.github/workflows/release.yml` runs
-`uv build` on every release/tag and attaches the wheel and sdist to the GitHub
-Release alongside the native tarballs and `SHA256SUMS`. Its checkout is pinned
-to the released tag (`ref: ${{ inputs.tag || github.ref }}`), so dispatched
-backfill releases build Python artifacts from the same commit as the native
-ones, and `SHA256SUMS` covers the wheel and sdist as well:
+The Python reference toolchain (`memelang` import package, `meme` CLI) stays
+in the repository as the development reference implementation and optional
+LLM-dictation workbench, and is run from a clone only:
 
-- Install: `pipx install https://github.com/ahardy11397/memelang/releases/download/<TAG>/memelang-<PEP440>.whl`
-- Run without installing: `uvx --from <wheel URL> meme --help`
-- Keep `version` in `pyproject.toml` and `__version__` in
-  `src/memelang/__init__.py` synchronized in PEP 440 form (e.g. `0.7.0b0` for
-  `v0.7.0-beta`).
+```bash
+git clone https://github.com/ahardy11397/memelang.git
+cd memelang && uv sync
+uv run meme --help
+```
 
-If a PyPI listing is ever wanted, a distinct distribution name must be chosen,
-set as `[project] name` in `pyproject.toml`, and configured as a PyPI Trusted
-Publisher (owner `ahardy11397`, repo `memelang`, workflow `release.yml`,
-environment chosen at that time). The old `publish.yml` workflow and `pypi`
-GitHub environment were removed when PyPI was skipped.
+It is **not published to PyPI** (PyPI rejects `memelang` as "too similar to
+an existing project" — `meme-lang`, an unrelated 2022 package — and `meme`
+is already taken). The distribution name stays `memelang` everywhere. Keep
+`version` in `pyproject.toml` and `__version__` in `src/memelang/__init__.py`
+synchronized in PEP 440 form (e.g. `0.7.0b0` for `v0.7.0-beta`) for as long
+the source tree is released via tags.
+
+If a PyPI listing is ever wanted later, a distinct distribution name must be
+chosen, set as `[project] name` in `pyproject.toml`, and configured as a PyPI
+Trusted Publisher (owner `ahardy11397`, repo `memelang`, workflow
+`release.yml`, environment chosen at that time). The old `publish.yml`
+workflow and `pypi` GitHub environment were removed when PyPI was skipped.
+Per the v1.0 roadmap, the Python reference implementation is scheduled for
+full removal once native parity (meme-nn dictation, native test harness)
+lands — see `docs/roadmap.md`.
 
 ---
 

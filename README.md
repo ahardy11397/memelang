@@ -26,12 +26,8 @@ The shipped toolchain is **fully native**: the compiler itself is written in Mem
   ```
   The **v0.7.0-beta** release ships tarballs plus `SHA256SUMS` for `linux-x86_64`, `linux-aarch64`, `macos-arm64`, and `macos-x86_64` (see [docs/RELEASING.md](docs/RELEASING.md)). The one-line installer detects your platform and verifies the checksum.
 - **Python workshop (`meme` CLI — all 6 targets, `meme test`, lockfiles, LLM dictation):**
-  Install the wheel attached to the GitHub release (Python 3.13+), or run from a clone:
-  ```bash
-  pipx install https://github.com/ahardy11397/memelang/releases/download/v0.7.0-beta/memelang-0.7.0b0-py3-none-any.whl
-  # or run without installing:
-  uvx --from https://github.com/ahardy11397/memelang/releases/download/v0.7.0-beta/memelang-0.7.0b0-py3-none-any.whl meme --help
-  ```
+  source-only, run from a clone (the wheel/sdist are no longer attached to
+  releases — the published toolchain is native-only):
   ```bash
   git clone https://github.com/ahardy11397/memelang.git
   cd memelang && uv sync
