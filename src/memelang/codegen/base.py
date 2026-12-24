@@ -69,6 +69,7 @@ from memelang.ir.schema import (
     RunInteractiveExpr,
     SetContainsExpr,
     SetLengthExpr,
+    SetLiteralExpr,
     Sha256Expr,
     StrContainsExpr,
     StrEndsWithExpr,
@@ -266,7 +267,7 @@ def _scan_expr_builtin_records(expr: IRExpr, used: set[str]) -> None:
     elif isinstance(expr, MapLiteralExpr):
         _collect_builtin_names_from_type(expr.key_type, used)
         _collect_builtin_names_from_type(expr.value_type, used)
-    elif isinstance(expr, EmptySetExpr):
+    elif isinstance(expr, (EmptySetExpr, SetLiteralExpr)):
         _collect_builtin_names_from_type(expr.element_type, used)
     elif isinstance(expr, (RecordLiteralExpr, ReadJsonRecordExpr, ReadJsonRecordsExpr)):
         _collect_builtin_names_from_type(expr.record_name, used)
@@ -438,7 +439,7 @@ class BaseGen:
             return mt[1] if mt else "String"
         if isinstance(expr, (MapHasKeyExpr, SetContainsExpr)):
             return "Bool"
-        if isinstance(expr, EmptySetExpr):
+        if isinstance(expr, (EmptySetExpr, SetLiteralExpr)):
             return f"Set<{expr.element_type}>"
         if isinstance(expr, SetLengthExpr):
             return "Int"
@@ -460,5 +461,7 @@ class BaseGen:
         if isinstance(expr, BinaryOpExpr):
             if expr.op in ("==", "!=", "<", "<=", ">", ">=", "and", "or"):
                 return "Bool"
+            if expr.op == "//":
+                return "Int"
             return self.infer_type(expr.left, scope)
         return self.unknown_type

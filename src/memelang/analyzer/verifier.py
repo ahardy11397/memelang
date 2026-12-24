@@ -105,6 +105,7 @@ from memelang.ir.schema import (
     SetContainsExpr,
     SetEnvVarStmt,
     SetLengthExpr,
+    SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
     SleepMsStmt,
@@ -918,11 +919,19 @@ class _StaticChecker:
             left_t = self.infer_expr_type(expr.left, scope, stmt_idx)
             right_t = self.infer_expr_type(expr.right, scope, stmt_idx)
 
-            if expr.op in ("/", "%") and isinstance(expr.right, LiteralExpr):
+            if expr.op in ("/", "//", "%") and isinstance(expr.right, LiteralExpr):
                 if expr.right.value in (0, 0.0) and not isinstance(expr.right.value, bool):
                     raise StaticVerificationError(
                         f"Division or modulo by literal zero (`{expr.op} 0`)", stmt_idx
                     )
+
+            if expr.op == "//":
+                if left_t == "Int" and right_t == "Int":
+                    return "Int"
+                raise StaticVerificationError(
+                    f"Incompatible operand types for `//`: {left_t} and {right_t}",
+                    stmt_idx,
+                )
 
             if expr.op == "+":
                 if left_t == right_t and left_t in ("Int", "Float", "String"):
@@ -1552,6 +1561,22 @@ class _StaticChecker:
                     f"Set element type must be Int, Float, Bool, String, or record, got `{expr.element_type}`",
                     stmt_idx,
                 )
+            return cast(MemeType, f"Set<{expr.element_type}>")
+
+        if isinstance(expr, SetLiteralExpr):
+            self._validate_type(expr.element_type, stmt_idx, allow_void=False)
+            if expr.element_type not in ("Int", "Float", "Bool", "String") and expr.element_type not in self.records:
+                raise StaticVerificationError(
+                    f"Set element type must be Int, Float, Bool, String, or record, got `{expr.element_type}`",
+                    stmt_idx,
+                )
+            for el in expr.elements:
+                el_t = self.infer_expr_type(el, scope, stmt_idx)
+                if el_t != expr.element_type:
+                    raise StaticVerificationError(
+                        f"Set literal element type mismatch: expected `{expr.element_type}`, got `{el_t}`",
+                        stmt_idx,
+                    )
             return cast(MemeType, f"Set<{expr.element_type}>")
 
         if isinstance(expr, SetContainsExpr):

@@ -110,6 +110,7 @@ from memelang.ir.schema import (
     SetContainsExpr,
     SetEnvVarStmt,
     SetLengthExpr,
+    SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
     SleepMsStmt,
@@ -287,7 +288,7 @@ class _CppGen(BaseGen):
             right = self.gen_expr(expr.right, scope)
             if expr.op == "%" and self.infer_type(expr.left, scope) == "Float":
                 return f"std::fmod({left}, {right})"
-            op_map = {"and": "&&", "or": "||"}
+            op_map = {"and": "&&", "or": "||", "//": "/"}
             cpp_op = op_map.get(expr.op, expr.op)
             return f"({left} {cpp_op} {right})"
 
@@ -579,6 +580,12 @@ class _CppGen(BaseGen):
 
         if isinstance(expr, EmptySetExpr):
             return f"{_cpp_type(f'Set<{expr.element_type}>')}{{}}"
+
+        if isinstance(expr, SetLiteralExpr):
+            if not expr.elements:
+                return f"{_cpp_type(f'Set<{expr.element_type}>')}{{}}"
+            elems = ", ".join(self.gen_expr(e, scope) for e in expr.elements)
+            return f"{_cpp_type(f'Set<{expr.element_type}>')}(std::set<{_cpp_type(expr.element_type)}>{{{elems}}})"
 
         if isinstance(expr, SetContainsExpr):
             return f"(({self.gen_expr(expr.target, scope)}).read().contains({self.gen_expr(expr.value, scope)}))"

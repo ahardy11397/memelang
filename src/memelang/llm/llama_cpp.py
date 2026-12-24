@@ -30,14 +30,14 @@ nested-list-type ::= "\"List<List<Int>>\"" | "\"List<List<Float>>\"" | "\"List<L
 map-type ::= "\"Map<" [a-zA-Z0-9_]+ ", " [a-zA-Z0-9_<> ,]+ ">\""
 optional-type ::= "\"Optional<" [a-zA-Z0-9_<> ,]+ ">\""
 bin-op ::= int-bin-op | bool-cmp-op
-int-bin-op ::= "\"+\"" | "\"-\"" | "\"*\"" | "\"/\"" | "\"%\""
+int-bin-op ::= "\"+\"" | "\"-\"" | "\"*\"" | "\"/\"" | "\"//\"" | "\"%\""
 compound-op ::= "\"+\"" | "\"-\"" | "\"*\"" | "\"/\""
 bool-cmp-op ::= "\"==\"" | "\"!=\"" | "\"<\"" | "\"<=\"" | "\">\"" | "\">=\"" | "\"and\"" | "\"or\""
 un-op ::= "\"-\"" | "\"not\""
 sort-dir ::= "\"ascending\"" | "\"descending\""
 opt-source-line ::= (ws "," ws "\"source_line\"" ws ":" ws (pos-int | "null"))?
 
-ir-expr ::= literal-expr | list-literal-expr | var-ref-expr | random-int-expr | random-list-expr | binary-op-expr | unary-op-expr | list-length-expr | list-index-expr | string-length-expr | string-slice-expr | parse-int-expr | parse-int-or-default-expr | format-int-expr | format-float-expr | float-of-expr | number-of-expr | character-of-expr | is-digit-expr | is-letter-expr | is-upper-expr | is-lower-expr | call-expr | read-input-expr | str-ends-with-expr | str-contains-expr | str-starts-with-expr | string-replace-expr | string-upper-expr | string-lower-expr | string-trim-expr | string-split-expr | string-join-expr | string-index-of-expr | string-char-at-expr | file-exists-expr | read-file-string-expr | read-file-lines-expr | list-files-expr | arg-count-expr | arg-at-expr | read-json-list-expr | read-json-record-expr | read-json-records-expr | record-literal-expr | record-field-expr | map-literal-expr | map-get-expr | map-has-key-expr | optional-none-expr | optional-wrap-expr | optional-is-nothing-expr | optional-unwrap-expr | optional-unwrap-or-default-expr | run-command-expr | run-interactive-expr | current-dir-expr | try-change-dir-expr | read-line-opt-expr | is-terminal-expr | terminal-size-expr | read-key-expr
+ir-expr ::= literal-expr | list-literal-expr | set-literal-expr | var-ref-expr | random-int-expr | random-list-expr | binary-op-expr | unary-op-expr | list-length-expr | list-index-expr | string-length-expr | string-slice-expr | parse-int-expr | parse-int-or-default-expr | format-int-expr | format-float-expr | float-of-expr | number-of-expr | character-of-expr | is-digit-expr | is-letter-expr | is-upper-expr | is-lower-expr | call-expr | read-input-expr | str-ends-with-expr | str-contains-expr | str-starts-with-expr | string-replace-expr | string-upper-expr | string-lower-expr | string-trim-expr | string-split-expr | string-join-expr | string-index-of-expr | string-char-at-expr | file-exists-expr | read-file-string-expr | read-file-lines-expr | list-files-expr | arg-count-expr | arg-at-expr | read-json-list-expr | read-json-record-expr | read-json-records-expr | record-literal-expr | record-field-expr | map-literal-expr | map-get-expr | map-has-key-expr | optional-none-expr | optional-wrap-expr | optional-is-nothing-expr | optional-unwrap-expr | optional-unwrap-or-default-expr | run-command-expr | run-interactive-expr | current-dir-expr | try-change-dir-expr | read-line-opt-expr | is-terminal-expr | terminal-size-expr | read-key-expr
 expr-list ::= "[" ws (ir-expr (ws "," ws ir-expr)*)? ws "]"
 
 int-lit-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"literal\"" ws "," ws "\"value\"" ws ":" ws integer ws "," ws "\"data_type\"" ws ":" ws "\"Int\"" ws "}"
@@ -57,6 +57,7 @@ literal-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"literal\"" ws "," ws (
   | "\"value\"" ws ":" ws string ws "," ws "\"data_type\"" ws ":" ws "\"String\""
 ) ws "}"
 list-literal-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"list_literal\"" ws "," ws "\"elements\"" ws ":" ws expr-list ws "," ws "\"element_type\"" ws ":" ws non-void-type ws "}"
+set-literal-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"set_literal\"" ws "," ws "\"elements\"" ws ":" ws expr-list ws "," ws "\"element_type\"" ws ":" ws non-void-type ws "}"
 var-ref-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"var_ref\"" ws "," ws "\"name\"" ws ":" ws ident-str ws "}"
 random-int-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"random_int\"" ws "," ws "\"min_val\"" ws ":" ws int-expr ws "," ws "\"max_val\"" ws ":" ws int-expr ws "}"
 random-list-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"random_list\"" ws "," ws "\"count\"" ws ":" ws int-expr ws "," ws "\"min_val\"" ws ":" ws int-expr ws "," ws "\"max_val\"" ws ":" ws int-expr (ws "," ws "\"implicit_bounds\"" ws ":" ws boolean)? ws "}"

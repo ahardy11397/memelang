@@ -238,9 +238,10 @@ prompt text is accepted but not displayed today. Either way the value comes
 back typed as requested. `define x from user "..."` is the conversational
 equivalent (**Python toolchain only**).
 
-> **Native note:** on two `Int`s, `/` performs integer division (`7 / 2 == 3`)
-> and `%` is Euclidean modulo, consistently across targets; the explicit `//`
-> integer-division operator is **Python toolchain only**.
+> **Native note:** on two `Int`s, both `/` and explicit `//` perform truncating
+> integer division (`7 / 2 == 3`, `7 // 2 == 3`, `-7 // 2 == -3`) and `%` is
+> Euclidean modulo, consistently across all six reference targets and the native
+> compiler. `//` requires `Int` operands and rejects `Float` statically.
 
 ---
 
@@ -361,8 +362,10 @@ supported natively. (The single-line `sort A into B` copy-sort phrasing is
 - **Bounds checking & negative literal indices:** out-of-range list reads and
   writes fail deterministically with `Error: list index out of range` and exit 1
   in both the native compiler and the Python toolchain. Negative literal indices
-  (`numbers[-1]`, `slice s from -1 to 2`) are additionally rejected statically at
-  check time by the Python toolchain.
+  (`numbers[-1]`, `slice s from -1 to 2`, `char at -1 of s`, `argument -1`,
+  `set numbers[-1] to 0`, `remove item -1 from numbers`) are rejected statically
+  at check time in both the Python toolchain and the native compiler. Negative
+  keys on `Map<Int, V>` remain allowed.
 - English positional indexing (`numbers item 1`, `item last`) is
   **Python toolchain only** (1-based when spoken).
 
@@ -1079,17 +1082,17 @@ for each item in fruits:                # always sorted order
 ```
 
 ### Static Rules & Parity Semantics
-- **Declaration:** `define <name> as empty set of <T>` or
-  `define <name>: Set<T> as empty Set<T>`.
+- **Declaration:** `define <name> as empty set of <T>`,
+  `define <name>: Set<T> as empty Set<T>`, or set literals such as `{5, 1, 5}`
+  (supported across all six reference targets and the native compiler; `{}`
+  remains rejected because its type cannot be inferred).
 - **Operations:** `add <expr> to set <name>` (idempotent);
   `remove <expr> from set <name>` (no-op if absent, native);
   `<name> contains <expr>` (structural equality for records);
   `length of <name>`.
 - **Deterministic sorted iteration:** sets always visit elements in sorted order
   (numeric for numbers, lexicographic byte order for strings, field-order for
-  records) across all six reference targets.
-- **Native note:** set *literals* (`{5, 1, 5}`) are not yet native — declare an
-  empty set and `add` elements.
+  records) across all six reference targets and the native compiler.
 
 ---
 
@@ -1110,8 +1113,8 @@ for each row in grid:
 - **Indexing & mutation:** `g[i][j]` (0-based, native), `set g[i][j] to <val>` (Python toolchain only — natively assign to a row variable and `set g[i] to row`).
 - **Bounds checking:** out-of-bounds indexing prints
   `Error: list index out of range` and exits 1 in both the native compiler and
-  the Python toolchain. Negative literal indices are also rejected statically at
-  check time by the Python toolchain.
+  the Python toolchain. Negative literal indices are rejected statically at
+  check time in both the Python toolchain and the native compiler.
 - **Iteration:** `for each row in grid:`.
 
 ---

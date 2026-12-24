@@ -88,6 +88,7 @@ from memelang.ir.schema import (
     SetAddStmt,
     SetContainsExpr,
     SetLengthExpr,
+    SetLiteralExpr,
     SetRemoveStmt,
     MapSetStmt,
     MemeType,
@@ -306,9 +307,11 @@ class _TSGen(BaseGen):
                 return f"({left} - {right})"
             if expr.op == "*":
                 return f"({left} * {right})"
+            if expr.op == "//":
+                return f"(Math.trunc({left} / {right}) || 0)"
             if expr.op == "/":
                 if left_t == "Int" and right_t == "Int":
-                    return f"Math.trunc({left} / {right})"
+                    return f"(Math.trunc({left} / {right}) || 0)"
                 return f"({left} / {right})"
             if expr.op == "%":
                 return f"({left} % {right})"
@@ -587,6 +590,16 @@ class _TSGen(BaseGen):
 
         if isinstance(expr, EmptySetExpr):
             return f"new Array<{_ts_type(expr.element_type)}>()"
+
+        if isinstance(expr, SetLiteralExpr):
+            self.uses_set = True
+            el_t = expr.element_type
+            if el_t not in ("String", "Int", "Float", "Bool"):
+                self.set_cmp_records.add(el_t)
+            if not expr.elements:
+                return f"new Array<{_ts_type(el_t)}>()"
+            elems = ", ".join(self.gen_expr(e, scope, el_t) for e in expr.elements)
+            return f"_meme_set_from([{elems}], {_ts_set_cmp_expr(el_t)})"
 
         if isinstance(expr, SetContainsExpr):
             tgt = self.gen_expr(expr.target, scope)
@@ -1489,6 +1502,14 @@ def generate_ts(ir: ProgramIR) -> str:
         "",
         "function _meme_set_remove<T>(arr: T[], val: T, cmp: (a: T, b: T) => number): T[] {",
         "    return arr.filter((x) => cmp(x, val) !== 0);",
+        "}",
+        "",
+        "function _meme_set_from<T>(items: T[], cmp: (a: T, b: T) => number): T[] {",
+        "    let out: T[] = [];",
+        "    for (const item of items) {",
+        "        out = _meme_set_add(out, item, cmp);",
+        "    }",
+        "    return out;",
         "}",
         "",
         "function _meme_unwrap_or_else<T, D>(opt: T, dflt: () => D): NonNullable<T> | D {",

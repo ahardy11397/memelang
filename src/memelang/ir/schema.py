@@ -31,6 +31,7 @@ BinaryOperator = Literal[
     "-",
     "*",
     "/",
+    "//",
     "%",
     "==",
     "!=",
@@ -104,6 +105,12 @@ class LiteralExpr(IRNode):
 
 class ListLiteralExpr(IRNode):
     expr_type: Literal["list_literal"] = "list_literal"
+    elements: list[IRExpr]
+    element_type: MemeType
+
+
+class SetLiteralExpr(IRNode):
+    expr_type: Literal["set_literal"] = "set_literal"
     elements: list[IRExpr]
     element_type: MemeType
 
@@ -545,6 +552,7 @@ IRExpr = Annotated[
     | OptionalUnwrapExpr
     | OptionalUnwrapOrDefaultExpr
     | EmptySetExpr
+    | SetLiteralExpr
     | SetContainsExpr
     | SetLengthExpr
     | RunCommandExpr
@@ -1084,6 +1092,7 @@ OptionalIsNothingExpr.model_rebuild()
 OptionalUnwrapExpr.model_rebuild()
 OptionalUnwrapOrDefaultExpr.model_rebuild()
 EmptySetExpr.model_rebuild()
+SetLiteralExpr.model_rebuild()
 SetContainsExpr.model_rebuild()
 SetLengthExpr.model_rebuild()
 RunCommandExpr.model_rebuild()

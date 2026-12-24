@@ -111,6 +111,7 @@ from memelang.ir.schema import (
     SetContainsExpr,
     SetEnvVarStmt,
     SetLengthExpr,
+    SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
     SleepMsStmt,
@@ -238,7 +239,7 @@ _TOKEN_RE = re.compile(
         (?P<STRING>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')
       | (?P<FLOAT>\d+\.\d+)
       | (?P<INT>\d+)
-      | (?P<OP>==|!=|<=|>=|[+\-*/%<>(),\[\]\{\}\.:=])
+      | (?P<OP>==|!=|<=|>=|//|[+\-*/%<>(),\[\]\{\}\.:=])
       | (?P<IDENT>[A-Za-z_][A-Za-z0-9_]*)
     )
     """,
@@ -535,7 +536,7 @@ class _ExprParser:
 
     def parse_mul(self) -> IRExpr:
         left = self.parse_unary()
-        while (t := self.peek()) and t.kind == "OP" and t.val in ("*", "/", "%"):
+        while (t := self.peek()) and t.kind == "OP" and t.val in ("*", "/", "//", "%"):
             op = cast(BinaryOperator, self.consume().val)
             right = self.parse_unary()
             left = BinaryOpExpr(op=op, left=left, right=right)
@@ -679,37 +680,58 @@ class _ExprParser:
 
         if t.kind == "OP" and t.val == "{":
             self.consume("OP", "{")
-            entries: list[MapEntry] = []
-            if not ((nxt := self.peek()) and nxt.kind == "OP" and nxt.val == "}"):
-                while True:
+            if (nxt := self.peek()) and nxt.kind == "OP" and nxt.val == "}":
+                self.consume("OP", "}")
+                raise LLMProviderError(
+                    "Cannot infer type of empty literal `{}`; use `empty Map<K, V>` or `empty Set<T>`"
+                )
+            first = self.parse_or()
+            if (nxt := self.peek()) and nxt.kind == "OP" and nxt.val == ":":
+                self.consume("OP", ":")
+                v = self.parse_or()
+                entries: list[MapEntry] = [MapEntry(key=first, value=v)]
+                while (nxt := self.peek()) and nxt.kind == "OP" and nxt.val == ",":
+                    self.consume("OP", ",")
+                    if (nxt := self.peek()) and nxt.kind == "OP" and nxt.val == "}":
+                        break
                     k = self.parse_or()
                     self.consume("OP", ":")
                     v = self.parse_or()
                     entries.append(MapEntry(key=k, value=v))
-                    if (nxt := self.peek()) and nxt.kind == "OP" and nxt.val == ",":
-                        self.consume("OP", ",")
-                        if (nxt := self.peek()) and nxt.kind == "OP" and nxt.val == "}":
-                            break
-                    else:
-                        break
+                self.consume("OP", "}")
+                k_guessed = _guess_expr_type(
+                    entries[0].key, self.symbols, self.func_returns, self.records
+                )
+                v_guessed = _guess_expr_type(
+                    entries[0].value, self.symbols, self.func_returns, self.records
+                )
+                if not _is_valid_type(k_guessed, self.records) or not _is_valid_type(
+                    v_guessed, self.records
+                ):
+                    raise LLMProviderError(
+                        f"Cannot infer valid map literal types, got Map<{k_guessed}, {v_guessed}>"
+                    )
+                return MapLiteralExpr(key_type=k_guessed, value_type=v_guessed, entries=entries)
+            elems: list[IRExpr] = [first]
+            while (nxt := self.peek()) and nxt.kind == "OP" and nxt.val == ",":
+                self.consume("OP", ",")
+                if (nxt := self.peek()) and nxt.kind == "OP" and nxt.val == "}":
+                    break
+                el = self.parse_or()
+                if (nxt := self.peek()) and nxt.kind == "OP" and nxt.val == ":":
+                    raise LLMProviderError(
+                        "Cannot mix map entries and set elements in `{...}` literal"
+                    )
+                elems.append(el)
             self.consume("OP", "}")
-            if not entries:
-                raise LLMProviderError(
-                    "Cannot infer key/value types of untyped empty map literal `{}`; use `empty Map<KeyType, ValueType>`"
-                )
-            k_guessed = _guess_expr_type(
-                entries[0].key, self.symbols, self.func_returns, self.records
+            guessed = _guess_expr_type(
+                elems[0], self.symbols, self.func_returns, self.records
             )
-            v_guessed = _guess_expr_type(
-                entries[0].value, self.symbols, self.func_returns, self.records
-            )
-            if not _is_valid_type(k_guessed, self.records) or not _is_valid_type(
-                v_guessed, self.records
-            ):
+            if not _is_valid_type(guessed, self.records):
                 raise LLMProviderError(
-                    f"Cannot infer valid map literal types, got Map<{k_guessed}, {v_guessed}>"
+                    f"Cannot infer valid set element type, got {guessed!r}"
                 )
-            return MapLiteralExpr(key_type=k_guessed, value_type=v_guessed, entries=entries)
+            return SetLiteralExpr(elements=elems, element_type=guessed)
 
         if t.kind == "IDENT":
             if (
@@ -1034,7 +1056,7 @@ class _ExprParser:
                     and self.pos + 1 < len(self.tokens)
                     and self.tokens[self.pos + 1].kind in ("IDENT", "STRING", "OP")
                     and self.tokens[self.pos + 1].val not in (
-                        "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", ",", ")", "]"
+                        "+", "-", "*", "/", "//", "%", "==", "!=", "<", "<=", ">", ">=", ",", ")", "]"
                     )
                 ):
                     self.consume()
@@ -1046,7 +1068,7 @@ class _ExprParser:
                     and self.pos + 1 < len(self.tokens)
                     and self.tokens[self.pos + 1].kind in ("IDENT", "STRING", "OP")
                     and self.tokens[self.pos + 1].val not in (
-                        "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", ",", ")", "]"
+                        "+", "-", "*", "/", "//", "%", "==", "!=", "<", "<=", ">", ">=", ",", ")", "]"
                     )
                 ):
                     self.consume()
@@ -2033,6 +2055,8 @@ def _guess_expr_type(
     if isinstance(expr, MapHasKeyExpr):
         return "Bool"
     if isinstance(expr, EmptySetExpr):
+        return cast(MemeType, f"Set<{expr.element_type}>")
+    if isinstance(expr, SetLiteralExpr):
         return cast(MemeType, f"Set<{expr.element_type}>")
     if isinstance(expr, SetContainsExpr):
         return "Bool"

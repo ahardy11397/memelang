@@ -57,10 +57,11 @@ Built-in records (always available without `record_def`; never redefine): `Proce
 ### Allowed Expressions (`expr_type` REQUIRED on every expression)
 - `{"expr_type": "literal", "value": 10, "data_type": "Int"}` (also `"Float"`, `"Bool"`, `"String"`)
 - `{"expr_type": "list_literal", "elements": [...], "element_type": "Int"}`
+- `{"expr_type": "set_literal", "elements": [...], "element_type": "Int"}`
 - `{"expr_type": "var_ref", "name": "x"}`
 - `{"expr_type": "random_int", "min_val": <expr>, "max_val": <expr>}`
 - `{"expr_type": "random_list", "count": <expr>, "min_val": <expr>, "max_val": <expr>, "implicit_bounds": false}`
-- `{"expr_type": "binary_op", "op": "+", "left": <expr>, "right": <expr>}` (`op` in `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `and`, `or`)
+- `{"expr_type": "binary_op", "op": "+", "left": <expr>, "right": <expr>}` (`op` in `+`, `-`, `*`, `/`, `//`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `and`, `or`)
 - `{"expr_type": "unary_op", "op": "-", "operand": <expr>}` (`op` in `-`, `not`)
 - `{"expr_type": "list_length", "target": <expr>}`
 - `{"expr_type": "list_index", "target": <expr>, "index": <expr>}`

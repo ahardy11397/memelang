@@ -94,6 +94,7 @@ from memelang.ir.schema import (
     SetContainsExpr,
     SetEnvVarStmt,
     SetLengthExpr,
+    SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
     SleepMsStmt,
@@ -171,6 +172,7 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
             "-": 4,
             "*": 5,
             "/": 5,
+            "//": 5,
             "%": 5,
         }
         prec = prec_map[expr.op]
@@ -404,6 +406,12 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
 
     if isinstance(expr, EmptySetExpr):
         return f"empty set of {expr.element_type}"
+
+    if isinstance(expr, SetLiteralExpr):
+        if not expr.elements:
+            return f"empty set of {expr.element_type}"
+        elems = ", ".join(format_expr(e) for e in expr.elements)
+        return f"{{{elems}}}"
 
     if isinstance(expr, SetContainsExpr):
         res = f"{format_expr(expr.target, 3)} contains {format_expr(expr.value, 4)}"

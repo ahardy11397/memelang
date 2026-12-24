@@ -110,6 +110,7 @@ from memelang.ir.schema import (
     SetContainsExpr,
     SetEnvVarStmt,
     SetLengthExpr,
+    SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
     SleepMsStmt,
@@ -236,7 +237,7 @@ class _PyGen(BaseGen):
             left = self.gen_expr(expr.left, scope)
             right = self.gen_expr(expr.right, scope)
             left_t = self.infer_type(expr.left, scope)
-            if expr.op == "/" and left_t == "Int":
+            if expr.op in ("/", "//") and left_t == "Int":
                 self.uses_math = True
                 return f"_meme_int_div({left}, {right})"
             if expr.op == "%" and left_t == "Int":
@@ -489,6 +490,12 @@ class _PyGen(BaseGen):
 
         if isinstance(expr, EmptySetExpr):
             return "_meme_builtins.set()"
+
+        if isinstance(expr, SetLiteralExpr):
+            if not expr.elements:
+                return "_meme_builtins.set()"
+            elems = ", ".join(self.gen_expr(e, scope) for e in expr.elements)
+            return f"_meme_builtins.set([{elems}])"
 
         if isinstance(expr, SetContainsExpr):
             return f"({self.gen_expr(expr.value, scope)} in {self.gen_expr(expr.target, scope)})"

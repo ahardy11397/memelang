@@ -1,6 +1,6 @@
 {
   "corpus_version": 1,
-  "total_scripts": 39,
+  "total_scripts": 40,
   "scripts": [
     {
       "id": 501,
@@ -659,6 +659,23 @@
       "stdin": "",
       "expected_status": "ok",
       "expected_stdout_contains": "key: none",
+      "feature_tags": [],
+      "extensibility_gaps": {
+        "examples": [],
+        "language": []
+      }
+    },
+    {
+      "id": 540,
+      "slug": "544_set_literals_and_int_div",
+      "path": "examples/advanced/544_set_literals_and_int_div.meme",
+      "course": "advanced",
+      "topic": "sets_and_int_div",
+      "title": "Set Literals and Explicit Integer Division",
+      "style": "clean",
+      "stdin": "",
+      "expected_status": "ok",
+      "expected_stdout_contains": "div neg_l: -3",
       "feature_tags": [],
       "extensibility_gaps": {
         "examples": [],

@@ -110,6 +110,7 @@ from memelang.ir.schema import (
     SetContainsExpr,
     SetEnvVarStmt,
     SetLengthExpr,
+    SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
     SleepMsStmt,
@@ -284,7 +285,7 @@ class _RustGen(BaseGen):
             right = self.gen_expr(expr.right, scope)
             if expr.op == "+" and self.infer_type(expr.left, scope) == "String":
                 return f"format!(\"{{}}{{}}\", {left}, {right})"
-            op_map = {"and": "&&", "or": "||"}
+            op_map = {"and": "&&", "or": "||", "//": "/"}
             rust_op = op_map.get(expr.op, expr.op)
             return f"({left} {rust_op} {right})"
 
@@ -585,6 +586,12 @@ class _RustGen(BaseGen):
 
         if isinstance(expr, EmptySetExpr):
             return f"std::rc::Rc::new(_MemeSet::<{_rust_type(expr.element_type)}>::new())"
+
+        if isinstance(expr, SetLiteralExpr):
+            if not expr.elements:
+                return f"std::rc::Rc::new(_MemeSet::<{_rust_type(expr.element_type)}>::new())"
+            elems = ", ".join(self.gen_expr(e, scope) for e in expr.elements)
+            return f"std::rc::Rc::new(_MemeSet::<{_rust_type(expr.element_type)}>::from_vec(vec![{elems}]))"
 
         if isinstance(expr, SetContainsExpr):
             return f"{self.gen_expr(expr.target, scope)}.contains(&({self.gen_expr(expr.value, scope)}))"
@@ -1580,6 +1587,11 @@ def generate_rust(ir: ProgramIR) -> str:
         "}",
         "impl<T: _MemeOrd + Clone> _MemeSet<T> {",
         "    fn new() -> Self { Self { data: Vec::new() } }",
+        "    fn from_vec(items: Vec<T>) -> Self {",
+        "        let mut s = Self::new();",
+        "        for item in items { s.insert(item); }",
+        "        s",
+        "    }",
         "    fn insert(&mut self, val: T) {",
         "        match self.data.binary_search_by(|x| x.meme_cmp(&val)) {",
         "            Ok(_) => {},",

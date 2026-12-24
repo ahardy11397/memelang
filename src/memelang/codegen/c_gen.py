@@ -87,6 +87,7 @@ from memelang.ir.schema import (
     SetContainsExpr,
     SetEnvVarStmt,
     SetLengthExpr,
+    SetLiteralExpr,
     SetRemoveStmt,
     MapGetExpr,
     MapHasKeyExpr,
@@ -211,7 +212,7 @@ def _collect_types_from_expr(expr: IRExpr, out: set[str]) -> None:
     if isinstance(expr, ListLiteralExpr):
         out.add(f"List<{expr.element_type}>")
         out.add(expr.element_type)
-    elif isinstance(expr, EmptySetExpr):
+    elif isinstance(expr, (EmptySetExpr, SetLiteralExpr)):
         out.add(f"Set<{expr.element_type}>")
         out.add(expr.element_type)
     elif isinstance(expr, MapLiteralExpr):
@@ -462,7 +463,7 @@ class _CGen(BaseGen):
                 if expr.op == "!=":
                     return f"(!_meme_set_{m_type}_eq({left}, {right}))"
 
-            if expr.op == "/" and left_t == "Int":
+            if expr.op in ("/", "//") and left_t == "Int":
                 self.uses_int_div = True
                 return f"_meme_int_div({left}, {right})"
 
@@ -774,6 +775,14 @@ class _CGen(BaseGen):
 
         if isinstance(expr, EmptySetExpr):
             return f"_meme_set_{_mangle_type(expr.element_type)}_new()"
+
+        if isinstance(expr, SetLiteralExpr):
+            m_type = _mangle_type(expr.element_type)
+            if not expr.elements:
+                return f"_meme_set_{m_type}_new()"
+            c_el = _c_type(expr.element_type)
+            elems = ", ".join(self.gen_expr(e, scope, expr.element_type) for e in expr.elements)
+            return f"_meme_set_{m_type}_literal({len(expr.elements)}LL, ({c_el}[]){{ {elems} }})"
 
         if isinstance(expr, SetContainsExpr):
             tgt = self.gen_expr(expr.target, scope)
@@ -1902,6 +1911,7 @@ def _emit_set_proto(el_t: str, gen: _CGen) -> list[str]:
     return [
         *cmp_proto,
         f"static inline meme_set_{m_type} _meme_set_{m_type}_new(void);",
+        f"static inline meme_set_{m_type} _meme_set_{m_type}_literal(int64_t count, {c_el} const* items);",
         f"static inline int64_t _meme_set_{m_type}_find(const meme_set_{m_type}* s, {c_el} val);",
         f"static inline void _meme_set_{m_type}_add(meme_set_{m_type}* s, {c_el} val);",
         f"static inline void _meme_set_{m_type}_remove(meme_set_{m_type}* s, {c_el} val);",
@@ -2013,6 +2023,13 @@ def _emit_set_body(el_t: str, gen: _CGen) -> list[str]:
         "    for (int64_t i = s->len; i > ins; --i) s->data[i] = s->data[i - 1];",
         f"    s->data[ins] = {_c_copy_expr(el_t, 'val', gen)};",
         "    s->len++;",
+        "}",
+        f"static inline meme_set_{m_type} _meme_set_{m_type}_literal(int64_t count, {c_el} const* items) {{",
+        f"    meme_set_{m_type} s = _meme_set_{m_type}_new();",
+        "    for (int64_t i = 0; i < count; ++i) {",
+        f"        _meme_set_{m_type}_add(&s, items[i]);",
+        "    }",
+        "    return s;",
         "}",
         f"static inline void _meme_set_{m_type}_remove(meme_set_{m_type}* s, {c_el} val) {{",
         f"    int64_t idx = _meme_set_{m_type}_find(s, val);",

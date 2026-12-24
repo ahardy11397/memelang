@@ -112,6 +112,7 @@ from memelang.ir.schema import (
     SetContainsExpr,
     SetEnvVarStmt,
     SetLengthExpr,
+    SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
     SleepMsStmt,
@@ -202,6 +203,7 @@ class _GoGen(BaseGen):
         self.uses_sort = False
         self.uses_strconv = False
         self.uses_strings = False
+        self.uses_utf8 = False
         self.uses_syscall = False
         self.uses_runtime = False
         self.uses_unsafe = False
@@ -319,8 +321,8 @@ class _GoGen(BaseGen):
             left_t = self.infer_type(expr.left, scope)
             if expr.op == "+" and left_t == "String":
                 return f"({left} + {right})"
-            if expr.op == "/":
-                if left_t == "Int":
+            if expr.op in ("/", "//"):
+                if expr.op == "//" or left_t == "Int":
                     self.uses_int_div = True
                     return f"_meme_int_div({left}, {right})"
                 return f"({left} / {right})"
@@ -429,8 +431,9 @@ class _GoGen(BaseGen):
             return f"_meme_char_at({self.gen_expr(expr.target, scope)}, {self.gen_expr(expr.index, scope)})"
 
         if isinstance(expr, StringLengthExpr):
+            self.uses_utf8 = True
             tgt = self.gen_expr(expr.target, scope)
-            return f"int64(len({tgt}))"
+            return f"int64(utf8.RuneCountInString({tgt}))"
 
         if isinstance(expr, StringSliceExpr):
             self.uses_str_slice = True
@@ -613,7 +616,7 @@ class _GoGen(BaseGen):
                 self.uses_map_helpers = True
                 def_val = self.gen_expr(expr.default_val, scope)
                 return f"_meme_map_get({tgt}, {k}, {def_val})"
-            return f"{tgt}[{k}]"
+            return f"({tgt})[{k}]"
 
         if isinstance(expr, MapHasKeyExpr):
             self.uses_map_helpers = True
@@ -649,6 +652,14 @@ class _GoGen(BaseGen):
         if isinstance(expr, EmptySetExpr):
             self.uses_set = True
             return f"make(_MemeSet[{_go_type(expr.element_type)}])"
+
+        if isinstance(expr, SetLiteralExpr):
+            self.uses_set = True
+            go_el = _go_type(expr.element_type)
+            if not expr.elements:
+                return f"make(_MemeSet[{go_el}])"
+            inserts = "; ".join(f"_s[{self.gen_expr(e, scope)}] = true" for e in expr.elements)
+            return f"func() _MemeSet[{go_el}] {{ _s := make(_MemeSet[{go_el}]); {inserts}; return _s }}()"
 
         if isinstance(expr, SetContainsExpr):
             self.uses_set = True
@@ -1370,7 +1381,7 @@ def _go_json_serialize_val(val_expr: str, ftype: str) -> str:
         assert mt is not None
         k_t, v_t = mt
         k_fmt = "strconv.FormatInt(k, 10)" if k_t == "Int" else "k"
-        v_code = _go_json_serialize_val(f"{val_expr}[k]", v_t)
+        v_code = _go_json_serialize_val(f"({val_expr})[k]", v_t)
         return (
             f"func() string {{ var keys []{_go_type(k_t)};"
             f" for k := range {val_expr} {{ keys = append(keys, k) }};"
@@ -1841,14 +1852,15 @@ def generate_go(ir: ProgramIR) -> str:
                 "    if start < 0 {",
                 "        start = 0",
                 "    }",
-                "    n := int64(len(s))",
+                "    runes := []rune(s)",
+                "    n := int64(len(runes))",
                 "    if end <= start || start >= n {",
                 '        return ""',
                 "    }",
                 "    if end > n {",
                 "        end = n",
                 "    }",
-                "    return s[start:end]",
+                "    return string(runes[start:end])",
                 "}",
                 "",
             ]
@@ -3471,6 +3483,8 @@ def generate_go(ir: ProgramIR) -> str:
         imports.append('"strconv"')
     if gen.uses_strings:
         imports.append('"strings"')
+    if gen.uses_utf8:
+        imports.append('"unicode/utf8"')
     if gen.uses_syscall:
         imports.append('"syscall"')
     if gen.uses_time:
