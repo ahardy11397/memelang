@@ -50,7 +50,7 @@ Every release below closes concrete gaps from the live `memelang` and `auto-file
 ### `v0.8.0` — Terminal IDE & Compiler TUI (`meme-tui`) + Core Native Parity Closeout
 
 - [x] Close remaining core native-vs-Python parity gaps — set literals (`{...}`), explicit integer division (`//`), and negative literal index static rejection — shipped end-to-end across all six reference targets, both native transpilers, and the rebuilt static compiler (v0.8.0 Batch 1)
-- [ ] Native IR embedding for `meme-tools lock` (remaining parity gap)
+- [x] Native IR embedding for `meme-tools lock` (shipped in `v0.7.2-beta` — verifier-backed, single-entry Pydantic-identical lock writer, 3-gate hardened)
 - [ ] Ship **`meme-tui`**: single-binary, zero-GUI terminal IDE & compiler TUI written in Memelang — multi-file editor, live lex/parse/type-check/ambiguity-halt inspector, canonical-form preview, integrated build/run output, and embedded `memesh` pane (built on Wave S2)
 
 ### `v0.8.1` — Systems Wave S3: Math, PRNG, Binary Buffers & File Stat
