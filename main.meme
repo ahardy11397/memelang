@@ -5,7 +5,9 @@ use emit
 use lexer
 use hasher
 use checker
+use verifier
 use lock
+use ir_lower
 
 function print_usage() -> Void:
     print "Usage: memetools <command> [args]"
@@ -14,7 +16,7 @@ function print_usage() -> Void:
     print "  emit <file.meme> [-o out.meme]    Emit canonical Memelang source"
     print "  check <file.meme> [...]           Check lockfile freshness"
     print "  hash <file.meme>                  Print computed normalized source hash"
-    print "  lock <file.meme> [-o out.lock]    Validate a source for locking (refuses to write until native IR embedding lands)"
+    print "  lock <file.meme> [-o out.lock]    Verify, lower IR, and write a complete lockfile"
 
 function run_cli() -> Void:
     define argc: Int as argument count
@@ -148,6 +150,19 @@ function run_cli() -> Void:
             exit with code 1
 
         define in_path: String as argument 2
+        define out_path: String as in_path + ".lock"
+        if argc == 5:
+            set out_path to argument 4
+        if is_symlink_path(in_path):
+            print error "Error: symlinked source path refused: " + in_path
+            exit with code 1
+        if is_symlink_path(out_path):
+            print error "Error: symlinked lockfile path refused: " + out_path
+            exit with code 1
+        if file exists out_path:
+            print error "Error: lockfile already exists (native lock does not merge): " + out_path
+            exit with code 1
+
         define content_opt: Optional<String> as read string from file in_path or else nothing
         if content_opt is nothing:
             print error "Error: cannot read source file: " + in_path
@@ -165,21 +180,26 @@ function run_cli() -> Void:
             exit with code 1
 
         define tree: Node as value of tree_opt
-        define canonical: String as emit_program(tree)
-        if length of string canonical == 0:
+        define sv: ScopedVerifyResult as check_file_ast_with_cache(tree, in_path)
+        if length of sv.res.errors > 0:
+            for each verr in sv.res.errors:
+                print error in_path + ": line " + text of verr.line + ": " + verr.message
+            exit with code 1
+
+        define lres: LowerResult as lower_source_to_lock_with_cache(in_path, content, tree, sv.cache)
+        if not lres.ok:
+            print error lres.error
+            exit with code 1
+
+        if length of string lres.canonical_meme == 0:
             print error "Error: nothing to lock (empty canonical form): " + in_path
             exit with code 1
 
-        # Honest refusal: the ecosystem contract (meme-lock-check + native
-        # checker) requires compiled IR in every lock entry - an IR-less entry
-        # is verdict INCOMPLETE LOCK, so writing one would create a lockfile
-        # that no checker accepts as fresh. IR lowering (Node tree ->
-        # ProgramIR JSON, byte-identical to the Python reference) is not yet
-        # implemented natively; until it lands, locking stays with the Python
-        # toolchain. The byte-parity document builder below (build_lock_document,
-        # oracle-tested in tests/meme/09) is the foundation that batch finishes.
-        print error "Error: native lock cannot yet embed compiled IR (entries without IR are verdict INCOMPLETE LOCK)"
-        print error "       lock with the Python toolchain: uv run meme build " + in_path + " --provider heuristic"
-        exit with code 1
+        define source_key: String as compute_source_key(in_path)
+        define source_sha: String as compute_source_hash(content)
+        define doc: String as build_lock_document_with_ir(source_key, source_sha, lres.canonical_meme, lres.draft_items_json, lres.ir_json, lres.mod_keys, lres.mod_hashes)
+        write file out_path with (doc + "\n")
+        print out_path + ": LOCKED"
+        exit with code 0
 
 call run_cli()

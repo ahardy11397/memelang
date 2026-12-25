@@ -58,15 +58,33 @@ function json_escape(s: String) -> String:
 # writer appends "\n" exactly like the Python reference). mod_keys and
 # mod_hashes are parallel lists; empty lists serialize as "module_files": {}.
 function build_lock_document(source_key: String, source_sha: String, canonical: String, mod_keys: List<String>, mod_hashes: List<String>) -> String:
+    return build_lock_document_with_ir(source_key, source_sha, canonical, "[]", "null", mod_keys, mod_hashes)
+
+function indent_json_block(raw: String, pad: String) -> String:
+    define lines: List<String> as split raw by "\n"
+    define n: Int as length of lines
+    if n <= 1:
+        return raw
+    define out: List<String> as empty List<String>
+    append lines[0] to out
+    for i from 1 to n - 1:
+        append pad + lines[i] to out
+    return join out with "\n"
+
+# Assemble a complete single-entry lockfile document WITH compiled IR,
+# byte-identical to Python LockFileDocument.model_dump_json(indent=2).
+# draft_items_json and ir_json are 0-indented valid JSON text (multi-line
+# with 2-space indent); this function indents continuation lines by 6 spaces.
+function build_lock_document_with_ir(source_key: String, source_sha: String, canonical: String, draft_items_json: String, ir_json: String, mod_keys: List<String>, mod_hashes: List<String>) -> String:
     define parts: List<String> as empty List<String>
     append "{\n  \"lockfile_version\": 1,\n  \"entries\": {\n    \"" + json_escape(source_key) + "\": {\n" to parts
     append "      \"source_sha256\": \"" + json_escape(source_sha) + "\",\n" to parts
     append "      \"provider\": \"heuristic\",\n" to parts
     append "      \"resolutions\": {},\n" to parts
     append "      \"pending_ambiguities\": [],\n" to parts
-    append "      \"draft_items\": [],\n" to parts
+    append "      \"draft_items\": " + indent_json_block(draft_items_json, "      ") + ",\n" to parts
     append "      \"canonical_meme\": \"" + json_escape(canonical) + "\",\n" to parts
-    append "      \"ir\": null,\n" to parts
+    append "      \"ir\": " + indent_json_block(ir_json, "      ") + ",\n" to parts
     define count: Int as length of mod_keys
     if length of mod_hashes < count:
         set count to length of mod_hashes
@@ -86,6 +104,49 @@ function build_lock_document(source_key: String, source_sha: String, canonical: 
         append "      }\n" to parts
     append "    }\n  }\n}" to parts
     return join parts with ""
+
+function normalize_path_str(path: String) -> String:
+    define is_abs: Bool as path starts with "/"
+    define parts: List<String> as split path by "/"
+    define stack: List<String> as ["__ROOT__"]
+    for each p in parts:
+        if p == "" or p == ".":
+            continue
+        if p == "..":
+            define s_len: Int as length of stack
+            if s_len > 1 and stack[s_len - 1] != "..":
+                remove last item from stack
+            else if not is_abs:
+                append p to stack
+        else:
+            append p to stack
+    define out_parts: List<String> as empty List<String>
+    for each item in stack:
+        if item != "__ROOT__":
+            append item to out_parts
+    define joined: String as join out_parts with "/"
+    if is_abs:
+        return "/" + joined
+    if length of string joined == 0:
+        return "."
+    return joined
+
+# Derive the lock entry key mirroring src/memelang/cli.py _compute_source_key.
+function compute_source_key(in_path: String) -> String:
+    define abs_cwd: String as normalize_path_str(current directory)
+    define abs_in: String as ""
+    if in_path starts with "/":
+        set abs_in to normalize_path_str(in_path)
+    else:
+        set abs_in to normalize_path_str(abs_cwd + "/" + in_path)
+    if abs_cwd != "/" and abs_cwd != "":
+        define prefix: String as abs_cwd + "/"
+        if abs_in starts with prefix:
+            return slice abs_in from length of string prefix to length of string abs_in
+    define p: String as in_path
+    while p starts with "./":
+        set p to slice p from 2 to length of string p
+    return p
 
 # Extract the module specifier from a top-level `use <spec>` line
 # (spec = ("../")*name, optional trailing whitespace or a trailing comment).

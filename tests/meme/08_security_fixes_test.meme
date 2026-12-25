@@ -2,6 +2,7 @@ use ../../ast
 use ../../stmt
 use ../../hasher
 use ../../checker
+use ../../verifier
 
 test tools_security_regressions_test:
     create directory "tests/tmp/tools_sec"
@@ -42,6 +43,30 @@ test tools_security_regressions_test:
     define bc_opt: Optional<Node> as parse_source("call\n")
     assert bc_opt is not nothing
     assert (value of bc_opt).children[0].kind == "opaque"
+
+    # 5. Deep nesting (parens, unary not, nested if blocks) caps safely and verifier rejects
+    define deep_parens: String as "1"
+    for pi from 0 to 150:
+        set deep_parens to "(" + deep_parens + ")"
+    define dp_src: String as "print " + deep_parens + "\n"
+    define dp_vr: VerifyResult as verify_source(dp_src, "tests/tmp/dp.meme")
+    assert length of dp_vr.errors > 0
+
+    define deep_not: String as "true"
+    for ni from 0 to 150:
+        set deep_not to "not " + deep_not
+    define dn_src: String as "print " + deep_not + "\n"
+    define dn_vr: VerifyResult as verify_source(dn_src, "tests/tmp/dn.meme")
+    assert length of dn_vr.errors > 0
+
+    define deep_if: String as ""
+    define indent_s: String as ""
+    for ii from 0 to 150:
+        set deep_if to deep_if + indent_s + "if true:\n"
+        set indent_s to indent_s + "    "
+    set deep_if to deep_if + indent_s + "print 1\n"
+    define di_vr: VerifyResult as verify_source(deep_if, "tests/tmp/di.meme")
+    assert length of di_vr.errors > 0
 
     delete file f_amb
     delete file l_amb

@@ -39,6 +39,10 @@ function get_keywords() -> Set<String>:
     add "write" to set kw
     add "length" to set kw
     add "while" to set kw
+    add "trim" to set kw
+    add "split" to set kw
+    add "join" to set kw
+    add "format" to set kw
     return kw
 
 function classify(word: String) -> String:

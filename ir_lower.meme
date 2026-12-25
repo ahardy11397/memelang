@@ -1,0 +1,1789 @@
+# ir_lower.meme - Native AST-to-ProgramIR JSON lowering & canonical emitter
+#
+# Lowers meme-tools parse trees (Node) to byte-identical Pydantic
+# ProgramIR / SynthesisItem JSON (model_dump_json(indent=2)) and canonical
+# Memelang source matching src/memelang/ir/canonical.py.
+use ast
+use lexer
+use expr
+use stmt
+use hasher
+use verifier
+use lock
+
+record LowerEnv:
+    file_path: String
+    symbols: List<VarSymbol>
+    records: List<RecordDef>
+    functions: List<FnDef>
+    depth: Int
+    source_lines: List<String>
+
+record UnescapeResult:
+    ok: Bool
+    value: String
+
+record ExprLowerResult:
+    ok: Bool
+    error: String
+    json: String
+    canon: String
+    prec: Int
+    expr_type: String
+
+record StmtLowerResult:
+    ok: Bool
+    error: String
+    json: String
+    canon_lines: List<String>
+    symbols: List<VarSymbol>
+
+record ModuleAccum:
+    ok: Bool
+    error: String
+    visited_paths: Set<String>
+    active_stack: List<String>
+    mod_keys: List<String>
+    mod_hashes: List<String>
+    imported_jsons: List<String>
+    records: List<RecordDef>
+    functions: List<FnDef>
+
+record LowerResult:
+    ok: Bool
+    error: String
+    draft_items_json: String
+    ir_json: String
+    canonical_meme: String
+    mod_keys: List<String>
+    mod_hashes: List<String>
+
+function lower_spaces(n: Int) -> String:
+    define out: String as ""
+    for i from 1 to n:
+        set out to out + "  "
+    return out
+
+function refuse_lower(file_path: String, kind: String, line_num: Int) -> String:
+    return file_path + ": Error: " + kind + " is outside the native lock subset (line " + text of line_num + ")"
+
+function err_expr(msg: String) -> ExprLowerResult:
+    return ExprLowerResult(ok=false, error=msg, json="", canon="", prec=7, expr_type="unknown")
+
+function ok_expr(j: String, c: String, p: Int, t: String) -> ExprLowerResult:
+    return ExprLowerResult(ok=true, error="", json=j, canon=c, prec=p, expr_type=t)
+
+function err_stmt(msg: String, syms: List<VarSymbol>) -> StmtLowerResult:
+    return StmtLowerResult(ok=false, error=msg, json="", canon_lines=empty List<String>, symbols=syms)
+
+function hex_digit_val(ch: String) -> Int:
+    if ch >= "0" and ch <= "9":
+        return number of ch - 48
+    if ch >= "a" and ch <= "f":
+        return number of ch - 87
+    if ch >= "A" and ch <= "F":
+        return number of ch - 55
+    return -1
+
+function unescape_meme_string(tok_val: String) -> UnescapeResult:
+    define n: Int as length of string tok_val
+    define start_i: Int as 0
+    define end_i: Int as n
+    if n >= 2:
+        define first: String as char at 0 of tok_val
+        define last: String as char at (n - 1) of tok_val
+        if (first == "\"" and last == "\"") or (first == "'" and last == "'"):
+            set start_i to 1
+            set end_i to n - 1
+    define parts: List<String> as empty List<String>
+    define i: Int as start_i
+    while i < end_i:
+        define ch: String as char at i of tok_val
+        if ch == "\\" and i + 1 < end_i:
+            define nxt: String as char at (i + 1) of tok_val
+            if nxt == "\"":
+                append "\"" to parts
+                set i to i + 2
+            else if nxt == "'":
+                append "'" to parts
+                set i to i + 2
+            else if nxt == "\\":
+                append "\\" to parts
+                set i to i + 2
+            else if nxt == "n":
+                append "\n" to parts
+                set i to i + 2
+            else if nxt == "r":
+                append "\r" to parts
+                set i to i + 2
+            else if nxt == "t":
+                append "\t" to parts
+                set i to i + 2
+            else if nxt == "b":
+                append "\b" to parts
+                set i to i + 2
+            else if nxt == "f":
+                append "\f" to parts
+                set i to i + 2
+            else if nxt == "u" and i + 5 < end_i:
+                define d0: Int as hex_digit_val(char at (i + 2) of tok_val)
+                define d1: Int as hex_digit_val(char at (i + 3) of tok_val)
+                define d2: Int as hex_digit_val(char at (i + 4) of tok_val)
+                define d3: Int as hex_digit_val(char at (i + 5) of tok_val)
+                if d0 >= 0 and d1 >= 0 and d2 >= 0 and d3 >= 0:
+                    define cp: Int as ((d0 * 16 + d1) * 16 + d2) * 16 + d3
+                    if cp == 0:
+                        return UnescapeResult(ok=false, value="")
+                    if cp >= 55296 and cp <= 56319:
+                        if i + 11 < end_i and (char at (i + 6) of tok_val) == "\\" and (char at (i + 7) of tok_val) == "u":
+                            define l0: Int as hex_digit_val(char at (i + 8) of tok_val)
+                            define l1: Int as hex_digit_val(char at (i + 9) of tok_val)
+                            define l2: Int as hex_digit_val(char at (i + 10) of tok_val)
+                            define l3: Int as hex_digit_val(char at (i + 11) of tok_val)
+                            if l0 >= 0 and l1 >= 0 and l2 >= 0 and l3 >= 0:
+                                define lo_cp: Int as ((l0 * 16 + l1) * 16 + l2) * 16 + l3
+                                if lo_cp >= 56320 and lo_cp <= 57343:
+                                    define scalar: Int as 65536 + ((cp - 55296) * 1024) + (lo_cp - 56320)
+                                    append character of scalar to parts
+                                    set i to i + 12
+                                    continue
+                        return UnescapeResult(ok=false, value="")
+                    if cp >= 56320 and cp <= 57343:
+                        return UnescapeResult(ok=false, value="")
+                    append character of cp to parts
+                    set i to i + 6
+                else:
+                    return UnescapeResult(ok=false, value="")
+            else:
+                append "\\" + nxt to parts
+                set i to i + 2
+        else:
+            append ch to parts
+            set i to i + 1
+    return UnescapeResult(ok=true, value=join parts with "")
+
+function hex4_lower(val: Int) -> String:
+    define v: Int as val
+    if v < 0:
+        set v to 0
+    define h: String as "0123456789abcdef"
+    define d0: Int as (v // 4096) % 16
+    define d1: Int as (v // 256) % 16
+    define d2: Int as (v // 16) % 16
+    define d3: Int as v % 16
+    return (char at d0 of h) + (char at d1 of h) + (char at d2 of h) + (char at d3 of h)
+
+function json_escape_ascii(s: String) -> String:
+    # Matches Python json.dumps(s, ensure_ascii=True) used by canonical.py.
+    define parts: List<String> as empty List<String>
+    define n: Int as length of string s
+    for i from 0 to n - 1:
+        define c: String as char at i of s
+        if c == "\"":
+            append "\\\"" to parts
+        else if c == "\\":
+            append "\\\\" to parts
+        else if c == "\n":
+            append "\\n" to parts
+        else if c == "\r":
+            append "\\r" to parts
+        else if c == "\t":
+            append "\\t" to parts
+        else if c == "\b":
+            append "\\b" to parts
+        else if c == "\f":
+            append "\\f" to parts
+        else:
+            define cp: Int as number of c
+            if cp < 128 and cp >= 32:
+                append c to parts
+            else if cp <= 65535:
+                append "\\u" + hex4_lower(cp) to parts
+            else:
+                define v: Int as cp - 65536
+                define hi: Int as 55296 + (v // 1024)
+                define lo: Int as 56320 + (v % 1024)
+                append "\\u" + hex4_lower(hi) + "\\u" + hex4_lower(lo) to parts
+    return join parts with ""
+
+function json_str_ascii(raw: String) -> String:
+    return "\"" + json_escape_ascii(raw) + "\""
+
+function json_str(raw: String) -> String:
+    return "\"" + json_escape(raw) + "\""
+
+function format_float_json(raw: String) -> String:
+    if raw contains "." or raw contains "e" or raw contains "E":
+        return raw
+    return raw + ".0"
+
+function format_json_array(items: List<String>, indent: Int) -> String:
+    if length of items == 0:
+        return "[]"
+    define pad: String as lower_spaces(indent)
+    define item_pad: String as lower_spaces(indent + 1)
+    define parts: List<String> as empty List<String>
+    for each it in items:
+        append item_pad + it to parts
+    return "[\n" + (join parts with ",\n") + "\n" + pad + "]"
+
+function split_var_decl_name_type(raw: String) -> List<String>:
+    define idx: Int as index of ": " in raw
+    define out: List<String> as empty List<String>
+    if idx != -1:
+        append trim (slice raw from 0 to idx) to out
+        append trim (slice raw from idx + 2 to length of string raw) to out
+    else:
+        append trim raw to out
+        append "" to out
+    return out
+
+function normalize_type_str_depth(t: String, depth: Int) -> String:
+    define s: String as trim t
+    if depth > 64:
+        return s
+    if s starts with "List<" and s ends with ">":
+        return "List<" + normalize_type_str_depth(slice s from 5 to length of string s - 1, depth + 1) + ">"
+    if s starts with "Optional<" and s ends with ">":
+        return "Optional<" + normalize_type_str_depth(slice s from 9 to length of string s - 1, depth + 1) + ">"
+    if s starts with "Set<" and s ends with ">":
+        return "Set<" + normalize_type_str_depth(slice s from 4 to length of string s - 1, depth + 1) + ">"
+    if s starts with "Map<" and s ends with ">":
+        define kt: String as map_key_type_of(s)
+        define vt: String as map_val_type_of(s)
+        return "Map<" + normalize_type_str_depth(kt, depth + 1) + ", " + normalize_type_str_depth(vt, depth + 1) + ">"
+    return s
+
+function normalize_type_str(t: String) -> String:
+    return normalize_type_str_depth(t, 0)
+
+function prec_of_binop(op: String) -> Int:
+    if op == "or":
+        return 1
+    if op == "and":
+        return 2
+    if op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">=":
+        return 3
+    if op == "+" or op == "-":
+        return 4
+    if op == "*" or op == "/" or op == "//" or op == "%":
+        return 5
+    return 3
+
+function canon_wrap(expr_c: String, expr_p: Int, need_p: Int) -> String:
+    if expr_p < need_p:
+        return "(" + expr_c + ")"
+    return expr_c
+
+function clean_module_spec(raw: String) -> String:
+    define out: String as ""
+    for i from 0 to length of string raw - 1:
+        define ch: String as char at i of raw
+        if ch != " ":
+            set out to out + ch
+    return out
+
+function to_abs_normalized(p: String, abs_cwd: String) -> String:
+    if p starts with "/":
+        return normalize_file_path(p)
+    return normalize_file_path(abs_cwd + "/" + p)
+
+function relative_module_key(mod_path: String, root_dir: String) -> String:
+    define abs_cwd: String as normalize_file_path(current directory)
+    define abs_mod: String as to_abs_normalized(mod_path, abs_cwd)
+    define abs_root: String as to_abs_normalized(root_dir, abs_cwd)
+    if abs_root != "/" and abs_root != "":
+        define pref: String as abs_root + "/"
+        if abs_mod starts with pref:
+            return slice abs_mod from length of string pref to length of string abs_mod
+    if abs_cwd != "/" and abs_cwd != "":
+        define cpref: String as abs_cwd + "/"
+        if abs_mod starts with cpref:
+            return slice abs_mod from length of string cpref to length of string abs_mod
+    # Fallback: relative path from abs_root using common slash-separated prefix
+    define m_parts: List<String> as split abs_mod by "/"
+    define r_parts: List<String> as split abs_root by "/"
+    define common: Int as 0
+    define limit: Int as length of m_parts
+    if length of r_parts < limit:
+        set limit to length of r_parts
+    while common < limit and m_parts[common] == r_parts[common]:
+        set common to common + 1
+    define rel_parts: List<String> as empty List<String>
+    for i from common to length of r_parts - 1:
+        if r_parts[i] != "." and r_parts[i] != "":
+            append ".." to rel_parts
+    for i from common to length of m_parts - 1:
+        append m_parts[i] to rel_parts
+    return join rel_parts with "/"
+
+function bind_free_vars_in_expr_depth(node: Node, out_syms: List<VarSymbol>, el_t: String, scope_depth: Int, depth: Int) -> List<VarSymbol>:
+    if depth > 128:
+        return out_syms
+    define syms: List<VarSymbol> as out_syms
+    if node.kind == "identifier":
+        if node.value != "true" and node.value != "false":
+            define opt_s: Optional<String> as lookup_symbol(syms, node.value)
+            if opt_s is nothing:
+                append VarSymbol(name=node.value, var_type=el_t, depth=scope_depth) to syms
+        return syms
+    if node.kind == "record_init":
+        for each f in node.children:
+            if f.child is not nothing:
+                set syms to bind_free_vars_in_expr_depth(value of f.child, syms, el_t, scope_depth, depth + 1)
+        return syms
+    if node.child is not nothing:
+        set syms to bind_free_vars_in_expr_depth(value of node.child, syms, el_t, scope_depth, depth + 1)
+    for each c in node.children:
+        set syms to bind_free_vars_in_expr_depth(c, syms, el_t, scope_depth, depth + 1)
+    return syms
+
+function extract_assert_source_text(source_lines: List<String>, line_num: Int, fallback: String) -> String:
+    if line_num < 1 or line_num > length of source_lines:
+        return fallback
+    define raw: String as source_lines[line_num - 1]
+    define rlen: Int as length of string raw
+    if rlen > 0 and char at (rlen - 1) of raw == "\r":
+        set raw to slice raw from 0 to rlen - 1
+    # Strip trailing # comment outside quotes
+    define in_str: Bool as false
+    define quote_ch: String as ""
+    define escaped: Bool as false
+    define cut: Int as length of string raw
+    for i from 0 to length of string raw - 1:
+        define ch: String as char at i of raw
+        if escaped:
+            set escaped to false
+            continue
+        if in_str:
+            if ch == "\\":
+                set escaped to true
+            else if ch == quote_ch:
+                set in_str to false
+        else:
+            if ch == "\"" or ch == "'":
+                set in_str to true
+                set quote_ch to ch
+            else if ch == "#":
+                set cut to i
+                break
+    define clean: String as trim (slice raw from 0 to cut)
+    if length of string clean >= 7:
+        define kw: String as lower (slice clean from 0 to 6)
+        define sep: String as char at 6 of clean
+        if kw == "assert" and (sep == " " or sep == "\t"):
+            return trim (slice clean from 6 to length of string clean)
+    return fallback
+
+function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) -> ExprLowerResult:
+    if env.depth > 256:
+        return err_expr(refuse_lower(env.file_path, "max nesting depth", node.line))
+    define ek: String as node.kind
+    define p0: String as lower_spaces(indent)
+    define p1: String as lower_spaces(indent + 1)
+    define p2: String as lower_spaces(indent + 2)
+    define sub_env: LowerEnv as LowerEnv(file_path=env.file_path, symbols=env.symbols, records=env.records, functions=env.functions, depth=env.depth + 1, source_lines=env.source_lines)
+
+    if ek == "int":
+        define j: String as "{\n" + p1 + "\"expr_type\": \"literal\",\n" + p1 + "\"value\": " + node.value + ",\n" + p1 + "\"data_type\": \"Int\"\n" + p0 + "}"
+        return ok_expr(j, node.value, 7, "Int")
+
+    if ek == "float":
+        define fv: String as format_float_json(node.value)
+        define j: String as "{\n" + p1 + "\"expr_type\": \"literal\",\n" + p1 + "\"value\": " + fv + ",\n" + p1 + "\"data_type\": \"Float\"\n" + p0 + "}"
+        return ok_expr(j, fv, 7, "Float")
+
+    if ek == "string":
+        define ures: UnescapeResult as unescape_meme_string(node.value)
+        if not ures.ok:
+            return err_expr(refuse_lower(env.file_path, "invalid/NUL/surrogate string escape", node.line))
+        define esc: String as json_str(ures.value)
+        define esc_canon: String as json_str_ascii(ures.value)
+        define j: String as "{\n" + p1 + "\"expr_type\": \"literal\",\n" + p1 + "\"value\": " + esc + ",\n" + p1 + "\"data_type\": \"String\"\n" + p0 + "}"
+        return ok_expr(j, esc_canon, 7, "String")
+
+    if ek == "nothing":
+        define j: String as "{\n" + p1 + "\"expr_type\": \"optional_none\"\n" + p0 + "}"
+        return ok_expr(j, "nothing", 7, "Optional<Void>")
+
+    if ek == "identifier":
+        if node.value == "true" or node.value == "false":
+            define j: String as "{\n" + p1 + "\"expr_type\": \"literal\",\n" + p1 + "\"value\": " + node.value + ",\n" + p1 + "\"data_type\": \"Bool\"\n" + p0 + "}"
+            return ok_expr(j, node.value, 7, "Bool")
+        define t_opt: Optional<String> as lookup_symbol(env.symbols, node.value)
+        define vt: String as "unknown"
+        if t_opt is not nothing:
+            set vt to value of t_opt
+        define j: String as "{\n" + p1 + "\"expr_type\": \"var_ref\",\n" + p1 + "\"name\": " + json_str(node.value) + "\n" + p0 + "}"
+        return ok_expr(j, node.value, 7, vt)
+
+    if ek == "empty_collection":
+        define t_str: String as normalize_type_str(node.value)
+        if t_str starts with "List<" and t_str ends with ">":
+            define el_t: String as element_type_of(t_str)
+            define j: String as "{\n" + p1 + "\"expr_type\": \"list_literal\",\n" + p1 + "\"elements\": [],\n" + p1 + "\"element_type\": " + json_str(el_t) + "\n" + p0 + "}"
+            return ok_expr(j, "empty List<" + el_t + ">", 7, t_str)
+        if t_str starts with "Map<" and t_str ends with ">":
+            define kt: String as map_key_type_of(t_str)
+            define vt: String as map_val_type_of(t_str)
+            define j: String as "{\n" + p1 + "\"expr_type\": \"map_literal\",\n" + p1 + "\"key_type\": " + json_str(kt) + ",\n" + p1 + "\"value_type\": " + json_str(vt) + ",\n" + p1 + "\"entries\": []\n" + p0 + "}"
+            return ok_expr(j, "empty Map<" + kt + ", " + vt + ">", 7, t_str)
+        if t_str starts with "Set<" and t_str ends with ">":
+            define el_t: String as element_type_of(t_str)
+            define j: String as "{\n" + p1 + "\"expr_type\": \"empty_set\",\n" + p1 + "\"element_type\": " + json_str(el_t) + "\n" + p0 + "}"
+            return ok_expr(j, "empty set of " + el_t, 7, t_str)
+        return err_expr(refuse_lower(env.file_path, "empty_collection(" + t_str + ")", node.line))
+
+    if ek == "list":
+        define el_jsons: List<String> as empty List<String>
+        define el_canons: List<String> as empty List<String>
+        define el_t: String as "unknown"
+        for each ch in node.children:
+            define cr: ExprLowerResult as lower_expr(ch, sub_env, indent + 2, 0)
+            if not cr.ok:
+                return cr
+            append cr.json to el_jsons
+            append cr.canon to el_canons
+            if el_t == "unknown":
+                set el_t to cr.expr_type
+        if el_t == "unknown":
+            return err_expr(refuse_lower(env.file_path, "untyped empty list", node.line))
+        define arr_j: String as format_json_array(el_jsons, indent + 1)
+        define j: String as "{\n" + p1 + "\"expr_type\": \"list_literal\",\n" + p1 + "\"elements\": " + arr_j + ",\n" + p1 + "\"element_type\": " + json_str(el_t) + "\n" + p0 + "}"
+        return ok_expr(j, "[" + (join el_canons with ", ") + "]", 7, "List<" + el_t + ">")
+
+    if ek == "set":
+        define el_jsons: List<String> as empty List<String>
+        define el_canons: List<String> as empty List<String>
+        define el_t: String as "unknown"
+        for each ch in node.children:
+            define cr: ExprLowerResult as lower_expr(ch, sub_env, indent + 2, 0)
+            if not cr.ok:
+                return cr
+            append cr.json to el_jsons
+            append cr.canon to el_canons
+            if el_t == "unknown":
+                set el_t to cr.expr_type
+        if el_t == "unknown":
+            return err_expr(refuse_lower(env.file_path, "empty set literal", node.line))
+        define arr_j: String as format_json_array(el_jsons, indent + 1)
+        define j: String as "{\n" + p1 + "\"expr_type\": \"set_literal\",\n" + p1 + "\"elements\": " + arr_j + ",\n" + p1 + "\"element_type\": " + json_str(el_t) + "\n" + p0 + "}"
+        return ok_expr(j, "{" + (join el_canons with ", ") + "}", 7, "Set<" + el_t + ">")
+
+    if ek == "map":
+        if length of node.children == 0:
+            return err_expr(refuse_lower(env.file_path, "empty map literal", node.line))
+        define ent_jsons: List<String> as empty List<String>
+        define ent_canons: List<String> as empty List<String>
+        define kt: String as "unknown"
+        define vt: String as "unknown"
+        for each entry in node.children:
+            if length of entry.children < 2:
+                return err_expr(refuse_lower(env.file_path, "map_entry", entry.line))
+            define kr: ExprLowerResult as lower_expr(entry.children[0], sub_env, indent + 3, 0)
+            if not kr.ok:
+                return kr
+            define vr: ExprLowerResult as lower_expr(entry.children[1], sub_env, indent + 3, 0)
+            if not vr.ok:
+                return vr
+            if kt == "unknown":
+                set kt to kr.expr_type
+            if vt == "unknown":
+                set vt to vr.expr_type
+            define ej: String as "{\n" + lower_spaces(indent + 3) + "\"key\": " + kr.json + ",\n" + lower_spaces(indent + 3) + "\"value\": " + vr.json + "\n" + p2 + "}"
+            append ej to ent_jsons
+            append kr.canon + ": " + vr.canon to ent_canons
+        define arr_j: String as format_json_array(ent_jsons, indent + 1)
+        define j: String as "{\n" + p1 + "\"expr_type\": \"map_literal\",\n" + p1 + "\"key_type\": " + json_str(kt) + ",\n" + p1 + "\"value_type\": " + json_str(vt) + ",\n" + p1 + "\"entries\": " + arr_j + "\n" + p0 + "}"
+        return ok_expr(j, "{" + (join ent_canons with ", ") + "}", 7, "Map<" + kt + ", " + vt + ">")
+
+    if ek == "index":
+        if node.child is nothing or length of node.children < 1:
+            return err_expr(refuse_lower(env.file_path, "index", node.line))
+        define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 0)
+        if not tr.ok:
+            return tr
+        define ir: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 0)
+        if not ir.ok:
+            return ir
+        if tr.expr_type starts with "Map<":
+            define vt: String as map_val_type_of(tr.expr_type)
+            define j: String as "{\n" + p1 + "\"expr_type\": \"map_get\",\n" + p1 + "\"target\": " + tr.json + ",\n" + p1 + "\"key\": " + ir.json + ",\n" + p1 + "\"default_val\": null\n" + p0 + "}"
+            return ok_expr(j, canon_wrap(tr.canon, tr.prec, 6) + "[" + ir.canon + "]", 7, vt)
+        define el_t: String as "unknown"
+        if tr.expr_type starts with "List<":
+            set el_t to element_type_of(tr.expr_type)
+        define j: String as "{\n" + p1 + "\"expr_type\": \"list_index\",\n" + p1 + "\"target\": " + tr.json + ",\n" + p1 + "\"index\": " + ir.json + "\n" + p0 + "}"
+        return ok_expr(j, tr.canon + "[" + ir.canon + "]", 7, el_t)
+
+    if ek == "map_get_default":
+        if node.child is nothing or length of node.children < 2:
+            return err_expr(refuse_lower(env.file_path, "map_get_default", node.line))
+        define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+        if not tr.ok:
+            return tr
+        define kr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 0)
+        if not kr.ok:
+            return kr
+        define dr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 6)
+        if not dr.ok:
+            return dr
+        define vt: String as map_val_type_of(tr.expr_type)
+        define j: String as "{\n" + p1 + "\"expr_type\": \"map_get\",\n" + p1 + "\"target\": " + tr.json + ",\n" + p1 + "\"key\": " + kr.json + ",\n" + p1 + "\"default_val\": " + dr.json + "\n" + p0 + "}"
+        define c: String as tr.canon + "[" + kr.canon + "] default " + dr.canon
+        return ok_expr(j, canon_wrap(c, 5, parent_prec), 5, vt)
+
+    if ek == "field_access":
+        if node.child is nothing:
+            return err_expr(refuse_lower(env.file_path, "field_access", node.line))
+        define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+        if not tr.ok:
+            return tr
+        define ft: String as "unknown"
+        define rec_opt: Optional<RecordDef> as find_record(env.records, tr.expr_type)
+        if rec_opt is not nothing:
+            define ft_opt: Optional<String> as find_field(value of rec_opt, node.value)
+            if ft_opt is not nothing:
+                set ft to value of ft_opt
+        define j: String as "{\n" + p1 + "\"expr_type\": \"record_field\",\n" + p1 + "\"target\": " + tr.json + ",\n" + p1 + "\"field_name\": " + json_str(node.value) + "\n" + p0 + "}"
+        return ok_expr(j, tr.canon + "." + node.value, 7, ft)
+
+    if ek == "call":
+        define arg_jsons: List<String> as empty List<String>
+        define arg_canons: List<String> as empty List<String>
+        for each a in node.children:
+            define ar: ExprLowerResult as lower_expr(a, sub_env, indent + 2, 0)
+            if not ar.ok:
+                return ar
+            append ar.json to arg_jsons
+            append ar.canon to arg_canons
+        define ret_t: String as "unknown"
+        define fn_opt: Optional<FnDef> as find_function(env.functions, node.value)
+        if fn_opt is not nothing:
+            set ret_t to (value of fn_opt).ret_type
+        define args_j: String as format_json_array(arg_jsons, indent + 1)
+        define j: String as "{\n" + p1 + "\"expr_type\": \"call\",\n" + p1 + "\"func_name\": " + json_str(node.value) + ",\n" + p1 + "\"args\": " + args_j + "\n" + p0 + "}"
+        return ok_expr(j, node.value + "(" + (join arg_canons with ", ") + ")", 7, ret_t)
+
+    if ek == "record_init":
+        define f_jsons: List<String> as empty List<String>
+        define f_canons: List<String> as empty List<String>
+        for each fi in node.children:
+            if fi.kind != "field_init" or fi.child is nothing:
+                return err_expr(refuse_lower(env.file_path, "record_init field", fi.line))
+            define vr: ExprLowerResult as lower_expr(value of fi.child, sub_env, indent + 3, 0)
+            if not vr.ok:
+                return vr
+            define fj: String as "{\n" + lower_spaces(indent + 3) + "\"name\": " + json_str(fi.value) + ",\n" + lower_spaces(indent + 3) + "\"value\": " + vr.json + "\n" + p2 + "}"
+            append fj to f_jsons
+            append fi.value + "=" + vr.canon to f_canons
+        define arr_j: String as format_json_array(f_jsons, indent + 1)
+        define j: String as "{\n" + p1 + "\"expr_type\": \"record_literal\",\n" + p1 + "\"record_name\": " + json_str(node.value) + ",\n" + p1 + "\"fields\": " + arr_j + "\n" + p0 + "}"
+        return ok_expr(j, node.value + "(" + (join f_canons with ", ") + ")", 7, node.value)
+
+    if ek == "unary_op":
+        if node.child is nothing:
+            return err_expr(refuse_lower(env.file_path, "unary_op", node.line))
+        define ch: Node as value of node.child
+        # Fold negative numeric literals to match heuristic.py parse_unary.
+        if node.value == "-" and ch.kind == "int":
+            define neg_v: String as "-" + ch.value
+            define j: String as "{\n" + p1 + "\"expr_type\": \"literal\",\n" + p1 + "\"value\": " + neg_v + ",\n" + p1 + "\"data_type\": \"Int\"\n" + p0 + "}"
+            return ok_expr(j, neg_v, 7, "Int")
+        if node.value == "-" and ch.kind == "float":
+            define neg_v: String as "-" + format_float_json(ch.value)
+            define j: String as "{\n" + p1 + "\"expr_type\": \"literal\",\n" + p1 + "\"value\": " + neg_v + ",\n" + p1 + "\"data_type\": \"Float\"\n" + p0 + "}"
+            return ok_expr(j, neg_v, 7, "Float")
+        define opr: ExprLowerResult as lower_expr(ch, sub_env, indent + 1, 5)
+        if not opr.ok:
+            return opr
+        define rt: String as opr.expr_type
+        define c: String as "-" + opr.canon
+        if node.value == "not":
+            set rt to "Bool"
+            set c to "not " + opr.canon
+        define j: String as "{\n" + p1 + "\"expr_type\": \"unary_op\",\n" + p1 + "\"op\": " + json_str(node.value) + ",\n" + p1 + "\"operand\": " + opr.json + "\n" + p0 + "}"
+        return ok_expr(j, canon_wrap(c, 5, parent_prec), 5, rt)
+
+    if ek == "optional":
+        if node.child is nothing:
+            return err_expr(refuse_lower(env.file_path, "optional", node.line))
+        define vr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+        if not vr.ok:
+            return vr
+        define j: String as "{\n" + p1 + "\"expr_type\": \"optional_wrap\",\n" + p1 + "\"value\": " + vr.json + "\n" + p0 + "}"
+        return ok_expr(j, canon_wrap("optional " + vr.canon, 5, parent_prec), 5, "Optional<" + vr.expr_type + ">")
+
+    if ek == "value_of":
+        if node.child is nothing:
+            return err_expr(refuse_lower(env.file_path, "value_of", node.line))
+        define vr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+        if not vr.ok:
+            return vr
+        define inner_t: String as "unknown"
+        if vr.expr_type starts with "Optional<" and vr.expr_type ends with ">":
+            set inner_t to element_type_of(vr.expr_type)
+        define j: String as "{\n" + p1 + "\"expr_type\": \"optional_unwrap\",\n" + p1 + "\"target\": " + vr.json + "\n" + p0 + "}"
+        return ok_expr(j, canon_wrap("value of " + vr.canon, 5, parent_prec), 5, inner_t)
+
+    if ek == "text_of":
+        if node.child is nothing:
+            return err_expr(refuse_lower(env.file_path, "text_of", node.line))
+        define vr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+        if not vr.ok:
+            return vr
+        define j: String as "{\n" + p1 + "\"expr_type\": \"format_int\",\n" + p1 + "\"target\": " + vr.json + "\n" + p0 + "}"
+        return ok_expr(j, canon_wrap("text of " + vr.canon, 5, parent_prec), 5, "String")
+
+    if ek == "is_digit" or ek == "is_letter" or ek == "is_upper" or ek == "is_lower":
+        if node.child is nothing:
+            return err_expr(refuse_lower(env.file_path, ek, node.line))
+        define vr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+        if not vr.ok:
+            return vr
+        define kw_tail: String as slice ek from 3 to length of string ek
+        define j: String as "{\n" + p1 + "\"expr_type\": " + json_str(ek) + ",\n" + p1 + "\"target\": " + vr.json + "\n" + p0 + "}"
+        return ok_expr(j, canon_wrap("is " + kw_tail + " " + vr.canon, 5, parent_prec), 5, "Bool")
+
+    if ek == "comparison":
+        if node.child is nothing:
+            return err_expr(refuse_lower(env.file_path, "comparison", node.line))
+        define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 4)
+        if not tr.ok:
+            return tr
+        define neg_str: String as "false"
+        define kw: String as " is nothing"
+        if node.value == "is not nothing":
+            set neg_str to "true"
+            set kw to " is not nothing"
+        define j: String as "{\n" + p1 + "\"expr_type\": \"optional_is_nothing\",\n" + p1 + "\"target\": " + tr.json + ",\n" + p1 + "\"negated\": " + neg_str + "\n" + p0 + "}"
+        return ok_expr(j, canon_wrap(tr.canon + kw, 3, parent_prec), 3, "Bool")
+
+    if ek == "binary_op":
+        if length of node.children < 2:
+            return err_expr(refuse_lower(env.file_path, "binary_op", node.line))
+        define op: String as node.value
+        define lhs: Node as node.children[0]
+        define rhs: Node as node.children[1]
+        if op == "or else":
+            if lhs.kind == "builtin" and lhs.value == "parse_int" and lhs.child is not nothing:
+                define tr: ExprLowerResult as lower_expr(value of lhs.child, sub_env, indent + 1, 6)
+                if not tr.ok:
+                    return tr
+                define dr: ExprLowerResult as lower_expr(rhs, sub_env, indent + 1, 6)
+                if not dr.ok:
+                    return dr
+                define j: String as "{\n" + p1 + "\"expr_type\": \"parse_int_or_default\",\n" + p1 + "\"target\": " + tr.json + ",\n" + p1 + "\"default_val\": " + dr.json + "\n" + p0 + "}"
+                return ok_expr(j, canon_wrap("integer value of " + tr.canon + " or else " + dr.canon, 5, parent_prec), 5, "Int")
+            if lhs.kind == "builtin" and lhs.value == "read_file" and lhs.child is not nothing:
+                define pr: ExprLowerResult as lower_expr(value of lhs.child, sub_env, indent + 1, 6)
+                if not pr.ok:
+                    return pr
+                define dr: ExprLowerResult as lower_expr(rhs, sub_env, indent + 1, 6)
+                if not dr.ok:
+                    return dr
+                define rt: String as "String"
+                if rhs.kind == "nothing":
+                    set rt to "Optional<String>"
+                define j: String as "{\n" + p1 + "\"expr_type\": \"read_file_string\",\n" + p1 + "\"filepath\": " + pr.json + ",\n" + p1 + "\"default_val\": " + dr.json + "\n" + p0 + "}"
+                return ok_expr(j, canon_wrap("read string from file " + pr.canon + " or else " + dr.canon, 5, parent_prec), 5, rt)
+            if lhs.kind == "builtin" and lhs.value == "read_file_lines" and lhs.child is not nothing:
+                define pr: ExprLowerResult as lower_expr(value of lhs.child, sub_env, indent + 1, 6)
+                if not pr.ok:
+                    return pr
+                define dr: ExprLowerResult as lower_expr(rhs, sub_env, indent + 1, 6)
+                if not dr.ok:
+                    return dr
+                define rt: String as "List<String>"
+                if rhs.kind == "nothing":
+                    set rt to "Optional<List<String>>"
+                define j: String as "{\n" + p1 + "\"expr_type\": \"read_file_lines\",\n" + p1 + "\"filepath\": " + pr.json + ",\n" + p1 + "\"default_val\": " + dr.json + "\n" + p0 + "}"
+                return ok_expr(j, canon_wrap("read lines from file " + pr.canon + " or else " + dr.canon, 5, parent_prec), 5, rt)
+            if lhs.kind == "builtin" and lhs.value == "env_var" and lhs.child is not nothing:
+                define pr: ExprLowerResult as lower_expr(value of lhs.child, sub_env, indent + 1, 6)
+                if not pr.ok:
+                    return pr
+                define dr: ExprLowerResult as lower_expr(rhs, sub_env, indent + 1, 6)
+                if not dr.ok:
+                    return dr
+                define rt: String as "String"
+                define c: String as "environment variable " + pr.canon + " or else " + dr.canon
+                if rhs.kind == "nothing":
+                    set rt to "Optional<String>"
+                    set c to "environment variable " + pr.canon
+                define j: String as "{\n" + p1 + "\"expr_type\": \"env_var\",\n" + p1 + "\"var_name\": " + pr.json + ",\n" + p1 + "\"default_val\": " + dr.json + "\n" + p0 + "}"
+                return ok_expr(j, canon_wrap(c, 5, parent_prec), 5, rt)
+            if lhs.kind == "builtin" and lhs.value == "read_line_opt":
+                define dr: ExprLowerResult as lower_expr(rhs, sub_env, indent + 1, 4)
+                if not dr.ok:
+                    return dr
+                define rt: String as "String"
+                if rhs.kind == "nothing":
+                    set rt to "Optional<String>"
+                define j: String as "{\n" + p1 + "\"expr_type\": \"read_line_opt\",\n" + p1 + "\"prompt\": \"\",\n" + p1 + "\"default_val\": " + dr.json + "\n" + p0 + "}"
+                return ok_expr(j, canon_wrap("read line or else " + dr.canon, 3, parent_prec), 3, rt)
+            # General `value of <opt> or else <default>` (or `<opt> or else <default>`)
+            define tgt_node: Node as lhs
+            if lhs.kind == "value_of" and lhs.child is not nothing:
+                set tgt_node to value of lhs.child
+            define tr: ExprLowerResult as lower_expr(tgt_node, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            define dr: ExprLowerResult as lower_expr(rhs, sub_env, indent + 1, 4)
+            if not dr.ok:
+                return dr
+            define out_t: String as dr.expr_type
+            if tr.expr_type starts with "Optional<" and tr.expr_type ends with ">":
+                set out_t to element_type_of(tr.expr_type)
+            define j: String as "{\n" + p1 + "\"expr_type\": \"optional_unwrap_or_default\",\n" + p1 + "\"target\": " + tr.json + ",\n" + p1 + "\"default_val\": " + dr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap("value of " + tr.canon + " or else " + dr.canon, 3, parent_prec), 3, out_t)
+
+        if op == "contains":
+            define lr: ExprLowerResult as lower_expr(lhs, sub_env, indent + 1, 3)
+            if not lr.ok:
+                return lr
+            define rr: ExprLowerResult as lower_expr(rhs, sub_env, indent + 1, 4)
+            if not rr.ok:
+                return rr
+            if lr.expr_type starts with "Set<":
+                define j: String as "{\n" + p1 + "\"expr_type\": \"set_contains\",\n" + p1 + "\"target\": " + lr.json + ",\n" + p1 + "\"value\": " + rr.json + "\n" + p0 + "}"
+                return ok_expr(j, canon_wrap(lr.canon + " contains " + rr.canon, 3, parent_prec), 3, "Bool")
+            define j: String as "{\n" + p1 + "\"expr_type\": \"str_contains\",\n" + p1 + "\"target\": " + lr.json + ",\n" + p1 + "\"substring\": " + rr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap(lr.canon + " contains " + rr.canon, 3, parent_prec), 3, "Bool")
+
+        if op == "starts with":
+            define lr: ExprLowerResult as lower_expr(lhs, sub_env, indent + 1, 3)
+            if not lr.ok:
+                return lr
+            define rr: ExprLowerResult as lower_expr(rhs, sub_env, indent + 1, 4)
+            if not rr.ok:
+                return rr
+            define j: String as "{\n" + p1 + "\"expr_type\": \"str_starts_with\",\n" + p1 + "\"target\": " + lr.json + ",\n" + p1 + "\"prefix\": " + rr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap(lr.canon + " starts with " + rr.canon, 3, parent_prec), 3, "Bool")
+
+        if op == "ends with":
+            define lr: ExprLowerResult as lower_expr(lhs, sub_env, indent + 1, 3)
+            if not lr.ok:
+                return lr
+            define rr: ExprLowerResult as lower_expr(rhs, sub_env, indent + 1, 4)
+            if not rr.ok:
+                return rr
+            define j: String as "{\n" + p1 + "\"expr_type\": \"str_ends_with\",\n" + p1 + "\"target\": " + lr.json + ",\n" + p1 + "\"suffix\": " + rr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap(lr.canon + " ends with " + rr.canon, 3, parent_prec), 3, "Bool")
+
+        if op == "has key":
+            define lr: ExprLowerResult as lower_expr(lhs, sub_env, indent + 1, 3)
+            if not lr.ok:
+                return lr
+            define rr: ExprLowerResult as lower_expr(rhs, sub_env, indent + 1, 4)
+            if not rr.ok:
+                return rr
+            define j: String as "{\n" + p1 + "\"expr_type\": \"map_has_key\",\n" + p1 + "\"target\": " + lr.json + ",\n" + p1 + "\"key\": " + rr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap(lr.canon + " has key " + rr.canon, 3, parent_prec), 3, "Bool")
+
+        define bp: Int as prec_of_binop(op)
+        define lr: ExprLowerResult as lower_expr(lhs, sub_env, indent + 1, bp)
+        if not lr.ok:
+            return lr
+        define rr: ExprLowerResult as lower_expr(rhs, sub_env, indent + 1, bp + 1)
+        if not rr.ok:
+            return rr
+        define rt: String as lr.expr_type
+        if op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">=" or op == "and" or op == "or":
+            set rt to "Bool"
+        else if op == "//":
+            set rt to "Int"
+        define j: String as "{\n" + p1 + "\"expr_type\": \"binary_op\",\n" + p1 + "\"op\": " + json_str(op) + ",\n" + p1 + "\"left\": " + lr.json + ",\n" + p1 + "\"right\": " + rr.json + "\n" + p0 + "}"
+        return ok_expr(j, canon_wrap(lr.canon + " " + op + " " + rr.canon, bp, parent_prec), bp, rt)
+
+    if ek == "builtin":
+        define bv: String as node.value
+        if bv == "argument_count":
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"arg_count\"\n" + p0 + "}", "argument count", 7, "Int")
+        if bv == "current_epoch":
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"current_epoch\"\n" + p0 + "}", "current epoch seconds", 7, "Int")
+        if bv == "current_dir":
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"current_dir\"\n" + p0 + "}", "current directory", 7, "String")
+        if bv == "is_terminal":
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"is_terminal\"\n" + p0 + "}", "is terminal", 7, "Bool")
+        if bv == "terminal_size":
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"terminal_size\"\n" + p0 + "}", "terminal size", 7, "Optional<TerminalSize>")
+        if bv == "read_line_opt":
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"read_line_opt\",\n" + p1 + "\"prompt\": \"\",\n" + p1 + "\"default_val\": null\n" + p0 + "}", "read line or else nothing", 3, "Optional<String>")
+        if bv == "read_key":
+            if node.child is nothing:
+                return ok_expr("{\n" + p1 + "\"expr_type\": \"read_key\",\n" + p1 + "\"timeout_ms\": null\n" + p0 + "}", "read key", 7, "Optional<String>")
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 0)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"read_key\",\n" + p1 + "\"timeout_ms\": " + tr.json + "\n" + p0 + "}", "read key within " + tr.canon + " milliseconds", 7, "Optional<String>")
+        if bv == "argument" and node.child is not nothing:
+            define ir: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not ir.ok:
+                return ir
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"arg_at\",\n" + p1 + "\"index\": " + ir.json + "\n" + p0 + "}", canon_wrap("argument " + ir.canon, 5, parent_prec), 5, "String")
+        if bv == "sha256" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"sha256\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("sha256 of " + tr.canon, 5, parent_prec), 5, "String")
+        if bv == "length" and node.child is not nothing:
+            define ch: Node as value of node.child
+            define tr: ExprLowerResult as lower_expr(ch, sub_env, indent + 1, 0)
+            if not tr.ok:
+                return tr
+            if tr.expr_type == "String":
+                return ok_expr("{\n" + p1 + "\"expr_type\": \"string_length\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", "length of string " + tr.canon, 7, "Int")
+            if tr.expr_type starts with "Set<":
+                return ok_expr("{\n" + p1 + "\"expr_type\": \"set_length\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", "length of set " + canon_wrap(tr.canon, tr.prec, 6), 7, "Int")
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"list_length\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", "length of " + tr.canon, 7, "Int")
+        if bv == "file_exists" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"file_exists\",\n" + p1 + "\"filepath\": " + tr.json + "\n" + p0 + "}", canon_wrap("file exists " + tr.canon, 5, parent_prec), 5, "Bool")
+        if bv == "read_file" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"read_file_string\",\n" + p1 + "\"filepath\": " + tr.json + ",\n" + p1 + "\"default_val\": null\n" + p0 + "}", canon_wrap("read string from file " + tr.canon, 5, parent_prec), 5, "String")
+        if bv == "read_file_lines" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"read_file_lines\",\n" + p1 + "\"filepath\": " + tr.json + ",\n" + p1 + "\"default_val\": null\n" + p0 + "}", canon_wrap("read lines from file " + tr.canon, 5, parent_prec), 5, "List<String>")
+        if bv == "list_files" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"list_files\",\n" + p1 + "\"path\": " + tr.json + "\n" + p0 + "}", canon_wrap("list files in " + tr.canon, 5, parent_prec), 5, "List<String>")
+        if bv == "env_var" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"env_var\",\n" + p1 + "\"var_name\": " + tr.json + ",\n" + p1 + "\"default_val\": null\n" + p0 + "}", canon_wrap("environment variable " + tr.canon, 5, parent_prec), 5, "Optional<String>")
+        if bv == "run_command" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 4)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"run_command\",\n" + p1 + "\"argv\": " + tr.json + "\n" + p0 + "}", canon_wrap("run command " + tr.canon, 3, parent_prec), 3, "Optional<ProcessResult>")
+        if bv == "run_interactive" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 4)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"run_interactive\",\n" + p1 + "\"argv\": " + tr.json + "\n" + p0 + "}", canon_wrap("run interactive " + tr.canon, 3, parent_prec), 3, "Optional<Int>")
+        if bv == "try_change_dir" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 4)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"try_change_dir\",\n" + p1 + "\"path\": " + tr.json + "\n" + p0 + "}", canon_wrap("try change directory " + tr.canon, 3, parent_prec), 3, "Bool")
+        if bv == "trim" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"string_trim\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("trim " + tr.canon, 5, parent_prec), 5, "String")
+        if bv == "upper" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"string_upper\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("upper " + tr.canon, 5, parent_prec), 5, "String")
+        if bv == "lower" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"string_lower\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("lower " + tr.canon, 5, parent_prec), 5, "String")
+        if bv == "parse_int" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"parse_int\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("integer value of " + tr.canon, 5, parent_prec), 5, "Int")
+        if bv == "number_of" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"number_of\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("number of " + tr.canon, 5, parent_prec), 5, "Int")
+        if bv == "character_of" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"character_of\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("character of " + tr.canon, 5, parent_prec), 5, "String")
+        if bv == "float_of" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"float_of\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("float of " + tr.canon, 5, parent_prec), 5, "Float")
+        if bv == "char_at" and length of node.children >= 2:
+            define ir: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 6)
+            if not ir.ok:
+                return ir
+            define sr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 6)
+            if not sr.ok:
+                return sr
+            define j: String as "{\n" + p1 + "\"expr_type\": \"string_char_at\",\n" + p1 + "\"target\": " + sr.json + ",\n" + p1 + "\"index\": " + ir.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap("char at " + ir.canon + " of " + sr.canon, 5, parent_prec), 5, "String")
+        if bv == "index_of" and length of node.children >= 2:
+            define subr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 6)
+            if not subr.ok:
+                return subr
+            define sr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 6)
+            if not sr.ok:
+                return sr
+            define j: String as "{\n" + p1 + "\"expr_type\": \"string_index_of\",\n" + p1 + "\"target\": " + sr.json + ",\n" + p1 + "\"substring\": " + subr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap("index of " + subr.canon + " in " + sr.canon, 5, parent_prec), 5, "Int")
+        if bv == "slice" and length of node.children >= 3:
+            define sr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 0)
+            if not sr.ok:
+                return sr
+            define ar: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 0)
+            if not ar.ok:
+                return ar
+            define br: ExprLowerResult as lower_expr(node.children[2], sub_env, indent + 1, 0)
+            if not br.ok:
+                return br
+            define j: String as "{\n" + p1 + "\"expr_type\": \"string_slice\",\n" + p1 + "\"target\": " + sr.json + ",\n" + p1 + "\"start\": " + ar.json + ",\n" + p1 + "\"end\": " + br.json + "\n" + p0 + "}"
+            return ok_expr(j, "slice " + sr.canon + " from " + ar.canon + " to " + br.canon, 7, "String")
+        if bv == "split" and length of node.children >= 2:
+            define sr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 6)
+            if not sr.ok:
+                return sr
+            define sepr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 6)
+            if not sepr.ok:
+                return sepr
+            define j: String as "{\n" + p1 + "\"expr_type\": \"string_split\",\n" + p1 + "\"target\": " + sr.json + ",\n" + p1 + "\"separator\": " + sepr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap("split " + sr.canon + " by " + sepr.canon, 5, parent_prec), 5, "List<String>")
+        if bv == "join" and length of node.children >= 2:
+            define ir: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 6)
+            if not ir.ok:
+                return ir
+            define sepr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 6)
+            if not sepr.ok:
+                return sepr
+            define j: String as "{\n" + p1 + "\"expr_type\": \"string_join\",\n" + p1 + "\"items\": " + ir.json + ",\n" + p1 + "\"separator\": " + sepr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap("join " + ir.canon + " with " + sepr.canon, 5, parent_prec), 5, "String")
+        if bv == "replace" and length of node.children >= 3:
+            define sr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 6)
+            if not sr.ok:
+                return sr
+            define oldr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 6)
+            if not oldr.ok:
+                return oldr
+            define newr: ExprLowerResult as lower_expr(node.children[2], sub_env, indent + 1, 6)
+            if not newr.ok:
+                return newr
+            define j: String as "{\n" + p1 + "\"expr_type\": \"string_replace\",\n" + p1 + "\"target\": " + sr.json + ",\n" + p1 + "\"old\": " + oldr.json + ",\n" + p1 + "\"new\": " + newr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap("replace " + oldr.canon + " with " + newr.canon + " in " + sr.canon, 5, parent_prec), 5, "String")
+        if bv == "format_decimals" and length of node.children >= 2:
+            define tr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            define dr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 6)
+            if not dr.ok:
+                return dr
+            define j: String as "{\n" + p1 + "\"expr_type\": \"format_float\",\n" + p1 + "\"target\": " + tr.json + ",\n" + p1 + "\"decimals\": " + dr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap("format " + tr.canon + " with " + dr.canon + " decimals", 5, parent_prec), 5, "String")
+        if bv starts with "read_json_record: " and length of node.children >= 2:
+            define rec_name: String as slice bv from 18 to length of string bv
+            define pr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 6)
+            if not pr.ok:
+                return pr
+            define dr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 6)
+            if not dr.ok:
+                return dr
+            define rt: String as rec_name
+            if node.children[1].kind == "nothing":
+                set rt to "Optional<" + rec_name + ">"
+            define j: String as "{\n" + p1 + "\"expr_type\": \"read_json_record\",\n" + p1 + "\"record_name\": " + json_str(rec_name) + ",\n" + p1 + "\"filepath\": " + pr.json + ",\n" + p1 + "\"default_val\": " + dr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap("read json record " + rec_name + " from file " + pr.canon + " or else " + dr.canon, 5, parent_prec), 5, rt)
+        if bv starts with "read_json_records: " and length of node.children >= 2:
+            define rec_name: String as slice bv from 19 to length of string bv
+            define pr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 6)
+            if not pr.ok:
+                return pr
+            define dr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 6)
+            if not dr.ok:
+                return dr
+            define rt: String as "List<" + rec_name + ">"
+            if node.children[1].kind == "nothing":
+                set rt to "Optional<List<" + rec_name + ">>"
+            define j: String as "{\n" + p1 + "\"expr_type\": \"read_json_records\",\n" + p1 + "\"record_name\": " + json_str(rec_name) + ",\n" + p1 + "\"filepath\": " + pr.json + ",\n" + p1 + "\"default_val\": " + dr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap("read json records " + rec_name + " from file " + pr.canon + " or else " + dr.canon, 5, parent_prec), 5, rt)
+        if bv starts with "read_json_file: " and length of node.children >= 1:
+            define t_str: String as slice bv from 16 to length of string bv
+            define el_t: String as element_type_of(t_str)
+            define pr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 6)
+            if not pr.ok:
+                return pr
+            if length of node.children == 1:
+                define j: String as "{\n" + p1 + "\"expr_type\": \"read_json_list\",\n" + p1 + "\"filepath\": " + pr.json + ",\n" + p1 + "\"element_type\": " + json_str(el_t) + ",\n" + p1 + "\"explicit_type\": true,\n" + p1 + "\"default_val\": null\n" + p0 + "}"
+                return ok_expr(j, canon_wrap("read json file " + pr.canon + " as List<" + el_t + ">", 5, parent_prec), 5, "List<" + el_t + ">")
+            define dr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 6)
+            if not dr.ok:
+                return dr
+            define rt: String as "List<" + el_t + ">"
+            if node.children[1].kind == "nothing":
+                set rt to "Optional<List<" + el_t + ">>"
+            define j: String as "{\n" + p1 + "\"expr_type\": \"read_json_list\",\n" + p1 + "\"filepath\": " + pr.json + ",\n" + p1 + "\"element_type\": " + json_str(el_t) + ",\n" + p1 + "\"explicit_type\": true,\n" + p1 + "\"default_val\": " + dr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap("read json file " + pr.canon + " as List<" + el_t + "> or else " + dr.canon, 5, parent_prec), 5, rt)
+        if bv starts with "read ":
+            define rt: String as slice bv from 5 to length of string bv
+            define prompt_raw: String as ""
+            if length of node.children > 0 and node.children[0].kind == "string":
+                define p_ures: UnescapeResult as unescape_meme_string(node.children[0].value)
+                if not p_ures.ok:
+                    return err_expr(refuse_lower(env.file_path, "invalid/NUL/surrogate string escape", node.line))
+                set prompt_raw to p_ures.value
+            define j: String as "{\n" + p1 + "\"expr_type\": \"read_input\",\n" + p1 + "\"prompt\": " + json_str(prompt_raw) + ",\n" + p1 + "\"target_type\": " + json_str(rt) + "\n" + p0 + "}"
+            return ok_expr(j, "read " + rt + " with prompt " + json_str_ascii(prompt_raw), 7, rt)
+        return err_expr(refuse_lower(env.file_path, "builtin:" + bv, node.line))
+
+    return err_expr(refuse_lower(env.file_path, ek, node.line))
+
+function lower_stmt_list(stmts: List<Node>, env: LowerEnv, indent: Int, canon_level: Int) -> StmtLowerResult:
+    define jsons: List<String> as empty List<String>
+    define clines: List<String> as empty List<String>
+    define syms: List<VarSymbol> as env.symbols
+    for each s in stmts:
+        if s.kind == "comment":
+            continue
+        define senv: LowerEnv as LowerEnv(file_path=env.file_path, symbols=syms, records=env.records, functions=env.functions, depth=env.depth + 1, source_lines=env.source_lines)
+        define sr: StmtLowerResult as lower_stmt(s, senv, indent + 1, canon_level)
+        if not sr.ok:
+            return sr
+        set syms to sr.symbols
+        append sr.json to jsons
+        for each cl in sr.canon_lines:
+            append cl to clines
+    return StmtLowerResult(ok=true, error="", json=format_json_array(jsons, indent), canon_lines=clines, symbols=syms)
+
+function lower_if_branches(branches: List<Node>, b_idx: Int, env: LowerEnv, indent: Int, canon_level: Int) -> StmtLowerResult:
+    define br: Node as branches[b_idx]
+    if env.depth > 64:
+        return err_stmt(refuse_lower(env.file_path, "if/else-if nesting depth", br.line), env.symbols)
+    if br.child is nothing:
+        return err_stmt(refuse_lower(env.file_path, "if", br.line), env.symbols)
+    define p0: String as lower_spaces(indent)
+    define p1: String as lower_spaces(indent + 1)
+    define pad: String as indent_spaces(canon_level * 2)
+    define cr: ExprLowerResult as lower_expr(value of br.child, env, indent + 1, 0)
+    if not cr.ok:
+        return err_stmt(cr.error, env.symbols)
+    define next_env: LowerEnv as LowerEnv(file_path=env.file_path, symbols=env.symbols, records=env.records, functions=env.functions, depth=env.depth + 1, source_lines=env.source_lines)
+    define tr: StmtLowerResult as lower_stmt_list(br.children, next_env, indent + 1, canon_level + 1)
+    if not tr.ok:
+        return err_stmt(tr.error, env.symbols)
+    define next_i: Int as b_idx + 1
+    while next_i < length of branches and branches[next_i].kind == "comment":
+        set next_i to next_i + 1
+    define else_j: String as "[]"
+    define else_clines: List<String> as empty List<String>
+    if next_i < length of branches:
+        define nb: Node as branches[next_i]
+        if nb.value == "else if":
+            define eir: StmtLowerResult as lower_if_branches(branches, next_i, next_env, indent + 2, canon_level + 1)
+            if not eir.ok:
+                return err_stmt(eir.error, env.symbols)
+            define arr: List<String> as empty List<String>
+            append eir.json to arr
+            set else_j to format_json_array(arr, indent + 1)
+            set else_clines to eir.canon_lines
+        else if nb.value == "else":
+            define er: StmtLowerResult as lower_stmt_list(nb.children, next_env, indent + 1, canon_level + 1)
+            if not er.ok:
+                return err_stmt(er.error, env.symbols)
+            set else_j to er.json
+            set else_clines to er.canon_lines
+    define j: String as "{\n" + p1 + "\"op\": \"if_stmt\",\n" + p1 + "\"condition\": " + cr.json + ",\n" + p1 + "\"then_body\": " + tr.json + ",\n" + p1 + "\"else_body\": " + else_j + ",\n" + p1 + "\"source_line\": " + text of br.line + "\n" + p0 + "}"
+    define clines: List<String> as empty List<String>
+    append pad + "if " + cr.canon + ":" to clines
+    for each tl in tr.canon_lines:
+        append tl to clines
+    if length of else_clines > 0:
+        append pad + "else:" to clines
+        for each el in else_clines:
+            append el to clines
+    return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+function lower_stmt(node: Node, env: LowerEnv, indent: Int, canon_level: Int) -> StmtLowerResult:
+    if env.depth > 256:
+        return err_stmt(refuse_lower(env.file_path, "max nesting depth", node.line), env.symbols)
+    define sk: String as node.kind
+    define p0: String as lower_spaces(indent)
+    define p1: String as lower_spaces(indent + 1)
+    define p2: String as lower_spaces(indent + 2)
+    define pad: String as indent_spaces(canon_level * 2)
+    define clines: List<String> as empty List<String>
+
+    if sk == "use":
+        define clean_mod: String as clean_module_spec(node.value)
+        define j: String as "{\n" + p1 + "\"op\": \"import_stmt\",\n" + p1 + "\"module\": " + json_str(clean_mod) + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "use " + clean_mod to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "record":
+        define f_jsons: List<String> as empty List<String>
+        append pad + "record " + node.value + ":" to clines
+        for each f in node.children:
+            if f.kind == "comment":
+                continue
+            if f.kind != "field" or f.child is nothing:
+                return err_stmt(refuse_lower(env.file_path, "record field", f.line), env.symbols)
+            define ft: String as normalize_type_str((value of f.child).value)
+            define fj: String as "{\n" + lower_spaces(indent + 3) + "\"name\": " + json_str(f.value) + ",\n" + lower_spaces(indent + 3) + "\"field_type\": " + json_str(ft) + "\n" + p2 + "}"
+            append fj to f_jsons
+            append pad + "    " + f.value + ": " + ft to clines
+        if length of f_jsons == 0:
+            append pad + "    pass" to clines
+        define j: String as "{\n" + p1 + "\"op\": \"record_def\",\n" + p1 + "\"name\": " + json_str(node.value) + ",\n" + p1 + "\"fields\": " + format_json_array(f_jsons, indent + 1) + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "function":
+        define param_jsons: List<String> as empty List<String>
+        define param_canons: List<String> as empty List<String>
+        define fn_syms: List<VarSymbol> as env.symbols
+        define ret_t: String as "Void"
+        if node.child is not nothing:
+            define sig: Node as value of node.child
+            if sig.value starts with "-> ":
+                set ret_t to normalize_type_str(slice sig.value from 3 to length of string sig.value)
+            for each pm in sig.children:
+                define pt: String as "unknown"
+                if pm.child is not nothing:
+                    set pt to normalize_type_str((value of pm.child).value)
+                define pj: String as "{\n" + lower_spaces(indent + 3) + "\"name\": " + json_str(pm.value) + ",\n" + lower_spaces(indent + 3) + "\"param_type\": " + json_str(pt) + "\n" + p2 + "}"
+                append pj to param_jsons
+                append pm.value + ": " + pt to param_canons
+                append VarSymbol(name=pm.value, var_type=pt, depth=env.depth + 1) to fn_syms
+        define fn_env: LowerEnv as LowerEnv(file_path=env.file_path, symbols=fn_syms, records=env.records, functions=env.functions, depth=env.depth + 1, source_lines=env.source_lines)
+        define br: StmtLowerResult as lower_stmt_list(node.children, fn_env, indent + 1, canon_level + 1)
+        if not br.ok:
+            return err_stmt(br.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"func_def\",\n" + p1 + "\"name\": " + json_str(node.value) + ",\n" + p1 + "\"params\": " + format_json_array(param_jsons, indent + 1) + ",\n" + p1 + "\"return_type\": " + json_str(ret_t) + ",\n" + p1 + "\"body\": " + br.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "function " + node.value + "(" + (join param_canons with ", ") + ") -> " + ret_t + ":" to clines
+        for each bl in br.canon_lines:
+            append bl to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "define":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "define", node.line), env.symbols)
+        define nt: List<String> as split_var_decl_name_type(node.value)
+        define vname: String as nt[0]
+        define vtype: String as ""
+        if length of string nt[1] > 0:
+            set vtype to normalize_type_str(nt[1])
+        define vr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not vr.ok:
+            return err_stmt(vr.error, env.symbols)
+        if length of string vtype == 0:
+            set vtype to vr.expr_type
+        define new_syms: List<VarSymbol> as env.symbols
+        append VarSymbol(name=vname, var_type=vtype, depth=env.depth) to new_syms
+        define j: String as "{\n" + p1 + "\"op\": \"var_decl\",\n" + p1 + "\"name\": " + json_str(vname) + ",\n" + p1 + "\"var_type\": " + json_str(vtype) + ",\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        if vtype starts with "List<":
+            append pad + "define list " + vname + " as " + vr.canon to clines
+        else if vtype starts with "Set<":
+            append pad + "define " + vname + " as " + vr.canon to clines
+        else:
+            append pad + "define " + vname + ": " + vtype + " as " + vr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=new_syms)
+
+    if sk == "assign":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "assign", node.line), env.symbols)
+        define vr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not vr.ok:
+            return err_stmt(vr.error, env.symbols)
+        define tgt: String as trim node.value
+        define dot_pos: Int as index of "." in tgt
+        define br_pos: Int as index of "[" in tgt
+        if dot_pos != -1 and (br_pos == -1 or dot_pos < br_pos):
+            define base: String as trim (slice tgt from 0 to dot_pos)
+            define field_n: String as trim (slice tgt from dot_pos + 1 to length of string tgt)
+            define j: String as "{\n" + p1 + "\"op\": \"record_set_field\",\n" + p1 + "\"target\": " + json_str(base) + ",\n" + p1 + "\"field_name\": " + json_str(field_n) + ",\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+            append pad + "set " + base + "." + field_n + " to " + vr.canon to clines
+            return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+        if br_pos != -1:
+            define base: String as trim (slice tgt from 0 to br_pos)
+            define close_b: Int as index of "]" in tgt
+            if close_b == -1 or close_b <= br_pos + 1:
+                return err_stmt(refuse_lower(env.file_path, "indexed assign", node.line), env.symbols)
+            define idx_str: String as trim (slice tgt from br_pos + 1 to close_b)
+            define idx_toks: List<Token> as tokenize(idx_str)
+            define idx_res: ParseExprResult as parse_expr(idx_toks, 0, length of idx_toks)
+            if idx_res.has_error:
+                return err_stmt(refuse_lower(env.file_path, "indexed assign key", node.line), env.symbols)
+            define ir: ExprLowerResult as lower_expr(idx_res.node, env, indent + 1, 0)
+            if not ir.ok:
+                return err_stmt(ir.error, env.symbols)
+            define b_opt: Optional<String> as lookup_symbol(env.symbols, base)
+            define bt: String as ""
+            if b_opt is not nothing:
+                set bt to value of b_opt
+            if bt starts with "Map<":
+                define j: String as "{\n" + p1 + "\"op\": \"map_set\",\n" + p1 + "\"target\": " + json_str(base) + ",\n" + p1 + "\"key\": " + ir.json + ",\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+                append pad + "set " + base + "[" + ir.canon + "] to " + vr.canon to clines
+                return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+            define j: String as "{\n" + p1 + "\"op\": \"list_set_index\",\n" + p1 + "\"target\": " + json_str(base) + ",\n" + p1 + "\"index\": " + ir.json + ",\n" + p1 + "\"nested_index\": null,\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+            append pad + "set " + base + "[" + ir.canon + "] to " + vr.canon to clines
+            return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"assign\",\n" + p1 + "\"name\": " + json_str(tgt) + ",\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "set " + tgt + " to " + vr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "add":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "add", node.line), env.symbols)
+        define tgt: String as trim node.value
+        if tgt starts with "set ":
+            set tgt to trim (slice tgt from 4 to length of string tgt)
+        define vr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not vr.ok:
+            return err_stmt(vr.error, env.symbols)
+        define t_opt: Optional<String> as lookup_symbol(env.symbols, tgt)
+        define tt: String as ""
+        if t_opt is not nothing:
+            set tt to value of t_opt
+        if tt starts with "Set<":
+            define j: String as "{\n" + p1 + "\"op\": \"set_add\",\n" + p1 + "\"target\": " + json_str(tgt) + ",\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+            append pad + "add " + vr.canon + " to set " + tgt to clines
+            return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+        if tt == "Int" or tt == "Float":
+            define j: String as "{\n" + p1 + "\"op\": \"compound_assign\",\n" + p1 + "\"target\": " + json_str(tgt) + ",\n" + p1 + "\"operator\": \"+\",\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+            append pad + "add " + vr.canon + " to " + tgt to clines
+            return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"list_append\",\n" + p1 + "\"target\": " + json_str(tgt) + ",\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "append " + vr.canon + " to " + tgt to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "subtract" or sk == "multiply" or sk == "divide":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, sk, node.line), env.symbols)
+        define tgt: String as trim node.value
+        define vr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not vr.ok:
+            return err_stmt(vr.error, env.symbols)
+        define op_sym: String as "-"
+        define c_line: String as pad + "subtract " + vr.canon + " from " + tgt
+        if sk == "multiply":
+            set op_sym to "*"
+            set c_line to pad + "multiply " + tgt + " by " + vr.canon
+        else if sk == "divide":
+            set op_sym to "/"
+            set c_line to pad + "divide " + tgt + " by " + vr.canon
+        define j: String as "{\n" + p1 + "\"op\": \"compound_assign\",\n" + p1 + "\"target\": " + json_str(tgt) + ",\n" + p1 + "\"operator\": " + json_str(op_sym) + ",\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append c_line to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "remove":
+        define tgt: String as trim node.value
+        if tgt starts with "set ":
+            set tgt to trim (slice tgt from 4 to length of string tgt)
+        define t_opt: Optional<String> as lookup_symbol(env.symbols, tgt)
+        define tt: String as ""
+        if t_opt is not nothing:
+            set tt to value of t_opt
+        if node.child is nothing:
+            define j: String as "{\n" + p1 + "\"op\": \"list_remove\",\n" + p1 + "\"target\": " + json_str(tgt) + ",\n" + p1 + "\"index\": null,\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+            append pad + "remove last item from " + tgt to clines
+            return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+        define vr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not vr.ok:
+            return err_stmt(vr.error, env.symbols)
+        if tt starts with "Set<":
+            define j: String as "{\n" + p1 + "\"op\": \"set_remove\",\n" + p1 + "\"target\": " + json_str(tgt) + ",\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+            append pad + "remove " + vr.canon + " from set " + tgt to clines
+            return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"list_remove\",\n" + p1 + "\"target\": " + json_str(tgt) + ",\n" + p1 + "\"index\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "remove item " + vr.canon + " from " + tgt to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "print" or sk == "print-err" or sk == "print-raw":
+        define e_jsons: List<String> as empty List<String>
+        define e_canons: List<String> as empty List<String>
+        for each ex in node.children:
+            define er: ExprLowerResult as lower_expr(ex, env, indent + 2, 0)
+            if not er.ok:
+                return err_stmt(er.error, env.symbols)
+            append er.json to e_jsons
+            append er.canon to e_canons
+        define op_name: String as "print_stmt"
+        define kw: String as "print "
+        if sk == "print-err":
+            set op_name to "print_error_stmt"
+            set kw to "print error "
+        else if sk == "print-raw":
+            set op_name to "print_raw"
+            set kw to "print without newline "
+        define j: String as "{\n" + p1 + "\"op\": " + json_str(op_name) + ",\n" + p1 + "\"expressions\": " + format_json_array(e_jsons, indent + 1) + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + kw + (join e_canons with ", ") to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "return":
+        if node.child is nothing:
+            define j: String as "{\n" + p1 + "\"op\": \"return_stmt\",\n" + p1 + "\"value\": null,\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+            append pad + "return" to clines
+            return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+        define vr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not vr.ok:
+            return err_stmt(vr.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"return_stmt\",\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "return " + vr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "call":
+        define a_jsons: List<String> as empty List<String>
+        define a_canons: List<String> as empty List<String>
+        for each a in node.children:
+            define ar: ExprLowerResult as lower_expr(a, env, indent + 2, 0)
+            if not ar.ok:
+                return err_stmt(ar.error, env.symbols)
+            append ar.json to a_jsons
+            append ar.canon to a_canons
+        define j: String as "{\n" + p1 + "\"op\": \"call_stmt\",\n" + p1 + "\"func_name\": " + json_str(node.value) + ",\n" + p1 + "\"args\": " + format_json_array(a_jsons, indent + 1) + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "call " + node.value + "(" + (join a_canons with ", ") + ")" to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "exit":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "exit", node.line), env.symbols)
+        define cr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not cr.ok:
+            return err_stmt(cr.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"exit_stmt\",\n" + p1 + "\"code\": " + cr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "exit with code " + cr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "fail":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "fail", node.line), env.symbols)
+        define mr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not mr.ok:
+            return err_stmt(mr.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"fail_stmt\",\n" + p1 + "\"message\": " + mr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "fail with " + mr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "assert":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "assert", node.line), env.symbols)
+        define cr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not cr.ok:
+            return err_stmt(cr.error, env.symbols)
+        define src_txt: String as extract_assert_source_text(env.source_lines, node.line, cr.canon)
+        define j: String as "{\n" + p1 + "\"op\": \"assert_stmt\",\n" + p1 + "\"condition\": " + cr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + ",\n" + p1 + "\"source_text\": " + json_str(src_txt) + "\n" + p0 + "}"
+        append pad + "assert " + cr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "break":
+        append pad + "break" to clines
+        return StmtLowerResult(ok=true, error="", json="{\n" + p1 + "\"op\": \"loop_break\",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}", canon_lines=clines, symbols=env.symbols)
+
+    if sk == "continue":
+        append pad + "continue" to clines
+        return StmtLowerResult(ok=true, error="", json="{\n" + p1 + "\"op\": \"loop_continue\",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}", canon_lines=clines, symbols=env.symbols)
+
+    if sk == "enter_raw_mode":
+        append pad + "enter raw mode" to clines
+        return StmtLowerResult(ok=true, error="", json="{\n" + p1 + "\"op\": \"enter_raw_mode\",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}", canon_lines=clines, symbols=env.symbols)
+
+    if sk == "exit_raw_mode":
+        append pad + "exit raw mode" to clines
+        return StmtLowerResult(ok=true, error="", json="{\n" + p1 + "\"op\": \"exit_raw_mode\",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}", canon_lines=clines, symbols=env.symbols)
+
+    if sk == "sleep_ms":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "sleep_ms", node.line), env.symbols)
+        define dr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not dr.ok:
+            return err_stmt(dr.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"sleep_ms\",\n" + p1 + "\"duration_ms\": " + dr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "sleep " + dr.canon + " milliseconds" to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "if":
+        if length of node.children == 0:
+            return err_stmt(refuse_lower(env.file_path, "if", node.line), env.symbols)
+        return lower_if_branches(node.children, 0, env, indent, canon_level)
+
+    if sk == "while":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "while", node.line), env.symbols)
+        define cr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not cr.ok:
+            return err_stmt(cr.error, env.symbols)
+        define br: StmtLowerResult as lower_stmt_list(node.children, env, indent + 1, canon_level + 1)
+        if not br.ok:
+            return err_stmt(br.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"while_loop\",\n" + p1 + "\"condition\": " + cr.json + ",\n" + p1 + "\"body\": " + br.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "while " + cr.canon + ":" to clines
+        for each bl in br.canon_lines:
+            append bl to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "for-range":
+        if node.child is nothing or length of (value of node.child).children < 2:
+            return err_stmt(refuse_lower(env.file_path, "for-range", node.line), env.symbols)
+        define rn: Node as value of node.child
+        define sr: ExprLowerResult as lower_expr(rn.children[0], env, indent + 1, 0)
+        if not sr.ok:
+            return err_stmt(sr.error, env.symbols)
+        define er: ExprLowerResult as lower_expr(rn.children[1], env, indent + 1, 0)
+        if not er.ok:
+            return err_stmt(er.error, env.symbols)
+        define loop_syms: List<VarSymbol> as env.symbols
+        append VarSymbol(name=node.value, var_type="Int", depth=env.depth + 1) to loop_syms
+        define loop_env: LowerEnv as LowerEnv(file_path=env.file_path, symbols=loop_syms, records=env.records, functions=env.functions, depth=env.depth + 1, source_lines=env.source_lines)
+        define br: StmtLowerResult as lower_stmt_list(node.children, loop_env, indent + 1, canon_level + 1)
+        if not br.ok:
+            return err_stmt(br.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"for_range\",\n" + p1 + "\"loop_var\": " + json_str(node.value) + ",\n" + p1 + "\"start\": " + sr.json + ",\n" + p1 + "\"end\": " + er.json + ",\n" + p1 + "\"body\": " + br.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "for " + node.value + " from " + sr.canon + " to " + er.canon + ":" to clines
+        for each bl in br.canon_lines:
+            append bl to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "for-each":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "for-each", node.line), env.symbols)
+        define col_node: Node as value of node.child
+        define col_r: ExprLowerResult as lower_expr(col_node, env, indent + 1, 0)
+        if not col_r.ok:
+            return err_stmt(col_r.error, env.symbols)
+        define fev: ForEachVars as parse_for_each_vars(node.value)
+        if not fev.ok:
+            return err_stmt(refuse_lower(env.file_path, "for-each", node.line), env.symbols)
+        define item_var: String as fev.item_var
+        define idx_var_c: String as fev.idx_var
+        define idx_var_j: String as "null"
+        if length of string idx_var_c > 0:
+            set idx_var_j to json_str(idx_var_c)
+        define item_t: String as "unknown"
+        if col_r.expr_type starts with "List<" or col_r.expr_type starts with "Set<":
+            set item_t to element_type_of(col_r.expr_type)
+        else if col_r.expr_type starts with "Map<":
+            set item_t to map_key_type_of(col_r.expr_type)
+        define loop_syms: List<VarSymbol> as env.symbols
+        if length of string idx_var_c > 0:
+            append VarSymbol(name=idx_var_c, var_type="Int", depth=env.depth + 1) to loop_syms
+        append VarSymbol(name=item_var, var_type=item_t, depth=env.depth + 1) to loop_syms
+        define loop_env: LowerEnv as LowerEnv(file_path=env.file_path, symbols=loop_syms, records=env.records, functions=env.functions, depth=env.depth + 1, source_lines=env.source_lines)
+        define br: StmtLowerResult as lower_stmt_list(node.children, loop_env, indent + 1, canon_level + 1)
+        if not br.ok:
+            return err_stmt(br.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"for_each\",\n" + p1 + "\"item_var\": " + json_str(item_var) + ",\n" + p1 + "\"index_var\": " + idx_var_j + ",\n" + p1 + "\"collection\": " + json_str(col_r.canon) + ",\n" + p1 + "\"collection_expr\": " + col_r.json + ",\n" + p1 + "\"body\": " + br.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        if length of string idx_var_c > 0:
+            append pad + "for each index " + idx_var_c + " item " + item_var + " in " + col_r.canon + ":" to clines
+        else:
+            append pad + "for each " + item_var + " in " + col_r.canon + ":" to clines
+        for each bl in br.canon_lines:
+            append bl to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "write":
+        if node.child is nothing or length of node.children == 0:
+            return err_stmt(refuse_lower(env.file_path, "write", node.line), env.symbols)
+        if node.value == "json":
+            define tr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+            if not tr.ok:
+                return err_stmt(tr.error, env.symbols)
+            define pr: ExprLowerResult as lower_expr(node.children[0], env, indent + 1, 0)
+            if not pr.ok:
+                return err_stmt(pr.error, env.symbols)
+            define j: String as "{\n" + p1 + "\"op\": \"write_json\",\n" + p1 + "\"target\": " + tr.json + ",\n" + p1 + "\"filepath\": " + pr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+            append pad + "write " + tr.canon + " as json to file " + pr.canon to clines
+            return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+        if node.value == "file":
+            define cr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+            if not cr.ok:
+                return err_stmt(cr.error, env.symbols)
+            define pr: ExprLowerResult as lower_expr(node.children[0], env, indent + 1, 0)
+            if not pr.ok:
+                return err_stmt(pr.error, env.symbols)
+            define j: String as "{\n" + p1 + "\"op\": \"write_file\",\n" + p1 + "\"filepath\": " + pr.json + ",\n" + p1 + "\"content\": " + cr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+            append pad + "write file " + pr.canon + " with " + cr.canon to clines
+            return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+        return err_stmt(refuse_lower(env.file_path, "write:" + node.value, node.line), env.symbols)
+
+    if sk == "append-file":
+        if node.child is nothing or length of node.children == 0:
+            return err_stmt(refuse_lower(env.file_path, "append-file", node.line), env.symbols)
+        define cr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not cr.ok:
+            return err_stmt(cr.error, env.symbols)
+        define pr: ExprLowerResult as lower_expr(node.children[0], env, indent + 1, 0)
+        if not pr.ok:
+            return err_stmt(pr.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"append_file\",\n" + p1 + "\"filepath\": " + pr.json + ",\n" + p1 + "\"content\": " + cr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "append " + cr.canon + " to file " + pr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "delete-file":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "delete-file", node.line), env.symbols)
+        define pr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not pr.ok:
+            return err_stmt(pr.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"delete_file\",\n" + p1 + "\"path\": " + pr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "delete file " + pr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "create-dir":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "create-dir", node.line), env.symbols)
+        define pr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not pr.ok:
+            return err_stmt(pr.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"create_directory\",\n" + p1 + "\"path\": " + pr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "create directory " + pr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "change_dir":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "change_dir", node.line), env.symbols)
+        define pr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not pr.ok:
+            return err_stmt(pr.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"change_dir\",\n" + p1 + "\"path\": " + pr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "change directory " + pr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "set_env_var":
+        if node.child is nothing or length of node.children == 0:
+            return err_stmt(refuse_lower(env.file_path, "set_env_var", node.line), env.symbols)
+        define nr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not nr.ok:
+            return err_stmt(nr.error, env.symbols)
+        define vr: ExprLowerResult as lower_expr(node.children[0], env, indent + 1, 0)
+        if not vr.ok:
+            return err_stmt(vr.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"set_env_var\",\n" + p1 + "\"var_name\": " + nr.json + ",\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "set environment variable " + nr.canon + " to " + vr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "sort":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "sort", node.line), env.symbols)
+        define tgt: String as (value of node.child).value
+        define j: String as "{\n" + p1 + "\"op\": \"sort_collection\",\n" + p1 + "\"target\": " + json_str(tgt) + ",\n" + p1 + "\"direction\": " + json_str(node.value) + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "sort " + tgt + " " + node.value to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "filter":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "filter", node.line), env.symbols)
+        define pred_node: Node as value of node.child
+        define t_opt: Optional<String> as lookup_symbol(env.symbols, node.value)
+        define el_t: String as "unknown"
+        if t_opt is not nothing:
+            define tt: String as value of t_opt
+            if tt starts with "List<" and tt ends with ">":
+                set el_t to element_type_of(tt)
+        define item_var: String as find_filter_item_var(pred_node, env.symbols)
+        if length of string item_var == 0:
+            set item_var to "item"
+        define filter_syms: List<VarSymbol> as env.symbols
+        if el_t != "unknown":
+            append VarSymbol(name=item_var, var_type=el_t, depth=env.depth + 1) to filter_syms
+            set filter_syms to bind_free_vars_in_expr_depth(pred_node, filter_syms, el_t, env.depth + 1, 0)
+        define filter_env: LowerEnv as LowerEnv(file_path=env.file_path, symbols=filter_syms, records=env.records, functions=env.functions, depth=env.depth + 1, source_lines=env.source_lines)
+        define pred_r: ExprLowerResult as lower_expr(pred_node, filter_env, indent + 1, 0)
+        if not pred_r.ok:
+            return err_stmt(pred_r.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"filter_collection\",\n" + p1 + "\"target\": " + json_str(node.value) + ",\n" + p1 + "\"item_var\": " + json_str(item_var) + ",\n" + p1 + "\"predicate\": " + pred_r.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "filter " + node.value + " where " + pred_r.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "match":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "match", node.line), env.symbols)
+        define tr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not tr.ok:
+            return err_stmt(tr.error, env.symbols)
+        define case_jsons: List<String> as empty List<String>
+        define def_j: String as "[]"
+        define def_clines: List<String> as empty List<String>
+        append pad + "match " + tr.canon + ":" to clines
+        for each c in node.children:
+            if c.kind != "case":
+                continue
+            if c.value == "otherwise":
+                define dr: StmtLowerResult as lower_stmt_list(c.children, env, indent + 1, canon_level + 2)
+                if not dr.ok:
+                    return err_stmt(dr.error, env.symbols)
+                set def_j to dr.json
+                set def_clines to dr.canon_lines
+            else if c.child is not nothing:
+                define vr: ExprLowerResult as lower_expr(value of c.child, env, indent + 3, 0)
+                if not vr.ok:
+                    return err_stmt(vr.error, env.symbols)
+                define br: StmtLowerResult as lower_stmt_list(c.children, env, indent + 3, canon_level + 2)
+                if not br.ok:
+                    return err_stmt(br.error, env.symbols)
+                define cj: String as "{\n" + lower_spaces(indent + 3) + "\"value\": " + vr.json + ",\n" + lower_spaces(indent + 3) + "\"body\": " + br.json + "\n" + p2 + "}"
+                append cj to case_jsons
+                append pad + "    when " + vr.canon + ":" to clines
+                for each bl in br.canon_lines:
+                    append bl to clines
+        if length of def_clines > 0:
+            append pad + "    otherwise:" to clines
+            for each dl in def_clines:
+                append dl to clines
+        define j: String as "{\n" + p1 + "\"op\": \"switch_stmt\",\n" + p1 + "\"target\": " + tr.json + ",\n" + p1 + "\"cases\": " + format_json_array(case_jsons, indent + 1) + ",\n" + p1 + "\"default_body\": " + def_j + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "test":
+        define br: StmtLowerResult as lower_stmt_list(node.children, env, indent + 1, canon_level + 1)
+        if not br.ok:
+            return err_stmt(br.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"test_block_stmt\",\n" + p1 + "\"name\": " + json_str(node.value) + ",\n" + p1 + "\"body\": " + br.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "test " + node.value + ":" to clines
+        for each bl in br.canon_lines:
+            append bl to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    return err_stmt(refuse_lower(env.file_path, sk, node.line), env.symbols)
+
+function collect_records_from_stmts(stmts: List<Node>, base_recs: List<RecordDef>) -> List<RecordDef>:
+    define recs: List<RecordDef> as base_recs
+    for each s in stmts:
+        if s.kind == "record":
+            define fields: List<FieldDef> as empty List<FieldDef>
+            for each f in s.children:
+                if f.kind == "field" and f.child is not nothing:
+                    append FieldDef(name=f.value, field_type=normalize_type_str((value of f.child).value)) to fields
+            append RecordDef(name=s.value, fields=fields) to recs
+    return recs
+
+function collect_functions_from_stmts(stmts: List<Node>, base_fns: List<FnDef>) -> List<FnDef>:
+    define fns: List<FnDef> as base_fns
+    for each s in stmts:
+        if s.kind == "function":
+            define p_names: List<String> as empty List<String>
+            define p_types: List<String> as empty List<String>
+            define ret_t: String as "Void"
+            if s.child is not nothing:
+                define sig: Node as value of s.child
+                if sig.value starts with "-> ":
+                    set ret_t to normalize_type_str(slice sig.value from 3 to length of string sig.value)
+                for each pm in sig.children:
+                    append pm.value to p_names
+                    if pm.child is not nothing:
+                        append normalize_type_str((value of pm.child).value) to p_types
+                    else:
+                        append "unknown" to p_types
+            append FnDef(name=s.value, param_names=p_names, param_types=p_types, ret_type=ret_t) to fns
+    return fns
+
+function find_preloaded_module(cache: List<ModuleExports>, mod_path: String) -> Optional<ModuleExports>:
+    for each m in cache:
+        if m.module_path == mod_path and m.ast_root is not nothing:
+            return optional m
+    return nothing
+
+function load_module_postorder(mod_spec: String, importing_dir: String, root_dir: String, acc: ModuleAccum, line_num: Int, owner_path: String, preloaded: List<ModuleExports>) -> ModuleAccum:
+    define clean_spec: String as clean_module_spec(mod_spec)
+    if length of acc.active_stack >= 64:
+        return ModuleAccum(ok=false, error=owner_path + ": Error: module import depth exceeded limit", visited_paths=acc.visited_paths, active_stack=acc.active_stack, mod_keys=acc.mod_keys, mod_hashes=acc.mod_hashes, imported_jsons=acc.imported_jsons, records=acc.records, functions=acc.functions)
+    if not is_valid_module_name(clean_spec):
+        return ModuleAccum(ok=false, error=owner_path + ": Error: invalid or absolute module path: " + clean_spec, visited_paths=acc.visited_paths, active_stack=acc.active_stack, mod_keys=acc.mod_keys, mod_hashes=acc.mod_hashes, imported_jsons=acc.imported_jsons, records=acc.records, functions=acc.functions)
+    define mod_path: String as resolve_module_path(importing_dir, clean_spec)
+    define mod_key: String as relative_module_key(mod_path, root_dir)
+    if mod_key starts with "../":
+        return ModuleAccum(ok=false, error=owner_path + ": Error: module path escapes root and cwd: " + mod_key, visited_paths=acc.visited_paths, active_stack=acc.active_stack, mod_keys=acc.mod_keys, mod_hashes=acc.mod_hashes, imported_jsons=acc.imported_jsons, records=acc.records, functions=acc.functions)
+    if acc.visited_paths contains mod_path:
+        return acc
+    for each active in acc.active_stack:
+        if active == mod_path:
+            return ModuleAccum(ok=false, error=owner_path + ": Error: circular import detected: " + clean_spec, visited_paths=acc.visited_paths, active_stack=acc.active_stack, mod_keys=acc.mod_keys, mod_hashes=acc.mod_hashes, imported_jsons=acc.imported_jsons, records=acc.records, functions=acc.functions)
+    define mod_text: String as ""
+    define mod_tree: Node as make_leaf("empty", "", 1)
+    define cached_opt: Optional<ModuleExports> as find_preloaded_module(preloaded, mod_path)
+    if cached_opt is not nothing:
+        define cached: ModuleExports as value of cached_opt
+        set mod_text to cached.source_text
+        set mod_tree to value of cached.ast_root
+    else:
+        if is_symlink_path(mod_path):
+            return ModuleAccum(ok=false, error=owner_path + ": Error: symlinked module path refused: " + mod_path, visited_paths=acc.visited_paths, active_stack=acc.active_stack, mod_keys=acc.mod_keys, mod_hashes=acc.mod_hashes, imported_jsons=acc.imported_jsons, records=acc.records, functions=acc.functions)
+        define text_opt: Optional<String> as read string from file mod_path or else nothing
+        if text_opt is nothing:
+            return ModuleAccum(ok=false, error=owner_path + ": Error: module file not found: " + mod_path, visited_paths=acc.visited_paths, active_stack=acc.active_stack, mod_keys=acc.mod_keys, mod_hashes=acc.mod_hashes, imported_jsons=acc.imported_jsons, records=acc.records, functions=acc.functions)
+        set mod_text to value of text_opt
+        define tree_opt: Optional<Node> as parse_source(mod_text)
+        if tree_opt is nothing:
+            return ModuleAccum(ok=false, error=mod_path + ": Error: failed to parse module", visited_paths=acc.visited_paths, active_stack=acc.active_stack, mod_keys=acc.mod_keys, mod_hashes=acc.mod_hashes, imported_jsons=acc.imported_jsons, records=acc.records, functions=acc.functions)
+        set mod_tree to value of tree_opt
+    define new_stack: List<String> as acc.active_stack
+    append mod_path to new_stack
+    define cur: ModuleAccum as ModuleAccum(ok=true, error="", visited_paths=acc.visited_paths, active_stack=new_stack, mod_keys=acc.mod_keys, mod_hashes=acc.mod_hashes, imported_jsons=acc.imported_jsons, records=acc.records, functions=acc.functions)
+    define mod_dir: String as parent_dir(mod_path)
+    for each s in mod_tree.children:
+        if s.kind == "use":
+            set cur to load_module_postorder(s.value, mod_dir, root_dir, cur, s.line, mod_path, preloaded)
+            if not cur.ok:
+                return cur
+    define popped_stack: List<String> as cur.active_stack
+    remove last item from popped_stack
+    define mod_recs: List<RecordDef> as collect_records_from_stmts(mod_tree.children, cur.records)
+    define mod_fns: List<FnDef> as collect_functions_from_stmts(mod_tree.children, cur.functions)
+    define mod_lines: List<String> as split mod_text by "\n"
+    define mod_env: LowerEnv as LowerEnv(file_path=mod_path, symbols=empty List<VarSymbol>, records=mod_recs, functions=mod_fns, depth=0, source_lines=mod_lines)
+    define new_imp: List<String> as cur.imported_jsons
+    # Records first, then functions (matching verifier.py imported_definitions order)
+    for each s in mod_tree.children:
+        if s.kind == "record":
+            define sr: StmtLowerResult as lower_stmt(s, mod_env, 2, 0)
+            if not sr.ok:
+                return ModuleAccum(ok=false, error=sr.error, visited_paths=cur.visited_paths, active_stack=popped_stack, mod_keys=cur.mod_keys, mod_hashes=cur.mod_hashes, imported_jsons=new_imp, records=mod_recs, functions=mod_fns)
+            append sr.json to new_imp
+    for each s in mod_tree.children:
+        if s.kind == "function":
+            define sr: StmtLowerResult as lower_stmt(s, mod_env, 2, 0)
+            if not sr.ok:
+                return ModuleAccum(ok=false, error=sr.error, visited_paths=cur.visited_paths, active_stack=popped_stack, mod_keys=cur.mod_keys, mod_hashes=cur.mod_hashes, imported_jsons=new_imp, records=mod_recs, functions=mod_fns)
+            append sr.json to new_imp
+        else if s.kind != "record" and s.kind != "use" and s.kind != "comment":
+            return ModuleAccum(ok=false, error=refuse_lower(mod_path, s.kind, s.line), visited_paths=cur.visited_paths, active_stack=popped_stack, mod_keys=cur.mod_keys, mod_hashes=cur.mod_hashes, imported_jsons=new_imp, records=mod_recs, functions=mod_fns)
+    define new_vis: Set<String> as cur.visited_paths
+    add mod_path to set new_vis
+    define new_keys: List<String> as cur.mod_keys
+    define new_hashes: List<String> as cur.mod_hashes
+    append mod_key to new_keys
+    append compute_source_hash(mod_text) to new_hashes
+    return ModuleAccum(ok=true, error="", visited_paths=new_vis, active_stack=popped_stack, mod_keys=new_keys, mod_hashes=new_hashes, imported_jsons=new_imp, records=mod_recs, functions=mod_fns)
+
+function lower_source_to_lock_with_cache(in_path: String, source: String, tree: Node, preloaded: List<ModuleExports>) -> LowerResult:
+    define root_dir: String as parent_dir(in_path)
+    define acc: ModuleAccum as ModuleAccum(ok=true, error="", visited_paths=empty set of String, active_stack=empty List<String>, mod_keys=empty List<String>, mod_hashes=empty List<String>, imported_jsons=empty List<String>, records=builtin_record_defs(), functions=empty List<FnDef>)
+    for each s in tree.children:
+        if s.kind == "use":
+            set acc to load_module_postorder(s.value, root_dir, root_dir, acc, s.line, in_path, preloaded)
+            if not acc.ok:
+                return LowerResult(ok=false, error=acc.error, draft_items_json="", ir_json="", canonical_meme="", mod_keys=empty List<String>, mod_hashes=empty List<String>)
+    define all_recs: List<RecordDef> as collect_records_from_stmts(tree.children, acc.records)
+    define all_fns: List<FnDef> as collect_functions_from_stmts(tree.children, acc.functions)
+    define src_lines: List<String> as empty List<String>
+    if length of string source > 0:
+        set src_lines to split source by "\n"
+    # Lower once at indent 0 (matches LockEntry.draft_items) and indent by 2 spaces for ir.statements.
+    define d_env: LowerEnv as LowerEnv(file_path=in_path, symbols=empty List<VarSymbol>, records=all_recs, functions=all_fns, depth=0, source_lines=src_lines)
+    define draft_res: StmtLowerResult as lower_stmt_list(tree.children, d_env, 0, 0)
+    if not draft_res.ok:
+        return LowerResult(ok=false, error=draft_res.error, draft_items_json="", ir_json="", canonical_meme="", mod_keys=empty List<String>, mod_hashes=empty List<String>)
+    define stmts_j: String as indent_json_block(draft_res.json, "  ")
+    define imp_j: String as format_json_array(acc.imported_jsons, 1)
+    define mf_lines: List<String> as empty List<String>
+    for i from 0 to length of acc.mod_keys - 1:
+        append "    " + json_str(acc.mod_keys[i]) + ": " + json_str(acc.mod_hashes[i]) to mf_lines
+    define mf_j: String as "{}"
+    if length of mf_lines > 0:
+        set mf_j to "{\n" + (join mf_lines with ",\n") + "\n  }"
+    define ir_j: String as "{\n  \"statements\": " + stmts_j + ",\n  \"imported_definitions\": " + imp_j + ",\n  \"module_files\": " + mf_j + "\n}"
+    define canon: String as join draft_res.canon_lines with "\n"
+    return LowerResult(ok=true, error="", draft_items_json=draft_res.json, ir_json=ir_j, canonical_meme=canon, mod_keys=acc.mod_keys, mod_hashes=acc.mod_hashes)
+
+function lower_source_to_lock(in_path: String, source: String, tree: Node) -> LowerResult:
+    return lower_source_to_lock_with_cache(in_path, source, tree, empty List<ModuleExports>)
+
+function lower_tree_to_lock(in_path: String, tree: Node) -> LowerResult:
+    return lower_source_to_lock(in_path, "", tree)

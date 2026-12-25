@@ -24,7 +24,7 @@ function get_expr_prec(node: Node) -> Int:
             return 3
         if node.value == "+" or node.value == "-":
             return 4
-        if node.value == "*" or node.value == "/" or node.value == "%":
+        if node.value == "*" or node.value == "/" or node.value == "//" or node.value == "%":
             return 5
         return 3
     if node.kind == "comparison":
@@ -32,8 +32,10 @@ function get_expr_prec(node: Node) -> Int:
     if node.kind == "unary_op" or node.kind == "optional" or node.kind == "value_of" or node.kind == "text_of" or node.kind == "is_digit" or node.kind == "is_letter" or node.kind == "is_upper" or node.kind == "is_lower":
         return 6
     if node.kind == "builtin":
-        if node.value == "argument_count" or starts_with(node.value, "read "):
+        if node.value == "argument_count" or node.value == "current_dir" or node.value == "current_epoch" or node.value == "is_terminal" or node.value == "terminal_size" or starts_with(node.value, "read "):
             return 7
+        if node.value == "join" or node.value == "split" or node.value == "replace":
+            return 3
         return 6
     return 7
 
@@ -55,7 +57,26 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
         define elem_strs: List<String> as empty List<String>
         for each elem in node.children:
             append emit_expr_depth(elem, depth + 1) to elem_strs
-        return "[" + join elem_strs with ", " + "]"
+        return "[" + (join elem_strs with ", ") + "]"
+
+    if node.kind == "set":
+        define elem_strs: List<String> as empty List<String>
+        for each elem in node.children:
+            append emit_expr_depth(elem, depth + 1) to elem_strs
+        return "{" + (join elem_strs with ", ") + "}"
+
+    if node.kind == "map":
+        define pair_strs: List<String> as empty List<String>
+        for each entry in node.children:
+            if length of entry.children >= 2:
+                append emit_expr_depth(entry.children[0], depth + 1) + ": " + emit_expr_depth(entry.children[1], depth + 1) to pair_strs
+        return "{" + (join pair_strs with ", ") + "}"
+
+    if node.kind == "map_get_default":
+        define base: Node as value of node.child
+        define k_str: String as emit_expr_depth(node.children[0], depth + 1)
+        define d_str: String as emit_expr_depth(node.children[1], depth + 1)
+        return emit_expr_depth(base, depth + 1) + "[" + k_str + "] default " + d_str
 
     if node.kind == "index":
         define base: Node as value of node.child
@@ -76,7 +97,7 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
         define arg_strs: List<String> as empty List<String>
         for each arg in node.children:
             append emit_expr_depth(arg, depth + 1) to arg_strs
-        return node.value + "(" + join arg_strs with ", " + ")"
+        return node.value + "(" + (join arg_strs with ", ") + ")"
 
     if node.kind == "record_init":
         define init_strs: List<String> as empty List<String>
@@ -89,7 +110,7 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
                 append pair_str to init_strs
             else:
                 append emit_expr_depth(item, depth + 1) to init_strs
-        return node.value + "(" + join init_strs with ", " + ")"
+        return node.value + "(" + (join init_strs with ", ") + ")"
 
     if node.kind == "unary_op":
         define ch: Node as value of node.child
@@ -211,6 +232,66 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
             if get_expr_prec(s_node) < 7:
                 set s_str to "(" + s_str + ")"
             return "index of " + x_str + " in " + s_str
+        if node.value == "trim":
+            define ch: Node as value of node.child
+            define ch_str: String as emit_expr_depth(ch, depth + 1)
+            if get_expr_prec(ch) < 6:
+                return "trim (" + ch_str + ")"
+            return "trim " + ch_str
+        if node.value == "upper":
+            define ch: Node as value of node.child
+            define ch_str: String as emit_expr_depth(ch, depth + 1)
+            if get_expr_prec(ch) < 6:
+                return "upper (" + ch_str + ")"
+            return "upper " + ch_str
+        if node.value == "lower":
+            define ch: Node as value of node.child
+            define ch_str: String as emit_expr_depth(ch, depth + 1)
+            if get_expr_prec(ch) < 6:
+                return "lower (" + ch_str + ")"
+            return "lower " + ch_str
+        if node.value == "number_of":
+            return "number of " + emit_expr_depth(value of node.child, depth + 1)
+        if node.value == "character_of":
+            return "character of " + emit_expr_depth(value of node.child, depth + 1)
+        if node.value == "float_of":
+            return "float of " + emit_expr_depth(value of node.child, depth + 1)
+        if node.value == "parse_int":
+            return "integer value of " + emit_expr_depth(value of node.child, depth + 1)
+        if node.value == "read_file_lines":
+            return "read lines from file " + emit_expr_depth(value of node.child, depth + 1)
+        if node.value == "list_files":
+            return "list files in " + emit_expr_depth(value of node.child, depth + 1)
+        if node.value == "env_var":
+            return "environment variable " + emit_expr_depth(value of node.child, depth + 1)
+        if node.value == "run_command":
+            return "run command " + emit_expr_depth(value of node.child, depth + 1)
+        if node.value == "run_interactive":
+            return "run interactive " + emit_expr_depth(value of node.child, depth + 1)
+        if node.value == "try_change_dir":
+            return "try change directory " + emit_expr_depth(value of node.child, depth + 1)
+        if node.value == "current_dir":
+            return "current directory"
+        if node.value == "current_epoch":
+            return "current epoch seconds"
+        if node.value == "is_terminal":
+            return "is terminal"
+        if node.value == "terminal_size":
+            return "terminal size"
+        if node.value == "read_line_opt":
+            return "read line"
+        if node.value == "read_key":
+            if node.child is not nothing:
+                return "read key within " + emit_expr_depth(value of node.child, depth + 1) + " milliseconds"
+            return "read key"
+        if node.value == "format_decimals":
+            return "format " + emit_expr_depth(node.children[0], depth + 1) + " with " + emit_expr_depth(node.children[1], depth + 1) + " decimals"
+        if node.value == "split":
+            return "split " + emit_expr_depth(node.children[0], depth + 1) + " by " + emit_expr_depth(node.children[1], depth + 1)
+        if node.value == "join":
+            return "join " + emit_expr_depth(node.children[0], depth + 1) + " with " + emit_expr_depth(node.children[1], depth + 1)
+        if node.value == "replace":
+            return "replace " + emit_expr_depth(node.children[1], depth + 1) + " with " + emit_expr_depth(node.children[2], depth + 1) + " in " + emit_expr_depth(node.children[0], depth + 1)
         if starts_with(node.value, "read_json_record: "):
             define rec_name: String as slice node.value from 18 to length of string node.value
             define p_str: String as emit_expr_depth(node.children[0], depth + 1)
@@ -230,11 +311,13 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
         if starts_with(node.value, "read_json_file: "):
             define t_str: String as slice node.value from 16 to length of string node.value
             define p_str: String as emit_expr_depth(node.children[0], depth + 1)
-            define d_node: Node as node.children[1]
-            define d_str: String as emit_expr_depth(d_node, depth + 1)
-            if get_expr_prec(d_node) < 7:
-                set d_str to "(" + d_str + ")"
-            return "read json file " + p_str + " as " + t_str + " or else " + d_str
+            if length of node.children > 1:
+                define d_node: Node as node.children[1]
+                define d_str: String as emit_expr_depth(d_node, depth + 1)
+                if get_expr_prec(d_node) < 7:
+                    set d_str to "(" + d_str + ")"
+                return "read json file " + p_str + " as " + t_str + " or else " + d_str
+            return "read json file " + p_str + " as " + t_str
 
     return node.value
 
@@ -428,11 +511,13 @@ function emit_stmt(node: Node, level: Int) -> List<String>:
         append add_line to lines
 
     else if node.kind == "remove":
-        define expr_str: String as ""
         if node.child is not nothing:
-            set expr_str to emit_expr(value of node.child)
-        define rem_line: String as ind + "remove " + expr_str + " from " + node.value
-        append rem_line to lines
+            define expr_str: String as emit_expr(value of node.child)
+            define rem_line: String as ind + "remove " + expr_str + " from " + node.value
+            append rem_line to lines
+        else:
+            define rem_line: String as ind + "remove last item from " + node.value
+            append rem_line to lines
 
     else if node.kind == "assert":
         define expr_str: String as ""
@@ -468,6 +553,79 @@ function emit_stmt(node: Node, level: Int) -> List<String>:
                 set expr_str to emit_expr(value of node.child)
             define w_line: String as ind + "write file " + p_str + " with " + expr_str
             append w_line to lines
+
+    else if node.kind == "delete-file":
+        if node.child is not nothing:
+            append ind + "delete file " + emit_expr(value of node.child) to lines
+
+    else if node.kind == "create-dir":
+        if node.child is not nothing:
+            append ind + "create directory " + emit_expr(value of node.child) to lines
+
+    else if node.kind == "append-file":
+        if node.child is not nothing and length of node.children > 0:
+            append ind + "append " + emit_expr(value of node.child) + " to file " + emit_expr(node.children[0]) to lines
+
+    else if node.kind == "change_dir":
+        if node.child is not nothing:
+            append ind + "change directory " + emit_expr(value of node.child) to lines
+
+    else if node.kind == "set_env_var":
+        if node.child is not nothing and length of node.children > 0:
+            append ind + "set environment variable " + emit_expr(value of node.child) + " to " + emit_expr(node.children[0]) to lines
+
+    else if node.kind == "subtract":
+        if node.child is not nothing:
+            append ind + "subtract " + emit_expr(value of node.child) + " from " + node.value to lines
+
+    else if node.kind == "multiply":
+        if node.child is not nothing:
+            append ind + "multiply " + node.value + " by " + emit_expr(value of node.child) to lines
+
+    else if node.kind == "divide":
+        if node.child is not nothing:
+            append ind + "divide " + node.value + " by " + emit_expr(value of node.child) to lines
+
+    else if node.kind == "fail":
+        if node.child is not nothing:
+            append ind + "fail with " + emit_expr(value of node.child) to lines
+
+    else if node.kind == "enter_raw_mode":
+        append ind + "enter raw mode" to lines
+
+    else if node.kind == "exit_raw_mode":
+        append ind + "exit raw mode" to lines
+
+    else if node.kind == "sleep_ms":
+        if node.child is not nothing:
+            append ind + "sleep " + emit_expr(value of node.child) + " milliseconds" to lines
+
+    else if node.kind == "print-raw":
+        define a_strs: List<String> as empty List<String>
+        for each arg in node.children:
+            append emit_expr(arg) to a_strs
+        append ind + "print without newline " + (join a_strs with ", ") to lines
+
+    else if node.kind == "sort":
+        if node.child is not nothing:
+            append ind + "sort " + emit_expr(value of node.child) + " " + node.value to lines
+
+    else if node.kind == "filter":
+        if node.child is not nothing:
+            append ind + "filter " + node.value + " where " + emit_expr(value of node.child) to lines
+
+    else if node.kind == "match":
+        if node.child is not nothing:
+            append ind + "match " + emit_expr(value of node.child) + ":" to lines
+        for each c in node.children:
+            if c.kind == "case":
+                if c.value == "otherwise":
+                    append indent_4(level + 1) + "otherwise:" to lines
+                else if c.child is not nothing:
+                    append indent_4(level + 1) + "when " + emit_expr(value of c.child) + ":" to lines
+                define c_lines: List<String> as emit_block(c.children, level + 2)
+                for each cl in c_lines:
+                    append cl to lines
 
     else if node.kind == "comment":
         define com_line: String as ind + node.value
