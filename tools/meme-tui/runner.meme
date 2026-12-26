@@ -126,8 +126,8 @@ function run_init_state() -> RunnerState:
     append "Embedded memesh pane. Press Ctrl+E (F3) to enter a command." to sh_lines
     append "Press Ctrl+G (F7) to launch full interactive memesh." to sh_lines
     define hist: List<String> as empty List<String>
-    define ml_bin: String as run_find_tool("MEMELANG_BIN", "../../meme-transpiler-c/dist/memelang", "memelang")
-    define ms_bin: String as run_find_tool("MEMESH_BIN", "../../memesh/dist/memesh", "memesh")
+    define ml_bin: String as run_find_tool("MEMELANG_BIN", "memelang", "memelang")
+    define ms_bin: String as run_find_tool("MEMESH_BIN", "memesh", "memesh")
     define cwd_now: String as current directory
     return RunnerState(memelang_bin=ml_bin, memesh_bin=ms_bin, output_lines=out_lines, last_rc=0, shell_cwd=cwd_now, shell_lines=sh_lines, shell_history=hist, shell_last_rc=0, temp_seq=0)
 

@@ -3,12 +3,12 @@
 # Lowers meme-tools parse trees (Node) to byte-identical Pydantic
 # ProgramIR / SynthesisItem JSON (model_dump_json(indent=2)) and canonical
 # Memelang source matching src/memelang/ir/canonical.py.
-use ast
-use lexer
-use expr
-use stmt
+use ../../compiler/frontend/ast
+use ../../compiler/frontend/lexer
+use ../../compiler/frontend/expr
+use ../../compiler/frontend/stmt
 use hasher
-use verifier
+use ../../compiler/frontend/checker
 use lock
 
 record LowerEnv:

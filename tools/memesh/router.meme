@@ -1,6 +1,6 @@
 # router.meme - Hybrid line router, multi-line accumulator, and shebang helper
-use keywords
-use lexer
+use ../../compiler/frontend/keywords
+use ../../compiler/frontend/lexer
 use value
 
 record RouteDecision:

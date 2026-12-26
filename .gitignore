@@ -1,18 +1,11 @@
-.venv/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.ruff_cache/
-dist/
 build/
+**/.venv/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.ruff_cache/
+dist/
 *.egg-info/
 .superpowers/
 build.lock
 graphify-out/
-
-# Local audit/runtime artifacts
-audit_state.log
-flags.json
-floats.json
-ints.json
-tags.json

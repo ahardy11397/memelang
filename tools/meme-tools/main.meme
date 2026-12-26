@@ -1,11 +1,11 @@
 # main.meme - Unified CLI for Memelang source-pipeline
-use ast
-use stmt
-use emit
-use lexer
+use ../../compiler/frontend/ast
+use ../../compiler/frontend/stmt
+use ../../compiler/frontend/emit
+use ../../compiler/frontend/lexer
 use hasher
-use checker
-use verifier
+use lock_checker
+use ../../compiler/frontend/checker
 use lock
 use ir_lower
 

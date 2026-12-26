@@ -29,11 +29,15 @@ The transpiler provides a CLI interface implemented in [main.meme](file:///mnt/s
 
 ## 2. Architecture
 
-The C transpiler consists of the following modules:
+The compiler consists of the following layout:
 
-* [cgen_prelude.meme](file:///mnt/ssd/projects/meme-transpiler-c/cgen_prelude.meme): Runtime prelude containing POSIX and C11 headers, dynamic string buffer helpers (`_MemeStringBuilder`), string functions (`_meme_str_split`, `_meme_str_join`, `_meme_trim`, substring indexing), file I/O operations (`_meme_read_file`, `_meme_write_file`, directory creation, copy/move/rename/delete), CLI argument helpers (`_meme_argc`, `_meme_argv`, `_meme_arg_at`), cryptographic hashing (`_meme_sha256`), and generic container data structures (`List`, `Set`, `Map`, `Optional`) with copy, comparison, formatting, and JSON tokenizer/serializer engines.
-* [cgen.meme](file:///mnt/ssd/projects/meme-transpiler-c/cgen.meme): The code generator. Analyzes the typed AST to collect required record declarations, containers, and JSON parsers/serializers; generates ordered forward declarations, container struct definitions, record structs, prototypes, runtime helper implementations, and function bodies; emits `main(int meme_argc, char** meme_argv)`; and handles recursive transpilation of sibling modules.
-* [main.meme](file:///mnt/ssd/projects/meme-transpiler-c/main.meme): CLI entry point routing `transpile` and `check` commands.
+* `compiler/frontend/` — single shared Memelang frontend (`ast.meme`, `keywords.meme`, `lexer.meme`, `expr.meme`, `stmt.meme`, `checker.meme`, `emit.meme`), imported by both `compiler/` and `tools/{meme-tools,memesh,meme-tui}/`.
+* `compiler/backend/cgen_prelude.meme` — runtime prelude containing POSIX and C11 headers, dynamic string buffer helpers, string/math/file/CLI/SHA-256 helpers, generic containers (`List`, `Set`, `Map`, `Optional`), and JSON engines.
+* `compiler/backend/cgen.meme` — C11 code generator.
+* `compiler/driver/memelang` — portable POSIX/macOS compiler driver.
+* `compiler/main.meme` — CLI entry point routing `transpile` and `check` commands.
+
+Build with `./scripts/build.sh` (outputs to `build/bin/` and verifies the Stage 0 → Stage 1 → Stage 2 reflexive fixed point against `bootstrap/selfhost/main.c`).
 
 ---
 

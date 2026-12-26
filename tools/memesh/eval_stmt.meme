@@ -1,9 +1,9 @@
 # eval_stmt.meme - Session state, lexical scoping, AST evaluator, and module/REPL drivers
-use ast
-use lexer
-use expr
-use stmt
-use checker
+use ../../compiler/frontend/ast
+use ../../compiler/frontend/lexer
+use ../../compiler/frontend/expr
+use ../../compiler/frontend/stmt
+use ../../compiler/frontend/checker
 use value
 use json_rt
 use posix

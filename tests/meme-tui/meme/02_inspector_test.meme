@@ -1,0 +1,52 @@
+# 02_inspector_test.meme - Unit tests for live inspector and canonical preview
+use ../../../tools/meme-tui/inspector
+
+test inspector_clean_program:
+    define src: String as "define x: Int as 42\nprint x\n"
+    define rep: InspectReport as insp_analyze(src, "clean.meme")
+    assert rep.ok
+    assert rep.opaque_count == 0
+    assert length of rep.diagnostics == 0
+    assert rep.token_count > 0
+    assert rep.statement_count == 2
+    assert rep.is_canonical
+    assert length of rep.ast_lines > 0
+    assert length of rep.canonical_lines > 0
+    define cli_txt: String as insp_format_cli_report(rep)
+    assert cli_txt contains "STATUS: OK"
+    assert cli_txt contains "CANONICAL: MATCH"
+
+test inspector_lex_error:
+    define src: String as "define s: String as \"unterminated"
+    define rep: InspectReport as insp_analyze(src, "lex.meme")
+    assert not rep.ok
+    assert insp_count_severity(rep, "LEX") == 1
+    assert insp_has_error_on_line(rep, 1)
+
+test inspector_ambiguity_opaque_node:
+    define src: String as "maybe compute something weird\n"
+    define rep: InspectReport as insp_analyze(src, "ambig.meme")
+    assert not rep.ok
+    assert rep.opaque_count >= 1
+    assert insp_count_severity(rep, "AMBIGUITY") >= 1
+    assert insp_has_error_on_line(rep, 1)
+    define cli_txt: String as insp_format_cli_report(rep)
+    assert cli_txt contains "STATUS: FAILED"
+    assert cli_txt contains "[AMBIGUITY]"
+
+test inspector_type_error:
+    define src: String as "define x: Int as \"oops\"\nprint x\n"
+    define rep: InspectReport as insp_analyze(src, "type.meme")
+    assert not rep.ok
+    assert insp_count_severity(rep, "TYPE") >= 1
+    assert insp_has_error_on_line(rep, 1)
+    define cli_txt: String as insp_format_cli_report(rep)
+    assert cli_txt contains "[TYPE]"
+
+test inspector_canonical_diff:
+    define src: String as "define x as 2+3\nprint x\n"
+    define rep: InspectReport as insp_analyze(src, "diff.meme")
+    assert rep.ok
+    assert not rep.is_canonical
+    assert rep.first_diff_line == 1
+    assert rep.canonical_text contains "2 + 3"

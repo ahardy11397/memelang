@@ -1,10 +1,10 @@
 # inspector.meme - Live lex/parse/type-check/ambiguity-halt and canonical preview
 use ansi
-use ast
-use lexer
-use stmt
-use verifier
-use emit
+use ../../compiler/frontend/ast
+use ../../compiler/frontend/lexer
+use ../../compiler/frontend/stmt
+use ../../compiler/frontend/checker
+use ../../compiler/frontend/emit
 use buffer
 
 record InspectDiag:

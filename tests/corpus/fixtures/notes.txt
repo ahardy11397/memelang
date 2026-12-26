@@ -1,1 +1,0 @@
-Plain text fixture for non-JSON filetype guard tests.

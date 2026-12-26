@@ -1,4 +1,4 @@
-# AGENTS.md — Memelang compiler (umbrella repo)
+# AGENTS.md — Memelang monorepo
 
 Rules for coding agents (agy, opencode, Hermes subagents) working in this
 repo. If a delegated brief (PHASEx_TASK.md / PLAN.md) exists, it wins on
@@ -6,33 +6,35 @@ scope — but never on the non-negotiables below.
 
 ## What this repo is
 
-An UMBRELLA. Three layers, each with its own rules:
+A self-hosted Memelang monorepo (reorganized in `v0.8.1`):
 
-- `src/memelang/` — the compiler: English -> JSON-schema-constrained
-  synthesis (the deterministic heuristic parser is the REAL language; LLM
-  providers are an optional dictation frontend) -> Pydantic-strict IR ->
-  static verifier with first-class ambiguity-halt -> SHA-256 lockfile
-  (`build.lock`, zero-LLM rebuilds) -> codegen.
-- `examples/` — the locked example corpus. Every language feature ships a
-  canonical example with a `.meme.lock`. Existing examples must never
-  change their output.
-- `projects/` — 22 Memelang repos (12 standalone demo apps + 10 self-hosting
-  & ecosystem toolchain components from `meme-tokenizer` through
-  `meme-transpiler-c` and `memesh`),
-  each its OWN GitHub repo linked as a git submodule. Never edit their
-  contents from the umbrella: work happens inside the submodule repo (see
-  its AGENTS.md), then the umbrella bumps the pointer.
+- `compiler/` — the self-hosted Memelang compiler:
+  - `compiler/frontend/` — single shared Memelang frontend (`ast.meme`, `keywords.meme`, `lexer.meme`, `expr.meme`, `stmt.meme`, `checker.meme`, `emit.meme`)
+  - `compiler/backend/` — C11 codegen (`cgen.meme`, `cgen_prelude.meme`)
+  - `compiler/driver/memelang` — portable POSIX/macOS compiler driver
+  - `compiler/main.meme` — compiler CLI entry point (`check`, `transpile`)
+- `bootstrap/selfhost/main.c` — committed Stage-0 C11 bootstrap seed (fixed point: `seed == stage1 == stage2`).
+- `tools/` — native Memelang toolchain built against `compiler/frontend/`:
+  - `tools/meme-tools/` — lock checker, verifier, formatter, IR-embedding lock writer
+  - `tools/memesh/` — Memeshell hybrid interactive shell & script runner
+  - `tools/meme-tui/` — terminal IDE & compiler TUI
+- `stdlib/` — reserved home for pure-Memelang standard library modules.
+- `corpus/` — unified locked example corpus (`hello.meme`, `fizzbuzz.meme`, `advanced/`, `cs101/`–`cs106/`, `fixtures/`, `manifests/`). Existing corpus examples must never change their output.
+- `tests/` — native verification suites (`tests/run_all_native.sh`, `tests/compiler/`, `tests/meme-tools/`, `tests/memesh/`, `tests/meme-tui/`).
+- `legacy/python-workshop/` — quarantined Python reference compiler (`src/memelang/`, `pyproject.toml`, `uv.lock`, `scripts/run_corpus.py`, `tests/`), slated for retirement at `v1.0.0`.
+- `docs/` — public & engineering documentation, `docs/roadmap.md`, `docs/SHOWCASE.md` (detached demo apps & archived bootstrap rungs).
 
 Key docs: `docs/WRITING_GUIDE.md` (the language surface — read before
-writing any `.meme` code or agent brief), `docs/roadmap.md`,
+writing any `.meme` code or agent brief), `docs/roadmap.md`, `docs/SHOWCASE.md`,
 `docs/superpowers/specs/` + `docs/superpowers/plans/` (approved designs,
 hardening catalog).
 
 ## Verify — run these before claiming anything works
 
 ```bash
-uv run pytest -q                                  # full suite (~960 tests), must be green
-uv run python scripts/run_corpus.py --all-targets # release gate: all programs x 6 targets
+./tests/run_all_native.sh                                                      # build + Stage 0->1->2 fixed point + all native oracles
+uv run --project legacy/python-workshop python -m pytest -q                    # legacy Python suite (must be green)
+uv run --project legacy/python-workshop python legacy/python-workshop/scripts/run_corpus.py --all-targets # 6-target corpus gate
 ```
 
 Cross-target byte-parity spot-check (one example, all six targets, diff
@@ -41,9 +43,9 @@ in its OWN subdirectory (programs write cwd-relative files — shared dirs
 cross-contaminate), then compare checksums:
 
 ```bash
-uv run meme compile EX.meme --provider heuristic --target python -o /tmp/x.py --lockfile /tmp/x.lock && python3 /tmp/x.py
-uv run meme compile EX.meme --provider heuristic --target rust   -o /tmp/x.rs  && rustc -O /tmp/x.rs -o /tmp/x_rs && /tmp/x_rs
-uv run meme compile EX.meme --provider heuristic --target cpp    -o /tmp/x.cpp && g++ -std=c++20 -O2 /tmp/x.cpp -o /tmp/x_cpp && /tmp/x_cpp
+legacy/python-workshop/.venv/bin/meme compile EX.meme --provider heuristic --target python -o /tmp/x.py --lockfile /tmp/x.lock && python3 /tmp/x.py
+legacy/python-workshop/.venv/bin/meme compile EX.meme --provider heuristic --target rust   -o /tmp/x.rs  && rustc -O /tmp/x.rs -o /tmp/x_rs && /tmp/x_rs
+legacy/python-workshop/.venv/bin/meme compile EX.meme --provider heuristic --target cpp    -o /tmp/x.cpp && g++ -std=c++20 -O2 /tmp/x.cpp -o /tmp/x_cpp && /tmp/x_cpp
 # go / c / ts analogues
 ```
 

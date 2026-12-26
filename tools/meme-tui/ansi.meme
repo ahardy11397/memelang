@@ -1,5 +1,5 @@
 # ansi.meme - ANSI escape helpers, terminal sanitization, and syntax highlighting
-use lexer
+use ../../compiler/frontend/lexer
 
 function ansi_esc() -> String:
     return character of 27

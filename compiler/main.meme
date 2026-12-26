@@ -1,8 +1,8 @@
 # main.meme - CLI entry point for meme-transpiler-c
-use ast
-use stmt
-use checker
-use cgen
+use frontend/ast
+use frontend/stmt
+use frontend/checker
+use backend/cgen
 
 function print_usage() -> Void:
     print "Usage: transpile <file.meme> -o <out.c>"

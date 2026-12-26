@@ -1,0 +1,73 @@
+# 09_lock_writer_test.meme - native lockfile writer (lock.meme)
+#
+# Contract: build_lock_document produces byte-identical JSON to the Python
+# reference writer (LockfileManager._save_doc: model_dump_json(indent=2) + "\n")
+# for entries that carry no cached IR ("ir": null). The lockfile is a valid
+# LockFileDocument for the Python reader; get_cached_program treats it as a
+# cache miss by construction (entry.ir is None), so a native-written lock
+# attests source identity + canonical form without execution authority.
+use ../../../tools/meme-tools/lock
+
+test json_escape_basics_test:
+    assert json_escape("plain") == "plain"
+    assert json_escape("a\"b") == "a\\\"b"
+    assert json_escape("a\\b") == "a\\\\b"
+    assert json_escape("a\nb") == "a\\nb"
+    assert json_escape("a\tb") == "a\\tb"
+    assert json_escape("a\rb") == "a\\rb"
+
+test json_escape_control_chars_test:
+    assert json_escape("a\u0001b") == "a\\u0001b"
+    assert json_escape("a\u001fb") == "a\\u001fb"
+    assert json_escape("a\bb") == "a\\bb"
+    assert json_escape("a\fb") == "a\\fb"
+
+test json_escape_passthrough_test:
+    assert json_escape("é 中") == "é 中"
+    assert json_escape("a\u007fb") == "a\u007fb"
+
+test json_escape_ctrl_reference_roundtrip_test:
+    # every char 0x01..0x1f escapes to a two-hex \u00XX form
+    define ctrl: String as "\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f"
+    define escaped: String as json_escape(ctrl)
+    assert escaped == "\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\b\\t\\n\\u000b\\f\\r\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f"
+
+test build_lock_document_no_modules_test:
+    define doc: String as build_lock_document("scratch/hello.meme", "5f6cfd7cbe43fcd3aa84bf8cbe17ea95fda02d47755c541da68ff528eb54d039", "print \"Hello, World!\"", empty List<String>, empty List<String>)
+    assert doc == "{\n  \"lockfile_version\": 1,\n  \"entries\": {\n    \"scratch/hello.meme\": {\n      \"source_sha256\": \"5f6cfd7cbe43fcd3aa84bf8cbe17ea95fda02d47755c541da68ff528eb54d039\",\n      \"provider\": \"heuristic\",\n      \"resolutions\": {},\n      \"pending_ambiguities\": [],\n      \"draft_items\": [],\n      \"canonical_meme\": \"print \\\"Hello, World!\\\"\",\n      \"ir\": null,\n      \"module_files\": {}\n    }\n  }\n}"
+
+test use_spec_parsing_test:
+    assert value of use_spec_from_line("use helper") == "helper"
+    assert value of use_spec_from_line("use ../ast") == "../ast"
+    assert value of use_spec_from_line("use ../../mod") == "../../mod"
+    assert value of use_spec_from_line("use helper # comment") == "helper"
+    assert value of use_spec_from_line("use helper\r") == "helper"
+    assert value of use_spec_from_line("use _a1") == "_a1"
+    assert use_spec_from_line("use") is nothing
+    assert use_spec_from_line("use 123") is nothing
+    assert use_spec_from_line("uses helper") is nothing
+    assert use_spec_from_line("use helper extra words") is nothing
+    assert use_spec_from_line("use .") is nothing
+    assert use_spec_from_line("use ..") is nothing
+    assert use_spec_from_line("use ../") is nothing
+    assert use_spec_from_line("use ../..") is nothing
+    assert use_spec_from_line("use ..foo") is nothing
+    assert use_spec_from_line("use .foo") is nothing
+    assert use_spec_from_line("use .../foo") is nothing
+    assert use_spec_from_line("use ../123") is nothing
+    assert use_spec_from_line("use foo/bar") is nothing
+    assert use_spec_from_line("use ../../../../../../../../../../../../../../../../../foo") is nothing
+
+test parent_dir_test:
+    assert parent_dir("a/b/c.meme") == "a/b"
+    assert parent_dir("c.meme") == "."
+    assert parent_dir("/abs/x.meme") == "/abs"
+    assert parent_dir("/x.meme") == "/"
+
+test build_lock_document_with_module_test:
+    define mod_keys: List<String> as empty List<String>
+    append "helper.meme" to mod_keys
+    define mod_hashes: List<String> as empty List<String>
+    append "1111111111111111111111111111111111111111111111111111111111111111" to mod_hashes
+    define doc: String as build_lock_document("scratch/app.meme", "abc", "use helper", mod_keys, mod_hashes)
+    assert doc == "{\n  \"lockfile_version\": 1,\n  \"entries\": {\n    \"scratch/app.meme\": {\n      \"source_sha256\": \"abc\",\n      \"provider\": \"heuristic\",\n      \"resolutions\": {},\n      \"pending_ambiguities\": [],\n      \"draft_items\": [],\n      \"canonical_meme\": \"use helper\",\n      \"ir\": null,\n      \"module_files\": {\n        \"helper.meme\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n      }\n    }\n  }\n}"

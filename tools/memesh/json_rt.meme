@@ -1,6 +1,6 @@
 # json_rt.meme - Schema-validated runtime JSON engine for memesh
 use value
-use checker
+use ../../compiler/frontend/checker
 
 record JsonTok:
     kind: String

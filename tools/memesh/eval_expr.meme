@@ -1,6 +1,6 @@
 # eval_expr.meme - Pure Value-level expression, collection, and builtin evaluators for memesh
 use value
-use checker
+use ../../compiler/frontend/checker
 use json_rt
 
 record PureEvalResult:

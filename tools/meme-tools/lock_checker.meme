@@ -1,0 +1,333 @@
+# lock_checker.meme - Exact lockfile freshness checker with lexical fallbacks
+use hasher
+use ../../compiler/frontend/lexer
+
+record LockEntry:
+    source_sha256: String
+    provider: String
+    canonical_meme: String
+
+record LockFile:
+    lockfile_version: Int
+    entries: Map<String, LockEntry>
+
+record AmbiguityStub:
+    statement_id: Int
+
+record IRStub:
+    module_files: Optional<Map<String, String>>
+
+record LockEntryFull:
+    source_sha256: String
+    provider: String
+    canonical_meme: Optional<String>
+    pending_ambiguities: Optional<List<AmbiguityStub>>
+    ir: Optional<IRStub>
+    module_files: Optional<Map<String, String>>
+
+record LockFileFull:
+    lockfile_version: Int
+    entries: Map<String, LockEntryFull>
+
+record MatchResult:
+    found: Bool
+    ambiguous: Bool
+    key: String
+
+record LockResolution:
+    path: String
+    is_shared: Bool
+
+record CheckResult:
+    verdict: String
+    detail: String
+    is_fresh: Bool
+    has_error: Bool
+    error_message: String
+
+function strip_leading_dotslash(path: String) -> String:
+    define clean: String as path
+    while clean starts with "./":
+        set clean to slice clean from 2 to length of string clean
+    return clean
+
+function lock_parent_dir(path: String) -> String:
+    define n: Int as length of string path
+    define last_slash: Int as -1
+    for i from 0 to n - 1:
+        if char at i of path == "/":
+            set last_slash to i
+    if last_slash == -1:
+        return "."
+    if last_slash == 0:
+        return "/"
+    return slice path from 0 to last_slash
+
+function get_basename(path: String) -> String:
+    define n: Int as length of string path
+    define last_slash: Int as -1
+    for i from 0 to n - 1:
+        if char at i of path == "/":
+            set last_slash to i
+    if last_slash == -1:
+        return path
+    return slice path from (last_slash + 1) to n
+
+function key_matches_path_scoped(key: String, filename: String, allow_rel_suffix: Bool) -> Bool:
+    define clean: String as strip_leading_dotslash(filename)
+    if key == clean:
+        return true
+    if not allow_rel_suffix:
+        if key starts with "/" and key ends with ("/" + clean):
+            return true
+        if clean starts with "/" and clean ends with ("/" + key):
+            return true
+        return false
+    if key ends with ("/" + clean):
+        return true
+    if clean ends with ("/" + key):
+        return true
+    return false
+
+function key_matches_path(key: String, filename: String) -> Bool:
+    return key_matches_path_scoped(key, filename, true)
+
+function key_matches_basename(key: String, filename: String) -> Bool:
+    define clean: String as strip_leading_dotslash(filename)
+    define base: String as get_basename(clean)
+    if key == base:
+        return true
+    if key ends with ("/" + base):
+        return true
+    return false
+
+function find_matching_key(entries: Map<String, LockEntry>, filename: String) -> MatchResult:
+    define matching_keys: List<String> as empty List<String>
+    for each k in entries:
+        if key_matches_path(k, filename):
+            append k to matching_keys
+    if length of matching_keys == 0:
+        for each k in entries:
+            if key_matches_basename(k, filename):
+                append k to matching_keys
+    if length of matching_keys == 0:
+        return MatchResult(found=false, ambiguous=false, key="")
+    if length of matching_keys == 1:
+        return MatchResult(found=true, ambiguous=false, key=matching_keys[0])
+    define best_key: String as matching_keys[0]
+    define best_len: Int as length of string best_key
+    for each k in matching_keys:
+        define cur_len: Int as length of string k
+        if cur_len > best_len:
+            set best_key to k
+            set best_len to cur_len
+    return MatchResult(found=true, ambiguous=true, key=best_key)
+
+function find_matching_key_full(entries: Map<String, LockEntryFull>, filename: String, allow_single_basename: Bool) -> MatchResult:
+    define clean: String as strip_leading_dotslash(filename)
+    if entries has key clean:
+        return MatchResult(found=true, ambiguous=false, key=clean)
+    define entry_count: Int as 0
+    define matching_keys: List<String> as empty List<String>
+    for each k in entries:
+        set entry_count to entry_count + 1
+        if key_matches_path_scoped(k, filename, allow_single_basename):
+            append k to matching_keys
+    if length of matching_keys == 0 and allow_single_basename:
+        define base_keys: List<String> as empty List<String>
+        for each k in entries:
+            if key_matches_basename(k, filename):
+                append k to base_keys
+        if entry_count == 1 and length of base_keys == 1:
+            return MatchResult(found=true, ambiguous=false, key=base_keys[0])
+        if entry_count == 2 and length of base_keys == 2:
+            define k0: String as base_keys[0]
+            define k1: String as base_keys[1]
+            define same_alias: Bool as (k0 starts with "/" and k0 ends with ("/" + k1)) or (k1 starts with "/" and k1 ends with ("/" + k0))
+            if same_alias and entries[k0].source_sha256 == entries[k1].source_sha256:
+                return MatchResult(found=true, ambiguous=false, key=k0)
+        for each bk in base_keys:
+            append bk to matching_keys
+    if length of matching_keys == 0:
+        return MatchResult(found=false, ambiguous=false, key="")
+    if length of matching_keys == 1:
+        return MatchResult(found=true, ambiguous=false, key=matching_keys[0])
+    define best_key: String as matching_keys[0]
+    define best_len: Int as length of string best_key
+    for each k in matching_keys:
+        define cur_len: Int as length of string k
+        if cur_len > best_len:
+            set best_key to k
+            set best_len to cur_len
+    return MatchResult(found=true, ambiguous=true, key=best_key)
+
+function is_safe_module_relpath(rel_path: String) -> Bool:
+    if length of string rel_path == 0:
+        return false
+    if not (rel_path ends with ".meme"):
+        return false
+    if rel_path starts with "/" or rel_path contains "\\":
+        return false
+    define segs: List<String> as split rel_path by "/"
+    for each seg in segs:
+        if length of string seg == 0 or seg == "." or seg == "..":
+            return false
+    return true
+
+function join_dir_rel(dir_path: String, rel_path: String) -> String:
+    if dir_path == "/":
+        return "/" + rel_path
+    if dir_path != "." and length of string dir_path > 0:
+        return dir_path + "/" + rel_path
+    return rel_path
+
+function verify_module_files_in_dirs(base_dir: String, lock_dir: String, mod_map: Map<String, String>) -> Optional<String>:
+    for each mod_rel in mod_map:
+        if not is_safe_module_relpath(mod_rel):
+            return optional ("invalid module path: " + mod_rel)
+        define c1: String as join_dir_rel(base_dir, mod_rel)
+        define m_opt: Optional<String> as read string from file c1 or else nothing
+        if m_opt is nothing:
+            set m_opt to read string from file mod_rel or else nothing
+        if m_opt is nothing:
+            define c3: String as join_dir_rel(lock_dir, mod_rel)
+            set m_opt to read string from file c3 or else nothing
+        if m_opt is nothing:
+            return optional ("missing module: " + mod_rel)
+        define m_hash: String as compute_source_hash(value of m_opt)
+        if m_hash != mod_map[mod_rel]:
+            return optional ("stale module: " + mod_rel)
+    return nothing
+
+function verify_module_files(base_dir: String, mod_map: Map<String, String>) -> Optional<String>:
+    return verify_module_files_in_dirs(base_dir, ".", mod_map)
+
+function resolve_lockfile_path(path: String) -> LockResolution:
+    define sibling: String as path + ".lock"
+    if file exists sibling:
+        return LockResolution(path=sibling, is_shared=false)
+    define parent_dir: String as lock_parent_dir(path)
+    if parent_dir != "." and length of string parent_dir > 0:
+        define dir_lock: String as parent_dir + "/build.lock"
+        if parent_dir == "/":
+            set dir_lock to "/build.lock"
+        if file exists dir_lock:
+            return LockResolution(path=dir_lock, is_shared=true)
+    if file exists "build.lock":
+        return LockResolution(path="build.lock", is_shared=true)
+    return LockResolution(path="", is_shared=false)
+
+function strip_comments(toks: List<Token>) -> List<Token>:
+    define kept: List<Token> as empty List<Token>
+    for each t in toks:
+        if t.kind != "comment":
+            append t to kept
+    return kept
+
+function build_structured_tokens(toks: List<Token>) -> List<Token>:
+    define kept: List<Token> as strip_comments(toks)
+    define out: List<Token> as empty List<Token>
+    if length of kept == 0:
+        return out
+    define indent_stack: List<Int> as [kept[0].col]
+    define idx: Int as 0
+    define n: Int as length of kept
+    while idx < n:
+        define line_num: Int as kept[idx].line
+        define line_col: Int as kept[idx].col
+        define top_idx: Int as (length of indent_stack) - 1
+        define top_col: Int as indent_stack[top_idx]
+        if line_col > top_col:
+            append line_col to indent_stack
+            append Token(kind="indent", value="<INDENT>", line=0, col=0) to out
+        else:
+            while line_col < indent_stack[(length of indent_stack) - 1] and (length of indent_stack) > 1:
+                remove last item from indent_stack
+                append Token(kind="dedent", value="<DEDENT>", line=0, col=0) to out
+            if line_col != indent_stack[(length of indent_stack) - 1]:
+                append Token(kind="invalid_indent", value="<INVALID_INDENT>", line=0, col=0) to out
+        while idx < n and kept[idx].line == line_num:
+            append kept[idx] to out
+            set idx to idx + 1
+        append Token(kind="newline", value="<NEWLINE>", line=0, col=0) to out
+    while (length of indent_stack) > 1:
+        remove last item from indent_stack
+        append Token(kind="dedent", value="<DEDENT>", line=0, col=0) to out
+    return out
+
+function are_tokens_identical(toks1: List<Token>, toks2: List<Token>) -> Bool:
+    define s1: List<Token> as build_structured_tokens(toks1)
+    define s2: List<Token> as build_structured_tokens(toks2)
+    if length of s1 != length of s2:
+        return false
+    for i from 0 to length of s1 - 1:
+        define t1: Token as s1[i]
+        define t2: Token as s2[i]
+        if t1.kind != t2.kind or t1.value != t2.value:
+            return false
+    return true
+
+function check_file(path: String) -> CheckResult:
+    define src_opt: Optional<String> as read string from file path or else nothing
+    if src_opt is nothing:
+        define err_msg: String as "cannot read source file: " + path
+        return CheckResult(verdict="ERROR", detail="[" + err_msg + "]", is_fresh=false, has_error=true, error_message="Error: " + err_msg)
+    define source_text: String as value of src_opt
+
+    define lock_res: LockResolution as resolve_lockfile_path(path)
+    if length of string lock_res.path == 0:
+        return CheckResult(verdict="NO LOCK", detail="", is_fresh=false, has_error=false, error_message="")
+    define lock_path: String as lock_res.path
+
+    define lock_opt: Optional<LockFileFull> as read json record LockFileFull from file lock_path or else nothing
+    if lock_opt is nothing:
+        define err_msg: String as "failed to parse lock file: " + lock_path
+        return CheckResult(verdict="ERROR", detail="[" + err_msg + "]", is_fresh=false, has_error=true, error_message="Error: " + err_msg)
+    define lock: LockFileFull as value of lock_opt
+    if lock.lockfile_version != 1:
+        define err_msg: String as "unsupported lockfile version in: " + lock_path
+        return CheckResult(verdict="ERROR", detail="[" + err_msg + "]", is_fresh=false, has_error=true, error_message="Error: " + err_msg)
+
+    define match_res: MatchResult as find_matching_key_full(lock.entries, path, not lock_res.is_shared)
+    if not match_res.found:
+        return CheckResult(verdict="NO ENTRY", detail="", is_fresh=false, has_error=false, error_message="")
+
+    if match_res.ambiguous:
+        return CheckResult(verdict="AMBIGUOUS KEY", detail="[ambiguous key: " + match_res.key + "]", is_fresh=false, has_error=false, error_message="")
+
+    define entry: LockEntryFull as lock.entries[match_res.key]
+
+    if entry.pending_ambiguities is not nothing:
+        define ambs: List<AmbiguityStub> as value of entry.pending_ambiguities
+        if length of ambs > 0:
+            return CheckResult(verdict="PENDING AMBIGUITIES", detail="[unresolved ambiguities]", is_fresh=false, has_error=false, error_message="")
+
+    if entry.ir is nothing:
+        return CheckResult(verdict="INCOMPLETE LOCK", detail="[missing compiled IR]", is_fresh=false, has_error=false, error_message="")
+
+    define computed_hash: String as compute_source_hash(source_text)
+
+    define base_dir: String as lock_parent_dir(path)
+    define lock_dir: String as lock_parent_dir(lock_path)
+    if entry.module_files is not nothing:
+        define mod_err: Optional<String> as verify_module_files_in_dirs(base_dir, lock_dir, value of entry.module_files)
+        if mod_err is not nothing:
+            return CheckResult(verdict="DRIFTED", detail="[" + (value of mod_err) + "]", is_fresh=false, has_error=false, error_message="")
+
+    define entry_ir: IRStub as value of entry.ir
+    if entry_ir.module_files is not nothing:
+        define ir_mod_err: Optional<String> as verify_module_files_in_dirs(base_dir, lock_dir, value of entry_ir.module_files)
+        if ir_mod_err is not nothing:
+            return CheckResult(verdict="DRIFTED", detail="[" + (value of ir_mod_err) + "]", is_fresh=false, has_error=false, error_message="")
+
+    if computed_hash == entry.source_sha256:
+        return CheckResult(verdict="LOCKED-FRESH", detail="", is_fresh=true, has_error=false, error_message="")
+
+    if entry.canonical_meme is not nothing:
+        define src_tokens: List<Token> as tokenize(source_text)
+        define can_tokens: List<Token> as tokenize(value of entry.canonical_meme)
+        if not token_has_error(src_tokens) and not token_has_error(can_tokens):
+            if are_tokens_identical(src_tokens, can_tokens):
+                return CheckResult(verdict="LEXICAL-FRESH", detail="[layout-only changes]", is_fresh=false, has_error=false, error_message="")
+
+    return CheckResult(verdict="DRIFTED", detail="", is_fresh=false, has_error=false, error_message="")

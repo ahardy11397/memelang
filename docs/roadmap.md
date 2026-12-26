@@ -57,9 +57,9 @@ Every release below closes concrete gaps from the live `memelang` and `auto-file
 
 *Retires the Python-hosted umbrella sprawl before Waves S3–S6 so every subsequent feature lands once in a single, clean, self-hosted repository.*
 
-- [ ] **Self-hosted monorepo reorganization:** collapse the 23-submodule layout into a clean Memelang-first tree (`compiler/`, `bootstrap/`, `tools/`, `stdlib/`, `tests/`, `corpus/`, `docs/`):
+- [x] **Self-hosted monorepo reorganization:** collapse the 23-submodule layout into a clean Memelang-first tree (`compiler/`, `bootstrap/`, `tools/`, `stdlib/`, `tests/`, `corpus/`, `docs/`):
   - Merge the 4 active core toolchain repos (`meme-transpiler-c`, `meme-tools`, `memesh`, `meme-tui`) with history preserved and unify them onto one shared Memelang frontend (eliminating vendored duplicate copies of `lexer`/`expr`/`stmt`/`checker`)
-  - Archive the 7 superseded bootstrap-ladder rungs (`meme-tokenizer` through `meme-transpiler`) and detach the 12 standalone demo apps into an external showcase index
+  - Archive the 7 superseded bootstrap-ladder rungs (`meme-tokenizer` through `meme-transpiler`) and detach the 12 standalone demo apps into an external showcase index (`docs/SHOWCASE.md`)
   - Quarantine the legacy Python reference compiler (`src/memelang/`, `pyproject.toml`, `uv.lock`, pytest) under `legacy/python-workshop/` until `v1.0.0` retirement
   - Eliminate stray root test artifacts (`*.json`, `*.log`, `*.txt`) by isolating all test and corpus runs into temp directories
 - [ ] **Rebuild CI/CD pipelines (`.github/workflows/`):**

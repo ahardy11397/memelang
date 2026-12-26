@@ -1,8 +1,8 @@
 # main.meme - CLI entrypoint, REPL loop, and script runners for memesh
-use ast
-use lexer
-use stmt
-use checker
+use ../../compiler/frontend/ast
+use ../../compiler/frontend/lexer
+use ../../compiler/frontend/stmt
+use ../../compiler/frontend/checker
 use value
 use router
 use posix
