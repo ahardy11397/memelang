@@ -64,3 +64,6 @@
 [submodule "projects/memesh"]
 	path = projects/memesh
 	url = https://github.com/ahardy11397/memesh.git
+[submodule "projects/meme-tui"]
+	path = projects/meme-tui
+	url = https://github.com/ahardy11397/meme-tui.git
