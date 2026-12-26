@@ -1,0 +1,197 @@
+# ansi.meme - ANSI escape helpers, terminal sanitization, and syntax highlighting
+use lexer
+
+function ansi_esc() -> String:
+    return character of 27
+
+function ansi_enter_alt_screen() -> String:
+    return ansi_esc() + "[?1049h"
+
+function ansi_exit_alt_screen() -> String:
+    return ansi_esc() + "[?1049l"
+
+function ansi_hide_cursor() -> String:
+    return ansi_esc() + "[?25l"
+
+function ansi_show_cursor() -> String:
+    return ansi_esc() + "[?25h"
+
+function ansi_clear_screen() -> String:
+    return ansi_esc() + "[2J" + ansi_esc() + "[H"
+
+function ansi_move(row: Int, col: Int) -> String:
+    define r: Int as row
+    define c: Int as col
+    if r < 1:
+        set r to 1
+    if c < 1:
+        set c to 1
+    return ansi_esc() + "[" + text of r + ";" + text of c + "H"
+
+function ansi_reset() -> String:
+    return ansi_esc() + "[0m"
+
+function ansi_sgr(params: String) -> String:
+    return ansi_esc() + "[" + params + "m"
+
+function ansi_is_ctrl_code(code: Int) -> Bool:
+    if code < 32 or code == 127:
+        return true
+    if code >= 128 and code <= 159:
+        return true
+    return false
+
+function ansi_is_valid_codepoint(code: Int) -> Bool:
+    if code < 0 or code > 1114111:
+        return false
+    if code >= 55296 and code <= 57343:
+        return false
+    return true
+
+function ansi_clean_char(ch: String, ctrl_replacement: String) -> String:
+    if ch == "\t":
+        return "    "
+    define code: Int as number of ch
+    if ansi_is_ctrl_code(code) or not ansi_is_valid_codepoint(code):
+        return ctrl_replacement
+    # Re-encode codepoint to catch raw 8-bit C1/continuation bytes (0x80..0xBF)
+    # fused onto a preceding character by UTF-8 scanning.
+    define canon: String as character of code
+    if ch != canon:
+        if code >= 32 and code < 127:
+            return canon
+        return ctrl_replacement
+    return ch
+
+function ansi_sanitize(s: String) -> String:
+    define n: Int as length of string s
+    define parts: List<String> as empty List<String>
+    define i: Int as 0
+    while i < n:
+        define ch: String as char at i of s
+        define cleaned: String as ansi_clean_char(ch, "")
+        if length of string cleaned > 0:
+            append cleaned to parts
+        set i to i + 1
+    return join parts with ""
+
+function ansi_repeat(ch: String, count: Int) -> String:
+    if count <= 0:
+        return ""
+    define parts: List<String> as empty List<String>
+    define i: Int as 0
+    while i < count:
+        append ch to parts
+        set i to i + 1
+    return join parts with ""
+
+function ansi_fit(s: String, width: Int) -> String:
+    if width <= 0:
+        return ""
+    define clean: String as ansi_sanitize(s)
+    define n: Int as length of string clean
+    if n >= width:
+        return slice clean from 0 to width
+    return clean + ansi_repeat(" ", width - n)
+
+function ansi_pad_left(s: String, width: Int) -> String:
+    if width <= 0:
+        return ""
+    define clean: String as ansi_sanitize(s)
+    define n: Int as length of string clean
+    if n >= width:
+        return slice clean from (n - width) to n
+    return ansi_repeat(" ", width - n) + clean
+
+function ansi_token_style(kind: String) -> String:
+    if kind == "comment":
+        return "90"
+    if kind == "keyword":
+        return "1;36"
+    if kind == "string":
+        return "32"
+    if kind == "int" or kind == "float":
+        return "33"
+    if kind == "operator":
+        return "35"
+    if kind == "error":
+        return "1;31"
+    return "0"
+
+function ansi_append_window(src: String, seg_start: Int, seg_end: Int, win_start: Int, win_end: Int, style_params: String, parts: List<String>) -> List<String>:
+    define lo: Int as seg_start
+    if win_start > lo:
+        set lo to win_start
+    define hi: Int as seg_end
+    if win_end < hi:
+        set hi to win_end
+    if hi <= lo:
+        return parts
+    # src is already sanitized by ansi_expand_tabs.
+    define raw: String as slice src from lo to hi
+    if length of string raw == 0:
+        return parts
+    if style_params == "0":
+        append raw to parts
+    else:
+        append ansi_sgr(style_params) to parts
+        append raw to parts
+        append ansi_reset() to parts
+    return parts
+
+function ansi_expand_tabs(line: String) -> String:
+    define n: Int as length of string line
+    define parts: List<String> as empty List<String>
+    define i: Int as 0
+    while i < n:
+        define ch: String as char at i of line
+        append ansi_clean_char(ch, " ") to parts
+        set i to i + 1
+    return join parts with ""
+
+function ansi_highlight_line(line: String, start_col: Int, width: Int) -> String:
+    if width <= 0:
+        return ""
+    define sc: Int as start_col
+    if sc < 0:
+        set sc to 0
+    define safe_line: String as ansi_expand_tabs(line)
+    define line_len: Int as length of string safe_line
+    define win_end: Int as sc + width
+    if line_len == 0:
+        return ansi_repeat(" ", width)
+    define toks: List<Token> as tokenize(safe_line)
+    if length of toks == 0:
+        return ansi_fit(slice safe_line from sc to line_len, width)
+    define parts: List<String> as empty List<String>
+    define cur: Int as 0
+    define hit_err: Bool as false
+    for each tok in toks:
+        if tok.kind == "error":
+            if tok.col > cur:
+                set parts to ansi_append_window(safe_line, cur, tok.col, sc, win_end, "0", parts)
+            set parts to ansi_append_window(safe_line, tok.col, line_len, sc, win_end, "1;31", parts)
+            set cur to line_len
+            set hit_err to true
+            break
+        define t_start: Int as tok.col
+        define t_end: Int as t_start + length of string tok.value
+        if t_start < cur:
+            set t_start to cur
+        if t_end > line_len:
+            set t_end to line_len
+        if t_start > cur:
+            set parts to ansi_append_window(safe_line, cur, t_start, sc, win_end, "0", parts)
+        define st: String as ansi_token_style(tok.kind)
+        set parts to ansi_append_window(safe_line, t_start, t_end, sc, win_end, st, parts)
+        if t_end > cur:
+            set cur to t_end
+    if not hit_err and cur < line_len:
+        set parts to ansi_append_window(safe_line, cur, line_len, sc, win_end, "0", parts)
+    define vis_len: Int as line_len - sc
+    if vis_len < 0:
+        set vis_len to 0
+    if vis_len < width:
+        append ansi_repeat(" ", width - vis_len) to parts
+    append ansi_reset() to parts
+    return join parts with ""

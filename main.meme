@@ -1,0 +1,146 @@
+# main.meme - CLI entrypoint and raw-TTY event loop for meme-tui
+use ansi
+use buffer
+use inspector
+use runner
+use ui
+
+function tui_print_usage() -> Void:
+    print "Usage: meme-tui [options] [--] [file1.meme file2.meme ...]"
+    print "  meme-tui                    Open interactive TUI with scratch buffer"
+    print "  meme-tui <file.meme> [...]  Open one or more files in editor tabs"
+    print "  meme-tui --inspect <file>   Run static/ambiguity/canonical check (no TTY)"
+    print "  meme-tui --version          Print version and exit"
+    print "  meme-tui --help             Print usage and keybindings"
+    print ""
+    print "Keybindings: ^S Save  ^O Open  ^N New  ^W Close  ^T/F9 Next  F8/Alt+P Prev"
+    print "             ^P Pane  ^F Canon ^R Run  ^B Build  ^E Memesh  ^G Shell F1 Help ^Q Quit"
+
+function tui_run_inspect_cli(path: String) -> Int:
+    define safe_path: String as ansi_sanitize(path)
+    define err_opt: Optional<String> as buf_validate_path(path)
+    if err_opt is not nothing:
+        print error "meme-tui: invalid path: " + ansi_sanitize(value of err_opt)
+        return 1
+    if not (file exists path):
+        print error "meme-tui: file not found: " + safe_path
+        return 1
+    define content_opt: Optional<String> as read string from file path or else nothing
+    if content_opt is nothing:
+        print error "meme-tui: could not read file: " + safe_path
+        return 1
+    define rep: InspectReport as insp_analyze(value of content_opt, path)
+    print insp_format_cli_report(rep)
+    if rep.ok:
+        return 0
+    return 1
+
+function tui_restore_terminal() -> Void:
+    print without newline ansi_reset() + ansi_show_cursor() + ansi_exit_alt_screen()
+    exit raw mode
+
+function tui_enter_terminal() -> Void:
+    enter raw mode
+    print without newline ansi_enter_alt_screen() + ansi_clear_screen()
+
+function tui_run_interactive(paths: List<String>) -> Int:
+    if not (is terminal):
+        print error "meme-tui: interactive TUI requires a TTY (use --inspect <file.meme> for non-interactive inspection)"
+        return 1
+
+    define state: TuiState as ui_init(paths)
+    define sz0: TerminalSize as terminal size or else TerminalSize(rows=24, cols=80)
+    define last_rows: Int as ui_clamp_rows(sz0.rows)
+    define last_cols: Int as ui_clamp_cols(sz0.cols)
+    define eof_streak: Int as 0
+    define eof_sec: Int as current epoch seconds
+
+    call tui_enter_terminal()
+    print without newline ui_render_frame(state, last_rows, last_cols)
+
+    while not state.should_quit:
+        define key_opt: Optional<String> as read key within 200 milliseconds
+        if key_opt is nothing:
+            define now_sec: Int as current epoch seconds
+            if now_sec == eof_sec:
+                set eof_streak to eof_streak + 1
+            else:
+                set eof_sec to now_sec
+                set eof_streak to 1
+            if eof_streak >= 15:
+                break
+            define sz_poll: TerminalSize as terminal size or else TerminalSize(rows=last_rows, cols=last_cols)
+            define pr: Int as ui_clamp_rows(sz_poll.rows)
+            define pc: Int as ui_clamp_cols(sz_poll.cols)
+            if pr != last_rows or pc != last_cols:
+                set last_rows to pr
+                set last_cols to pc
+                print without newline ansi_clear_screen() + ui_render_frame(state, last_rows, last_cols)
+        else:
+            set eof_streak to 0
+            define key: String as value of key_opt
+            set state to ui_handle_key(state, key, last_rows, last_cols)
+            if state.want_interactive_shell:
+                call tui_restore_terminal()
+                define orig_cwd: String as current directory
+                define cd_ok: Bool as try change directory state.runner.shell_cwd
+                define sh_msg: String as ""
+                if not cd_ok:
+                    set sh_msg to "Shell cwd no longer exists: " + state.runner.shell_cwd
+                else:
+                    define argv: List<String> as empty List<String>
+                    append state.runner.memesh_bin to argv
+                    define sh_rc_opt: Optional<Int> as run interactive argv
+                    define _cd_back: Bool as try change directory orig_cwd
+                    if sh_rc_opt is nothing:
+                        set sh_msg to "Failed to launch: " + state.runner.memesh_bin
+                    else:
+                        set sh_msg to "Returned from memesh (exit " + text of (value of sh_rc_opt) + ")"
+                call tui_enter_terminal()
+                set state to ui_with_pane(state, 5, 0, sh_msg, false)
+                set state to ui_refresh_inspect(state)
+            if not state.should_quit:
+                define sz_now: TerminalSize as terminal size or else TerminalSize(rows=last_rows, cols=last_cols)
+                define nr: Int as ui_clamp_rows(sz_now.rows)
+                define nc: Int as ui_clamp_cols(sz_now.cols)
+                if nr != last_rows or nc != last_cols:
+                    set last_rows to nr
+                    set last_cols to nc
+                    print without newline ansi_clear_screen()
+                print without newline ui_render_frame(state, last_rows, last_cols)
+
+    call tui_restore_terminal()
+    return 0
+
+define argc: Int as argument count
+define open_paths: List<String> as empty List<String>
+define after_double_dash: Bool as false
+define arg_i: Int as 1
+while arg_i < argc:
+    define arg: String as argument arg_i
+    if after_double_dash:
+        append arg to open_paths
+    else if arg == "--":
+        set after_double_dash to true
+    else if arg == "--version":
+        print "meme-tui 0.8.0-beta"
+        exit with code 0
+    else if arg == "--help" or arg == "-h":
+        call tui_print_usage()
+        exit with code 0
+    else if arg == "--inspect":
+        if arg_i + 1 >= argc:
+            print error "meme-tui: --inspect requires a file path"
+            exit with code 1
+        define target: String as argument (arg_i + 1)
+        define rc: Int as tui_run_inspect_cli(target)
+        exit with code rc
+    else if arg starts with "-" and length of string arg > 1:
+        print error "meme-tui: unknown option: " + ansi_sanitize(arg)
+        exit with code 1
+    else:
+        append arg to open_paths
+    set arg_i to arg_i + 1
+
+define exit_rc: Int as tui_run_interactive(open_paths)
+exit with code exit_rc

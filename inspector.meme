@@ -1,0 +1,201 @@
+# inspector.meme - Live lex/parse/type-check/ambiguity-halt and canonical preview
+use ansi
+use ast
+use lexer
+use stmt
+use verifier
+use emit
+use buffer
+
+record InspectDiag:
+    line: Int
+    severity: String
+    message: String
+
+record OpaqueWalk:
+    count: Int
+    diags: List<InspectDiag>
+
+record InspectReport:
+    path: String
+    ok: Bool
+    statement_count: Int
+    token_count: Int
+    opaque_count: Int
+    is_canonical: Bool
+    first_diff_line: Int
+    diagnostics: List<InspectDiag>
+    token_lines: List<String>
+    ast_lines: List<String>
+    canonical_lines: List<String>
+    canonical_text: String
+
+function insp_collect_opaque(node: Node, depth: Int, acc: OpaqueWalk) -> OpaqueWalk:
+    define diags: List<InspectDiag> as acc.diags
+    define cnt: Int as acc.count
+    if depth > 128:
+        if length of diags < 200:
+            append InspectDiag(line=node.line, severity="AMBIGUITY", message="AST depth limit exceeded") to diags
+        return OpaqueWalk(count=cnt, diags=diags)
+    if node.kind == "opaque":
+        set cnt to cnt + 1
+        if length of diags < 200:
+            append InspectDiag(line=node.line, severity="AMBIGUITY", message="Ambiguous/unrecognized syntax (opaque node): " + node.value) to diags
+    define cur: OpaqueWalk as OpaqueWalk(count=cnt, diags=diags)
+    if node.child is not nothing:
+        set cur to insp_collect_opaque(value of node.child, depth + 1, cur)
+    for each c in node.children:
+        set cur to insp_collect_opaque(c, depth + 1, cur)
+    return cur
+
+function insp_has_diag_on_line_sev(diags: List<InspectDiag>, line_num: Int, sev: String) -> Bool:
+    for each d in diags:
+        if d.line == line_num and d.severity == sev:
+            return true
+    return false
+
+function insp_format_token_lines(tokens: List<Token>) -> List<String>:
+    define out: List<String> as empty List<String>
+    define n: Int as length of tokens
+    define cap: Int as n
+    if cap > 400:
+        set cap to 400
+    for i from 0 to cap - 1:
+        define t: Token as tokens[i]
+        define loc: String as text of t.line + ":" + text of t.col
+        append loc + " " + t.kind + " " + t.value to out
+    if n > cap:
+        append "... (" + text of (n - cap) + " more tokens)" to out
+    return out
+
+function insp_effective_line_count(lines: List<String>) -> Int:
+    define n: Int as length of lines
+    while n > 0 and length of string trim lines[n - 1] == 0:
+        set n to n - 1
+    return n
+
+function insp_first_diff_lines(s_lines: List<String>, c_lines: List<String>) -> Int:
+    define s_len: Int as insp_effective_line_count(s_lines)
+    define c_len: Int as insp_effective_line_count(c_lines)
+    define max_len: Int as s_len
+    if c_len > max_len:
+        set max_len to c_len
+    for i from 0 to max_len - 1:
+        define sl: String as ""
+        define cl: String as ""
+        if i < s_len:
+            set sl to s_lines[i]
+        if i < c_len:
+            set cl to c_lines[i]
+        if sl != cl:
+            return i + 1
+    return 0
+
+function insp_analyze(source: String, path: String) -> InspectReport:
+    define effective_path: String as path
+    if length of string effective_path == 0:
+        set effective_path to "scratch.meme"
+    define tokens: List<Token> as tokenize(source)
+    define tok_count: Int as length of tokens
+    define tok_lines: List<String> as insp_format_token_lines(tokens)
+    define diags: List<InspectDiag> as empty List<InspectDiag>
+    define empty_ast: List<String> as empty List<String>
+    define empty_can: List<String> as empty List<String>
+
+    if token_has_error(tokens):
+        for each t in tokens:
+            if t.kind == "error":
+                append InspectDiag(line=t.line, severity="LEX", message=t.value) to diags
+                break
+        append "(parse skipped due to lexer error)" to empty_ast
+        append "(canonical preview unavailable)" to empty_can
+        return InspectReport(path=effective_path, ok=false, statement_count=0, token_count=tok_count, opaque_count=0, is_canonical=false, first_diff_line=0, diagnostics=diags, token_lines=tok_lines, ast_lines=empty_ast, canonical_lines=empty_can, canonical_text="")
+
+    # Reuse the token stream from above instead of calling tokenize(source) twice.
+    define parsed_lines: List<Line> as filter_comments(tokens)
+    define pn: Int as length of parsed_lines
+    define empty_nodes: List<Node> as empty List<Node>
+    define root: Node as Node(kind="program", value="", line=1, child=nothing, children=empty_nodes)
+    if pn > 0:
+        define pres: ParseStmtListResult as parse_statements(parsed_lines, 0, pn, 0)
+        set root to Node(kind="program", value="", line=1, child=nothing, children=pres.statements)
+
+    define ow: OpaqueWalk as insp_collect_opaque(root, 0, OpaqueWalk(count=0, diags=diags))
+    define opaque_count: Int as ow.count
+    set diags to ow.diags
+
+    define vres: VerifyResult as check_file_ast(root, effective_path)
+    define truncated: Bool as false
+    for each e in vres.errors:
+        if length of diags >= 200:
+            set truncated to true
+            break
+        if e.message starts with "unrecognized":
+            if not insp_has_diag_on_line_sev(diags, e.line, "AMBIGUITY"):
+                append InspectDiag(line=e.line, severity="AMBIGUITY", message=e.message) to diags
+        else:
+            append InspectDiag(line=e.line, severity="TYPE", message=e.message) to diags
+    if truncated:
+        append InspectDiag(line=1, severity="TYPE", message="... diagnostics truncated at 200 entries") to diags
+
+    define ast_text: String as node_to_string(root, 0)
+    define ast_lines: List<String> as buf_split_lines(ast_text)
+    define canon_text: String as emit_program(root)
+    define canon_lines: List<String> as buf_split_lines(canon_text)
+    define src_lines: List<String> as buf_split_lines(source)
+    define diff_line: Int as insp_first_diff_lines(src_lines, canon_lines)
+    define is_can: Bool as (diff_line == 0)
+    define ok_flag: Bool as (length of diags == 0 and opaque_count == 0)
+
+    return InspectReport(path=effective_path, ok=ok_flag, statement_count=vres.statements_checked, token_count=tok_count, opaque_count=opaque_count, is_canonical=is_can, first_diff_line=diff_line, diagnostics=diags, token_lines=tok_lines, ast_lines=ast_lines, canonical_lines=canon_lines, canonical_text=canon_text)
+
+function insp_has_error_on_line(report: InspectReport, line_num: Int) -> Bool:
+    for each d in report.diagnostics:
+        if d.line == line_num:
+            return true
+    return false
+
+function insp_count_severity(report: InspectReport, sev: String) -> Int:
+    define cnt: Int as 0
+    for each d in report.diagnostics:
+        if d.severity == sev:
+            set cnt to cnt + 1
+    return cnt
+
+function insp_diag_lines(report: InspectReport) -> List<String>:
+    define out: List<String> as empty List<String>
+    if report.ok:
+        append "OK: " + report.path to out
+        append "  tokens:     " + text of report.token_count to out
+        append "  statements: " + text of report.statement_count to out
+        append "  opaque:     0" to out
+        if report.is_canonical:
+            append "  canonical:  MATCH" to out
+        else:
+            append "  canonical:  DIFF at line " + text of report.first_diff_line + " (Ctrl+F to format)" to out
+        return out
+    append "FAILED: " + text of (length of report.diagnostics) + " diagnostic(s)" to out
+    append "  tokens: " + text of report.token_count + "  stmts: " + text of report.statement_count + "  opaque: " + text of report.opaque_count to out
+    append "" to out
+    for each d in report.diagnostics:
+        append "line " + text of d.line + " [" + d.severity + "]: " + d.message to out
+    return out
+
+function insp_format_cli_report(report: InspectReport) -> String:
+    define lines: List<String> as empty List<String>
+    if report.ok:
+        append "STATUS: OK" to lines
+    else:
+        append "STATUS: FAILED" to lines
+    append "FILE: " + ansi_sanitize(report.path) to lines
+    append "TOKENS: " + text of report.token_count to lines
+    append "STATEMENTS: " + text of report.statement_count to lines
+    append "OPAQUE: " + text of report.opaque_count to lines
+    append "DIAGNOSTICS: " + text of (length of report.diagnostics) to lines
+    if report.is_canonical:
+        append "CANONICAL: MATCH" to lines
+    else:
+        append "CANONICAL: DIFF line " + text of report.first_diff_line to lines
+    for each d in report.diagnostics:
+        append "line " + text of d.line + " [" + d.severity + "]: " + ansi_sanitize(d.message) to lines
+    return join lines with "\n"

@@ -1,0 +1,520 @@
+# buffer.meme - Multi-file text buffer model, editing operations, and safe file I/O
+
+record EditBuffer:
+    path: String
+    title: String
+    lines: List<String>
+    cursor_row: Int
+    cursor_col: Int
+    scroll_row: Int
+    scroll_col: Int
+    dirty: Bool
+
+record EditorState:
+    buffers: List<EditBuffer>
+    active_idx: Int
+
+record BufIoResult:
+    ok: Bool
+    message: String
+    buffer: EditBuffer
+
+function buf_validate_path(path: String) -> Optional<String>:
+    define trimmed: String as trim path
+    if length of string trimmed == 0:
+        return optional "path cannot be empty"
+    define n: Int as length of string path
+    define i: Int as 0
+    while i < n:
+        define ch: String as char at i of path
+        define code: Int as number of ch
+        if code < 32 or code == 127 or (code >= 128 and code <= 159) or code > 1114111 or (code >= 55296 and code <= 57343):
+            return optional "path contains control character"
+        # Reject raw 8-bit C1/continuation bytes fused onto a preceding char.
+        if ch != (character of code):
+            return optional "path contains invalid byte or control character"
+        set i to i + 1
+    if trimmed == "." or trimmed == ".." or trimmed ends with "/":
+        return optional "path must name a file, not a directory"
+    return nothing
+
+function buf_basename(path: String) -> String:
+    define p: String as trim path
+    define n: Int as length of string p
+    if n == 0:
+        return "scratch.meme"
+    define last_slash: Int as -1
+    define i: Int as 0
+    while i < n:
+        if char at i of p == "/":
+            set last_slash to i
+        set i to i + 1
+    if last_slash == -1:
+        return p
+    if last_slash + 1 >= n:
+        return p
+    return slice p from (last_slash + 1) to n
+
+function buf_strip_cr(s: String) -> String:
+    define n: Int as length of string s
+    if n > 0 and char at (n - 1) of s == "\r":
+        return slice s from 0 to (n - 1)
+    return s
+
+function buf_split_lines(text: String) -> List<String>:
+    define out: List<String> as empty List<String>
+    if length of string text == 0:
+        append "" to out
+        return out
+    define raw_lines: List<String> as split text by "\n"
+    define n: Int as length of raw_lines
+    if n == 0:
+        append "" to out
+        return out
+    for i from 0 to n - 1:
+        define cleaned: String as buf_strip_cr(raw_lines[i])
+        # Drop single trailing empty element caused by final newline.
+        if i == n - 1 and length of string cleaned == 0 and n > 1:
+            continue
+        append cleaned to out
+    if length of out == 0:
+        append "" to out
+    return out
+
+function buf_text(buf: EditBuffer) -> String:
+    if length of buf.lines == 0:
+        return "\n"
+    return (join buf.lines with "\n") + "\n"
+
+function buf_line_count(buf: EditBuffer) -> Int:
+    return length of buf.lines
+
+function buf_line_at(buf: EditBuffer, row: Int) -> String:
+    define n: Int as length of buf.lines
+    if n == 0:
+        return ""
+    if row < 0:
+        return buf.lines[0]
+    if row >= n:
+        return buf.lines[n - 1]
+    return buf.lines[row]
+
+function buf_clamp_cursor(buf: EditBuffer) -> EditBuffer:
+    define lines: List<String> as buf.lines
+    if length of lines == 0:
+        append "" to lines
+    define row: Int as buf.cursor_row
+    define max_row: Int as length of lines - 1
+    if row < 0:
+        set row to 0
+    if row > max_row:
+        set row to max_row
+    define line_len: Int as length of string lines[row]
+    define col: Int as buf.cursor_col
+    if col < 0:
+        set col to 0
+    if col > line_len:
+        set col to line_len
+    return EditBuffer(path=buf.path, title=buf.title, lines=lines, cursor_row=row, cursor_col=col, scroll_row=buf.scroll_row, scroll_col=buf.scroll_col, dirty=buf.dirty)
+
+function buf_parent_dir(path: String) -> String:
+    define n: Int as length of string path
+    if n == 0:
+        return "."
+    define last_slash: Int as -1
+    define i: Int as 0
+    while i < n:
+        if char at i of path == "/":
+            set last_slash to i
+        set i to i + 1
+    if last_slash == -1:
+        return "."
+    if last_slash == 0:
+        return "/"
+    return slice path from 0 to last_slash
+
+function buf_is_dir(path: String) -> Bool:
+    define orig: String as current directory
+    define ok: Bool as try change directory path
+    define _back: Bool as try change directory orig
+    return ok
+
+function buf_probe_test(flag: String, path: String) -> Int:
+    define test_bin: String as ""
+    if file exists "/usr/bin/test":
+        set test_bin to "/usr/bin/test"
+    else if file exists "/bin/test":
+        set test_bin to "/bin/test"
+    else:
+        return -1
+    define argv: List<String> as empty List<String>
+    append test_bin to argv
+    append flag to argv
+    append path to argv
+    define res_opt: Optional<ProcessResult> as run command argv
+    if res_opt is nothing:
+        return -1
+    return (value of res_opt).exit_code
+
+function buf_is_symlink_path(path: String) -> Bool:
+    define n: Int as length of string path
+    if n == 0:
+        return false
+    for i from 0 to n - 1:
+        if char at i of path == "/" and i > 0 and char at (i - 1) of path != "/":
+            define seg: String as slice path from 0 to i
+            if seg != "." and seg != ".." and buf_probe_test("-L", seg) != 1:
+                return true
+    if char at (n - 1) of path != "/":
+        if path != "." and path != ".." and buf_probe_test("-L", path) != 1:
+            return true
+    return false
+
+function buf_visual_col(line: String, char_col: Int) -> Int:
+    define n: Int as length of string line
+    define limit: Int as char_col
+    if limit < 0:
+        set limit to 0
+    if limit > n:
+        set limit to n
+    define vis: Int as 0
+    define i: Int as 0
+    while i < limit:
+        if char at i of line == "\t":
+            set vis to vis + 4
+        else:
+            set vis to vis + 1
+        set i to i + 1
+    return vis
+
+function buf_clamp_viewport(buf: EditBuffer, view_rows: Int, view_cols: Int) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    define vr: Int as view_rows
+    define vc: Int as view_cols
+    if vr < 1:
+        set vr to 1
+    if vc < 1:
+        set vc to 1
+    define sr: Int as b.scroll_row
+    define sc: Int as b.scroll_col
+    if b.cursor_row < sr:
+        set sr to b.cursor_row
+    if b.cursor_row >= sr + vr:
+        set sr to b.cursor_row - vr + 1
+    if sr < 0:
+        set sr to 0
+    define vis_col: Int as buf_visual_col(buf_line_at(b, b.cursor_row), b.cursor_col)
+    if vis_col < sc:
+        set sc to vis_col
+    if vis_col >= sc + vc:
+        set sc to vis_col - vc + 1
+    if sc < 0:
+        set sc to 0
+    return EditBuffer(path=b.path, title=b.title, lines=b.lines, cursor_row=b.cursor_row, cursor_col=b.cursor_col, scroll_row=sr, scroll_col=sc, dirty=b.dirty)
+
+function buf_new_scratch(index: Int) -> EditBuffer:
+    define lines: List<String> as empty List<String>
+    define name: String as "scratch.meme"
+    if index > 1:
+        set name to "scratch_" + text of index + ".meme"
+    append "# " + name to lines
+    append "define greeting: String as \"Hello from meme-tui\"" to lines
+    append "print greeting" to lines
+    return EditBuffer(path="", title=name, lines=lines, cursor_row=0, cursor_col=0, scroll_row=0, scroll_col=0, dirty=false)
+
+function buf_from_source(path: String, src: String) -> EditBuffer:
+    define lines: List<String> as buf_split_lines(src)
+    return EditBuffer(path=path, title=buf_basename(path), lines=lines, cursor_row=0, cursor_col=0, scroll_row=0, scroll_col=0, dirty=false)
+
+function buf_open_file(path: String) -> BufIoResult:
+    define p: String as trim path
+    define err_opt: Optional<String> as buf_validate_path(p)
+    if err_opt is not nothing:
+        return BufIoResult(ok=false, message="Invalid path: " + (value of err_opt), buffer=buf_new_scratch(1))
+    if buf_is_dir(p):
+        return BufIoResult(ok=false, message="Cannot open directory: " + p, buffer=buf_new_scratch(1))
+    if buf_is_symlink_path(p):
+        return BufIoResult(ok=false, message="Refusing symlinked path: " + p, buffer=buf_new_scratch(1))
+    if file exists p:
+        define content_opt: Optional<String> as read string from file p or else nothing
+        if content_opt is nothing:
+            return BufIoResult(ok=false, message="Cannot read file: " + p, buffer=buf_new_scratch(1))
+        define b: EditBuffer as buf_from_source(p, value of content_opt)
+        return BufIoResult(ok=true, message="Opened " + p, buffer=b)
+    define empty_lines: List<String> as empty List<String>
+    append "" to empty_lines
+    define nb: EditBuffer as EditBuffer(path=p, title=buf_basename(p), lines=empty_lines, cursor_row=0, cursor_col=0, scroll_row=0, scroll_col=0, dirty=false)
+    return BufIoResult(ok=true, message="New file: " + p, buffer=nb)
+
+function buf_save_file(buf: EditBuffer, target_path: String) -> BufIoResult:
+    define p: String as trim target_path
+    define err_opt: Optional<String> as buf_validate_path(p)
+    if err_opt is not nothing:
+        return BufIoResult(ok=false, message="Save failed: " + (value of err_opt), buffer=buf)
+    if buf_is_dir(p):
+        return BufIoResult(ok=false, message="Save failed: target is a directory: " + p, buffer=buf)
+    if buf_is_symlink_path(p):
+        return BufIoResult(ok=false, message="Save failed: refusing symlinked path: " + p, buffer=buf)
+    define pdir: String as buf_parent_dir(p)
+    if not buf_is_dir(pdir):
+        return BufIoResult(ok=false, message="Save failed: parent directory does not exist: " + pdir, buffer=buf)
+    if buf_probe_test("-w", pdir) != 0:
+        return BufIoResult(ok=false, message="Save failed: parent directory is not writable: " + pdir, buffer=buf)
+    if file exists p and buf_probe_test("-w", p) != 0:
+        return BufIoResult(ok=false, message="Save failed: file is not writable: " + p, buffer=buf)
+    define content: String as buf_text(buf)
+    write file p with content
+    define saved: EditBuffer as EditBuffer(path=p, title=buf_basename(p), lines=buf.lines, cursor_row=buf.cursor_row, cursor_col=buf.cursor_col, scroll_row=buf.scroll_row, scroll_col=buf.scroll_col, dirty=false)
+    return BufIoResult(ok=true, message="Saved " + p, buffer=saved)
+
+function buf_set_line(lines: List<String>, row: Int, new_line: String) -> List<String>:
+    define out: List<String> as empty List<String>
+    define n: Int as length of lines
+    for i from 0 to n - 1:
+        if i == row:
+            append new_line to out
+        else:
+            append lines[i] to out
+    return out
+
+function buf_leading_spaces(line: String) -> String:
+    define n: Int as length of string line
+    define i: Int as 0
+    while i < n and char at i of line == " ":
+        set i to i + 1
+    if i == 0:
+        return ""
+    return slice line from 0 to i
+
+function buf_insert_text(buf: EditBuffer, text_in: String) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    define line: String as buf_line_at(b, b.cursor_row)
+    define line_len: Int as length of string line
+    define left: String as slice line from 0 to b.cursor_col
+    define right: String as slice line from b.cursor_col to line_len
+    define updated: String as left + text_in + right
+    define new_lines: List<String> as buf_set_line(b.lines, b.cursor_row, updated)
+    return EditBuffer(path=b.path, title=b.title, lines=new_lines, cursor_row=b.cursor_row, cursor_col=b.cursor_col + length of string text_in, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=true)
+
+function buf_insert_tab(buf: EditBuffer) -> EditBuffer:
+    return buf_insert_text(buf, "    ")
+
+function buf_newline(buf: EditBuffer) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    define line: String as buf_line_at(b, b.cursor_row)
+    define line_len: Int as length of string line
+    define left: String as slice line from 0 to b.cursor_col
+    define right: String as slice line from b.cursor_col to line_len
+    define indent: String as buf_leading_spaces(left)
+    define trimmed_left: String as trim left
+    if trimmed_left ends with ":":
+        set indent to indent + "    "
+    define new_lines: List<String> as empty List<String>
+    define n: Int as length of b.lines
+    for i from 0 to n - 1:
+        if i == b.cursor_row:
+            append left to new_lines
+            append indent + right to new_lines
+        else:
+            append b.lines[i] to new_lines
+    return EditBuffer(path=b.path, title=b.title, lines=new_lines, cursor_row=b.cursor_row + 1, cursor_col=length of string indent, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=true)
+
+function buf_backspace(buf: EditBuffer) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    if b.cursor_col > 0:
+        define line: String as buf_line_at(b, b.cursor_row)
+        define line_len: Int as length of string line
+        define left: String as slice line from 0 to (b.cursor_col - 1)
+        define right: String as slice line from b.cursor_col to line_len
+        define new_lines: List<String> as buf_set_line(b.lines, b.cursor_row, left + right)
+        return EditBuffer(path=b.path, title=b.title, lines=new_lines, cursor_row=b.cursor_row, cursor_col=b.cursor_col - 1, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=true)
+    if b.cursor_row == 0:
+        return b
+    define prev_line: String as buf_line_at(b, b.cursor_row - 1)
+    define cur_line: String as buf_line_at(b, b.cursor_row)
+    define join_col: Int as length of string prev_line
+    define new_lines: List<String> as empty List<String>
+    define n: Int as length of b.lines
+    for i from 0 to n - 1:
+        if i == b.cursor_row - 1:
+            append prev_line + cur_line to new_lines
+        else if i == b.cursor_row:
+            continue
+        else:
+            append b.lines[i] to new_lines
+    return EditBuffer(path=b.path, title=b.title, lines=new_lines, cursor_row=b.cursor_row - 1, cursor_col=join_col, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=true)
+
+function buf_delete(buf: EditBuffer) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    define line: String as buf_line_at(b, b.cursor_row)
+    define line_len: Int as length of string line
+    if b.cursor_col < line_len:
+        define left: String as slice line from 0 to b.cursor_col
+        define right: String as slice line from (b.cursor_col + 1) to line_len
+        define new_lines: List<String> as buf_set_line(b.lines, b.cursor_row, left + right)
+        return EditBuffer(path=b.path, title=b.title, lines=new_lines, cursor_row=b.cursor_row, cursor_col=b.cursor_col, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=true)
+    define n: Int as length of b.lines
+    if b.cursor_row + 1 >= n:
+        return b
+    define next_line: String as buf_line_at(b, b.cursor_row + 1)
+    define new_lines: List<String> as empty List<String>
+    for i from 0 to n - 1:
+        if i == b.cursor_row:
+            append line + next_line to new_lines
+        else if i == b.cursor_row + 1:
+            continue
+        else:
+            append b.lines[i] to new_lines
+    return EditBuffer(path=b.path, title=b.title, lines=new_lines, cursor_row=b.cursor_row, cursor_col=b.cursor_col, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=true)
+
+function buf_move_up(buf: EditBuffer) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    if b.cursor_row == 0:
+        return b
+    return buf_clamp_cursor(EditBuffer(path=b.path, title=b.title, lines=b.lines, cursor_row=b.cursor_row - 1, cursor_col=b.cursor_col, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=b.dirty))
+
+function buf_move_down(buf: EditBuffer) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    if b.cursor_row + 1 >= length of b.lines:
+        return b
+    return buf_clamp_cursor(EditBuffer(path=b.path, title=b.title, lines=b.lines, cursor_row=b.cursor_row + 1, cursor_col=b.cursor_col, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=b.dirty))
+
+function buf_move_left(buf: EditBuffer) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    if b.cursor_col > 0:
+        return EditBuffer(path=b.path, title=b.title, lines=b.lines, cursor_row=b.cursor_row, cursor_col=b.cursor_col - 1, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=b.dirty)
+    if b.cursor_row == 0:
+        return b
+    define prev_len: Int as length of string buf_line_at(b, b.cursor_row - 1)
+    return EditBuffer(path=b.path, title=b.title, lines=b.lines, cursor_row=b.cursor_row - 1, cursor_col=prev_len, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=b.dirty)
+
+function buf_move_right(buf: EditBuffer) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    define line_len: Int as length of string buf_line_at(b, b.cursor_row)
+    if b.cursor_col < line_len:
+        return EditBuffer(path=b.path, title=b.title, lines=b.lines, cursor_row=b.cursor_row, cursor_col=b.cursor_col + 1, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=b.dirty)
+    if b.cursor_row + 1 >= length of b.lines:
+        return b
+    return EditBuffer(path=b.path, title=b.title, lines=b.lines, cursor_row=b.cursor_row + 1, cursor_col=0, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=b.dirty)
+
+function buf_move_home(buf: EditBuffer) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    return EditBuffer(path=b.path, title=b.title, lines=b.lines, cursor_row=b.cursor_row, cursor_col=0, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=b.dirty)
+
+function buf_move_end(buf: EditBuffer) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    define line_len: Int as length of string buf_line_at(b, b.cursor_row)
+    return EditBuffer(path=b.path, title=b.title, lines=b.lines, cursor_row=b.cursor_row, cursor_col=line_len, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=b.dirty)
+
+function buf_page_up(buf: EditBuffer, page_rows: Int) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    define step: Int as page_rows
+    if step < 1:
+        set step to 1
+    define target: Int as b.cursor_row - step
+    if target < 0:
+        set target to 0
+    return buf_clamp_cursor(EditBuffer(path=b.path, title=b.title, lines=b.lines, cursor_row=target, cursor_col=b.cursor_col, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=b.dirty))
+
+function buf_page_down(buf: EditBuffer, page_rows: Int) -> EditBuffer:
+    define b: EditBuffer as buf_clamp_cursor(buf)
+    define step: Int as page_rows
+    if step < 1:
+        set step to 1
+    define max_row: Int as length of b.lines - 1
+    define target: Int as b.cursor_row + step
+    if target > max_row:
+        set target to max_row
+    return buf_clamp_cursor(EditBuffer(path=b.path, title=b.title, lines=b.lines, cursor_row=target, cursor_col=b.cursor_col, scroll_row=b.scroll_row, scroll_col=b.scroll_col, dirty=b.dirty))
+
+function editor_init(paths: List<String>) -> EditorState:
+    define empty_bufs: List<EditBuffer> as empty List<EditBuffer>
+    define ed: EditorState as EditorState(buffers=empty_bufs, active_idx=0)
+    for each p in paths:
+        define res: BufIoResult as buf_open_file(p)
+        if res.ok:
+            set ed to editor_add_or_focus(ed, res.buffer)
+    if length of ed.buffers == 0:
+        define fresh: List<EditBuffer> as empty List<EditBuffer>
+        append buf_new_scratch(1) to fresh
+        return EditorState(buffers=fresh, active_idx=0)
+    return EditorState(buffers=ed.buffers, active_idx=0)
+
+function editor_active(ed: EditorState) -> EditBuffer:
+    define bufs: List<EditBuffer> as ed.buffers
+    define n: Int as length of bufs
+    if n == 0:
+        return buf_new_scratch(1)
+    define idx: Int as ed.active_idx
+    if idx < 0:
+        set idx to 0
+    if idx >= n:
+        set idx to n - 1
+    return bufs[idx]
+
+function editor_set_active(ed: EditorState, buf: EditBuffer) -> EditorState:
+    define bufs: List<EditBuffer> as ed.buffers
+    define n: Int as length of bufs
+    if n == 0:
+        define fresh: List<EditBuffer> as empty List<EditBuffer>
+        append buf to fresh
+        return EditorState(buffers=fresh, active_idx=0)
+    define out: List<EditBuffer> as empty List<EditBuffer>
+    define idx: Int as ed.active_idx
+    if idx < 0:
+        set idx to 0
+    if idx >= n:
+        set idx to n - 1
+    for i from 0 to n - 1:
+        if i == idx:
+            append buf to out
+        else:
+            append bufs[i] to out
+    return EditorState(buffers=out, active_idx=idx)
+
+function editor_add_or_focus(ed: EditorState, buf: EditBuffer) -> EditorState:
+    define bufs: List<EditBuffer> as ed.buffers
+    define n: Int as length of bufs
+    if length of string buf.path > 0:
+        for i from 0 to n - 1:
+            if bufs[i].path == buf.path:
+                return EditorState(buffers=bufs, active_idx=i)
+    define out: List<EditBuffer> as empty List<EditBuffer>
+    for each b in bufs:
+        append b to out
+    append buf to out
+    return EditorState(buffers=out, active_idx=n)
+
+function editor_next_tab(ed: EditorState) -> EditorState:
+    define n: Int as length of ed.buffers
+    if n <= 1:
+        return ed
+    return EditorState(buffers=ed.buffers, active_idx=(ed.active_idx + 1) % n)
+
+function editor_prev_tab(ed: EditorState) -> EditorState:
+    define n: Int as length of ed.buffers
+    if n <= 1:
+        return ed
+    return EditorState(buffers=ed.buffers, active_idx=(ed.active_idx + n - 1) % n)
+
+function editor_close_active(ed: EditorState) -> EditorState:
+    define bufs: List<EditBuffer> as ed.buffers
+    define n: Int as length of bufs
+    if n <= 1:
+        define fresh: List<EditBuffer> as empty List<EditBuffer>
+        append buf_new_scratch(1) to fresh
+        return EditorState(buffers=fresh, active_idx=0)
+    define out: List<EditBuffer> as empty List<EditBuffer>
+    for i from 0 to n - 1:
+        if i != ed.active_idx:
+            append bufs[i] to out
+    define next_idx: Int as ed.active_idx
+    if next_idx >= length of out:
+        set next_idx to length of out - 1
+    return EditorState(buffers=out, active_idx=next_idx)
+
+function editor_has_dirty(ed: EditorState) -> Bool:
+    for each b in ed.buffers:
+        if b.dirty:
+            return true
+    return false

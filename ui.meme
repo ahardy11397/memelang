@@ -1,0 +1,670 @@
+# ui.meme - Layout engine, key dispatch, and pure frame renderer for meme-tui
+use ansi
+use buffer
+use inspector
+use runner
+
+record TuiState:
+    editor: EditorState
+    report: InspectReport
+    runner: RunnerState
+    inspector_tab: Int
+    inspector_scroll: Int
+    mode: String
+    prompt_input: String
+    history_idx: Int
+    status_msg: String
+    quit_armed: Bool
+    close_armed: Bool
+    should_quit: Bool
+    want_interactive_shell: Bool
+    narrow_pane: Bool
+    help_scroll: Int
+    scratch_seq: Int
+
+function ui_clamp_rows(rows: Int) -> Int:
+    if rows > 500:
+        return 500
+    return rows
+
+function ui_clamp_cols(cols: Int) -> Int:
+    if cols > 1000:
+        return 1000
+    return cols
+
+function ui_is_split(cols: Int) -> Bool:
+    return cols >= 72
+
+function ui_left_width(cols: Int) -> Int:
+    if ui_is_split(cols):
+        return (cols * 56) // 100
+    return cols
+
+function ui_with_msg(st: TuiState, msg: String) -> TuiState:
+    return TuiState(editor=st.editor, report=st.report, runner=st.runner, inspector_tab=st.inspector_tab, inspector_scroll=st.inspector_scroll, mode="edit", prompt_input="", history_idx=-1, status_msg=msg, quit_armed=false, close_armed=false, should_quit=false, want_interactive_shell=false, narrow_pane=st.narrow_pane, help_scroll=0, scratch_seq=st.scratch_seq)
+
+function ui_with_mode(st: TuiState, next_mode: String, msg: String, next_help_scroll: Int) -> TuiState:
+    return TuiState(editor=st.editor, report=st.report, runner=st.runner, inspector_tab=st.inspector_tab, inspector_scroll=st.inspector_scroll, mode=next_mode, prompt_input="", history_idx=-1, status_msg=msg, quit_armed=false, close_armed=false, should_quit=false, want_interactive_shell=false, narrow_pane=st.narrow_pane, help_scroll=next_help_scroll, scratch_seq=st.scratch_seq)
+
+function ui_with_prompt(st: TuiState, next_in: String, next_hist_idx: Int) -> TuiState:
+    return TuiState(editor=st.editor, report=st.report, runner=st.runner, inspector_tab=st.inspector_tab, inspector_scroll=st.inspector_scroll, mode=st.mode, prompt_input=next_in, history_idx=next_hist_idx, status_msg=st.status_msg, quit_armed=false, close_armed=false, should_quit=false, want_interactive_shell=false, narrow_pane=st.narrow_pane, help_scroll=0, scratch_seq=st.scratch_seq)
+
+function ui_with_pane(st: TuiState, next_tab: Int, next_scroll: Int, msg: String, show_narrow: Bool) -> TuiState:
+    return TuiState(editor=st.editor, report=st.report, runner=st.runner, inspector_tab=next_tab, inspector_scroll=next_scroll, mode="edit", prompt_input="", history_idx=-1, status_msg=msg, quit_armed=false, close_armed=false, should_quit=false, want_interactive_shell=false, narrow_pane=show_narrow, help_scroll=0, scratch_seq=st.scratch_seq)
+
+function ui_with_runner(st: TuiState, next_run: RunnerState, next_tab: Int, next_scroll: Int, msg: String, show_narrow: Bool) -> TuiState:
+    return TuiState(editor=st.editor, report=st.report, runner=next_run, inspector_tab=next_tab, inspector_scroll=next_scroll, mode="edit", prompt_input="", history_idx=-1, status_msg=msg, quit_armed=false, close_armed=false, should_quit=false, want_interactive_shell=false, narrow_pane=show_narrow, help_scroll=0, scratch_seq=st.scratch_seq)
+
+function ui_inspector_tab_name(tab_idx: Int) -> String:
+    if tab_idx == 0:
+        return "Diagnostics"
+    if tab_idx == 1:
+        return "Tokens"
+    if tab_idx == 2:
+        return "AST"
+    if tab_idx == 3:
+        return "Canonical"
+    if tab_idx == 4:
+        return "Output"
+    if tab_idx == 5:
+        return "Memesh"
+    return "Diagnostics"
+
+function ui_init(paths: List<String>) -> TuiState:
+    define empty_bufs: List<EditBuffer> as empty List<EditBuffer>
+    define ed: EditorState as EditorState(buffers=empty_bufs, active_idx=0)
+    define failed_cnt: Int as 0
+    define last_err: String as ""
+    for each p in paths:
+        define res: BufIoResult as buf_open_file(p)
+        if res.ok:
+            set ed to editor_add_or_focus(ed, res.buffer)
+        else:
+            set failed_cnt to failed_cnt + 1
+            set last_err to res.message
+    if length of ed.buffers == 0:
+        define fresh: List<EditBuffer> as empty List<EditBuffer>
+        append buf_new_scratch(1) to fresh
+        set ed to EditorState(buffers=fresh, active_idx=0)
+    else:
+        set ed to EditorState(buffers=ed.buffers, active_idx=0)
+    define active: EditBuffer as editor_active(ed)
+    define rep: InspectReport as insp_analyze(buf_text(active), active.path)
+    define run_st: RunnerState as run_init_state()
+    define msg: String as "Ready (F1 for help)"
+    if failed_cnt > 0:
+        if failed_cnt == 1:
+            set msg to last_err
+        else:
+            set msg to text of failed_cnt + " path(s) could not be opened: " + last_err
+    define next_scratch: Int as length of ed.buffers + 1
+    if next_scratch < 2:
+        set next_scratch to 2
+    return TuiState(editor=ed, report=rep, runner=run_st, inspector_tab=0, inspector_scroll=0, mode="edit", prompt_input="", history_idx=-1, status_msg=msg, quit_armed=false, close_armed=false, should_quit=false, want_interactive_shell=false, narrow_pane=false, help_scroll=0, scratch_seq=next_scratch)
+
+function ui_refresh_inspect(st: TuiState) -> TuiState:
+    define active: EditBuffer as editor_active(st.editor)
+    define rep: InspectReport as insp_analyze(buf_text(active), active.path)
+    return TuiState(editor=st.editor, report=rep, runner=st.runner, inspector_tab=st.inspector_tab, inspector_scroll=st.inspector_scroll, mode=st.mode, prompt_input=st.prompt_input, history_idx=st.history_idx, status_msg=st.status_msg, quit_armed=st.quit_armed, close_armed=st.close_armed, should_quit=st.should_quit, want_interactive_shell=st.want_interactive_shell, narrow_pane=st.narrow_pane, help_scroll=st.help_scroll, scratch_seq=st.scratch_seq)
+
+function ui_editor_view_rows(rows: Int) -> Int:
+    define vr: Int as ui_clamp_rows(rows) - 3
+    if vr < 1:
+        return 1
+    return vr
+
+function ui_editor_view_cols(cols: Int) -> Int:
+    define ed_w: Int as ui_left_width(ui_clamp_cols(cols))
+    # 4-char line number + 1-char error gutter + 1 space = 6 cols.
+    define code_w: Int as ed_w - 6
+    if code_w < 1:
+        return 1
+    return code_w
+
+function ui_inspector_lines(st: TuiState) -> List<String>:
+    if st.inspector_tab == 0:
+        return insp_diag_lines(st.report)
+    if st.inspector_tab == 1:
+        return st.report.token_lines
+    if st.inspector_tab == 2:
+        return st.report.ast_lines
+    if st.inspector_tab == 3:
+        return st.report.canonical_lines
+    if st.inspector_tab == 4:
+        return st.runner.output_lines
+    return st.runner.shell_lines
+
+function ui_set_editor_and_inspect(st: TuiState, ed: EditorState, msg: String, rows: Int, cols: Int) -> TuiState:
+    define active: EditBuffer as editor_active(ed)
+    define clamped: EditBuffer as buf_clamp_viewport(active, ui_editor_view_rows(rows), ui_editor_view_cols(cols))
+    define ed2: EditorState as editor_set_active(ed, clamped)
+    define rep: InspectReport as insp_analyze(buf_text(clamped), clamped.path)
+    return TuiState(editor=ed2, report=rep, runner=st.runner, inspector_tab=st.inspector_tab, inspector_scroll=0, mode=st.mode, prompt_input=st.prompt_input, history_idx=st.history_idx, status_msg=msg, quit_armed=false, close_armed=false, should_quit=st.should_quit, want_interactive_shell=st.want_interactive_shell, narrow_pane=false, help_scroll=0, scratch_seq=st.scratch_seq)
+
+function ui_set_active_buf_and_inspect(st: TuiState, buf: EditBuffer, msg: String, rows: Int, cols: Int) -> TuiState:
+    define clamped: EditBuffer as buf_clamp_viewport(buf, ui_editor_view_rows(rows), ui_editor_view_cols(cols))
+    define ed2: EditorState as editor_set_active(st.editor, clamped)
+    define rep: InspectReport as insp_analyze(buf_text(clamped), clamped.path)
+    return TuiState(editor=ed2, report=rep, runner=st.runner, inspector_tab=st.inspector_tab, inspector_scroll=st.inspector_scroll, mode=st.mode, prompt_input=st.prompt_input, history_idx=st.history_idx, status_msg=msg, quit_armed=false, close_armed=false, should_quit=st.should_quit, want_interactive_shell=st.want_interactive_shell, narrow_pane=st.narrow_pane, help_scroll=0, scratch_seq=st.scratch_seq)
+
+function ui_set_active_buf_saved(st: TuiState, buf: EditBuffer, msg: String, rows: Int, cols: Int) -> TuiState:
+    # Source text did not change on save; update buffer and report path without re-lexing.
+    define clamped: EditBuffer as buf_clamp_viewport(buf, ui_editor_view_rows(rows), ui_editor_view_cols(cols))
+    define ed2: EditorState as editor_set_active(st.editor, clamped)
+    define rep: InspectReport as st.report
+    if length of string clamped.path > 0 and clamped.path != rep.path:
+        set rep to InspectReport(path=clamped.path, ok=rep.ok, statement_count=rep.statement_count, token_count=rep.token_count, opaque_count=rep.opaque_count, is_canonical=rep.is_canonical, first_diff_line=rep.first_diff_line, diagnostics=rep.diagnostics, token_lines=rep.token_lines, ast_lines=rep.ast_lines, canonical_lines=rep.canonical_lines, canonical_text=rep.canonical_text)
+    return TuiState(editor=ed2, report=rep, runner=st.runner, inspector_tab=st.inspector_tab, inspector_scroll=st.inspector_scroll, mode="edit", prompt_input="", history_idx=-1, status_msg=msg, quit_armed=false, close_armed=false, should_quit=false, want_interactive_shell=false, narrow_pane=st.narrow_pane, help_scroll=0, scratch_seq=st.scratch_seq)
+
+function ui_set_active_buf_nav(st: TuiState, buf: EditBuffer, rows: Int, cols: Int) -> TuiState:
+    define clamped: EditBuffer as buf_clamp_viewport(buf, ui_editor_view_rows(rows), ui_editor_view_cols(cols))
+    define ed2: EditorState as editor_set_active(st.editor, clamped)
+    return TuiState(editor=ed2, report=st.report, runner=st.runner, inspector_tab=st.inspector_tab, inspector_scroll=st.inspector_scroll, mode=st.mode, prompt_input=st.prompt_input, history_idx=st.history_idx, status_msg=st.status_msg, quit_armed=false, close_armed=false, should_quit=st.should_quit, want_interactive_shell=st.want_interactive_shell, narrow_pane=false, help_scroll=0, scratch_seq=st.scratch_seq)
+
+function ui_render_help_lines() -> List<String>:
+    define out: List<String> as empty List<String>
+    append "=== meme-tui 0.8.0-beta - Keyboard Shortcuts ===" to out
+    append "Files & Tabs:" to out
+    append "  Ctrl+S          Save active buffer (prompts path if scratch)" to out
+    append "  Ctrl+O          Open file in a new tab (or focus existing)" to out
+    append "  Ctrl+N          New scratch buffer tab" to out
+    append "  Ctrl+W          Close active tab (double-press if modified)" to out
+    append "  Ctrl+T / F9     Next tab          F8 / Alt+P  Previous tab" to out
+    append "Inspector & Formatting:" to out
+    append "  Ctrl+P / F2     Next pane (Diag/Tok/AST/Can/Out/Sh)" to out
+    append "  Shift+Tab       Previous inspector pane" to out
+    append "  Ctrl+U / Ctrl+D Scroll pane up / down" to out
+    append "  Ctrl+F / F4     Format buffer to canonical Memelang" to out
+    append "  Ctrl+L          Refresh live inspection" to out
+    append "Build, Run & Embedded memesh:" to out
+    append "  Ctrl+R / F5     Run active buffer via memelang run" to out
+    append "  Ctrl+B / F6     Build active buffer via memelang build" to out
+    append "  Ctrl+E / F3     Run command in embedded memesh pane" to out
+    append "  Ctrl+G / F7     Launch interactive memesh (suspends TUI)" to out
+    append "  Esc             Cancel prompt, disarm warn, exit narrow pane" to out
+    append "  Press Esc, Enter, F1, or q to return to the editor." to out
+    return out
+
+function ui_handle_prompt_key(st: TuiState, key: String, rows: Int, cols: Int) -> TuiState:
+    if key == "escape":
+        return ui_with_msg(st, "Cancelled")
+
+    if key == "backspace":
+        define n: Int as length of string st.prompt_input
+        define next_in: String as ""
+        if n > 0:
+            set next_in to slice st.prompt_input from 0 to (n - 1)
+        return ui_with_prompt(st, next_in, st.history_idx)
+
+    if st.mode == "prompt_memesh" and key == "up":
+        define hlen: Int as length of st.runner.shell_history
+        if hlen > 0:
+            define hidx: Int as st.history_idx
+            if hidx == -1:
+                set hidx to hlen - 1
+            else if hidx > 0:
+                set hidx to hidx - 1
+            define recalled: String as st.runner.shell_history[hidx]
+            return ui_with_prompt(st, recalled, hidx)
+        return st
+
+    if st.mode == "prompt_memesh" and key == "down":
+        define hlen: Int as length of st.runner.shell_history
+        if hlen > 0 and st.history_idx != -1:
+            define hidx: Int as st.history_idx + 1
+            if hidx >= hlen:
+                return ui_with_prompt(st, "", -1)
+            define recalled: String as st.runner.shell_history[hidx]
+            return ui_with_prompt(st, recalled, hidx)
+        return st
+
+    if key == "enter":
+        define val: String as trim st.prompt_input
+        if st.mode == "prompt_open":
+            define base_st: TuiState as ui_with_msg(st, st.status_msg)
+            define res: BufIoResult as buf_open_file(val)
+            if not res.ok:
+                return ui_with_msg(base_st, res.message)
+            define ed2: EditorState as editor_add_or_focus(base_st.editor, res.buffer)
+            return ui_set_editor_and_inspect(base_st, ed2, res.message, rows, cols)
+
+        if st.mode == "prompt_save":
+            define base_st: TuiState as ui_with_msg(st, st.status_msg)
+            define active: EditBuffer as editor_active(st.editor)
+            define res: BufIoResult as buf_save_file(active, val)
+            if not res.ok:
+                return ui_with_msg(base_st, res.message)
+            return ui_set_active_buf_saved(base_st, res.buffer, res.message, rows, cols)
+
+        if st.mode == "prompt_memesh":
+            define next_run: RunnerState as run_memesh_command(st.runner, val)
+            define sh_msg: String as "memesh exit " + text of next_run.shell_last_rc
+            if length of string val == 0:
+                set sh_msg to "Ready"
+            define body_rows: Int as rows - 4
+            if body_rows < 1:
+                set body_rows to 1
+            define auto_scroll: Int as length of next_run.shell_lines - body_rows
+            if auto_scroll < 0:
+                set auto_scroll to 0
+            return ui_with_runner(st, next_run, 5, auto_scroll, sh_msg, not ui_is_split(cols))
+
+    if length of string key == 1:
+        define code: Int as number of key
+        if code >= 32 and code <= 126:
+            return ui_with_prompt(st, st.prompt_input + key, st.history_idx)
+    return st
+
+function ui_handle_key(st: TuiState, key: String, raw_rows: Int, raw_cols: Int) -> TuiState:
+    define rows: Int as ui_clamp_rows(raw_rows)
+    define cols: Int as ui_clamp_cols(raw_cols)
+    if st.mode == "help":
+        if key == "escape" or key == "f1" or key == "alt+h" or key == "q" or key == "enter":
+            return ui_with_msg(st, "Closed help")
+        define help_lines: List<String> as ui_render_help_lines()
+        define max_hs: Int as length of help_lines - ui_editor_view_rows(rows)
+        if max_hs < 0:
+            set max_hs to 0
+        define hs: Int as st.help_scroll
+        if key == "up":
+            set hs to hs - 1
+        else if key == "down":
+            set hs to hs + 1
+        else if key == "ctrl+u" or key == "page_up":
+            set hs to hs - 5
+        else if key == "ctrl+d" or key == "page_down":
+            set hs to hs + 5
+        else:
+            return st
+        if hs < 0:
+            set hs to 0
+        if hs > max_hs:
+            set hs to max_hs
+        return ui_with_mode(st, "help", "Help", hs)
+
+    if st.mode == "prompt_open" or st.mode == "prompt_save" or st.mode == "prompt_memesh":
+        return ui_handle_prompt_key(st, key, rows, cols)
+
+    if key == "escape":
+        if st.quit_armed or st.close_armed:
+            return ui_with_msg(st, "Cancelled")
+        if st.narrow_pane:
+            return ui_with_pane(st, st.inspector_tab, st.inspector_scroll, "Editor view", false)
+        return st
+
+    define active: EditBuffer as editor_active(st.editor)
+
+    if key == "ctrl+q":
+        if editor_has_dirty(st.editor) and not st.quit_armed:
+            return TuiState(editor=st.editor, report=st.report, runner=st.runner, inspector_tab=st.inspector_tab, inspector_scroll=st.inspector_scroll, mode=st.mode, prompt_input="", history_idx=-1, status_msg="Unsaved changes! Press Ctrl+Q again to quit, or Ctrl+S to save", quit_armed=true, close_armed=false, should_quit=false, want_interactive_shell=false, narrow_pane=st.narrow_pane, help_scroll=0, scratch_seq=st.scratch_seq)
+        return TuiState(editor=st.editor, report=st.report, runner=st.runner, inspector_tab=st.inspector_tab, inspector_scroll=st.inspector_scroll, mode=st.mode, prompt_input="", history_idx=-1, status_msg="Bye", quit_armed=false, close_armed=false, should_quit=true, want_interactive_shell=false, narrow_pane=false, help_scroll=0, scratch_seq=st.scratch_seq)
+
+    if key == "ctrl+s":
+        if length of string active.path > 0:
+            define sres: BufIoResult as buf_save_file(active, active.path)
+            if not sres.ok:
+                return ui_with_msg(st, sres.message)
+            return ui_set_active_buf_saved(st, sres.buffer, sres.message, rows, cols)
+        return ui_with_mode(st, "prompt_save", "Save buffer to path", 0)
+
+    if key == "ctrl+o":
+        return ui_with_mode(st, "prompt_open", "Enter file path to open", 0)
+
+    if key == "ctrl+n":
+        define nb: EditBuffer as buf_new_scratch(st.scratch_seq)
+        define ed2: EditorState as editor_add_or_focus(st.editor, nb)
+        define next_st: TuiState as ui_set_editor_and_inspect(st, ed2, "Opened " + nb.title, rows, cols)
+        return TuiState(editor=next_st.editor, report=next_st.report, runner=next_st.runner, inspector_tab=next_st.inspector_tab, inspector_scroll=0, mode="edit", prompt_input="", history_idx=-1, status_msg=next_st.status_msg, quit_armed=false, close_armed=false, should_quit=false, want_interactive_shell=false, narrow_pane=false, help_scroll=0, scratch_seq=st.scratch_seq + 1)
+
+    if key == "ctrl+w":
+        if active.dirty and not st.close_armed:
+            return TuiState(editor=st.editor, report=st.report, runner=st.runner, inspector_tab=st.inspector_tab, inspector_scroll=st.inspector_scroll, mode="edit", prompt_input="", history_idx=-1, status_msg="Tab has unsaved changes! Press Ctrl+W again to close", quit_armed=false, close_armed=true, should_quit=false, want_interactive_shell=false, narrow_pane=st.narrow_pane, help_scroll=0, scratch_seq=st.scratch_seq)
+        define ed2: EditorState as editor_close_active(st.editor)
+        return ui_set_editor_and_inspect(st, ed2, "Closed tab", rows, cols)
+
+    if key == "ctrl+t" or key == "f9":
+        define ed2: EditorState as editor_next_tab(st.editor)
+        define na: EditBuffer as editor_active(ed2)
+        return ui_set_editor_and_inspect(st, ed2, "Tab: " + na.title, rows, cols)
+
+    if key == "f8" or key == "alt+p":
+        define ed2: EditorState as editor_prev_tab(st.editor)
+        define pa: EditBuffer as editor_active(ed2)
+        return ui_set_editor_and_inspect(st, ed2, "Tab: " + pa.title, rows, cols)
+
+    if key == "ctrl+p" or key == "f2":
+        define next_tab: Int as (st.inspector_tab + 1) % 6
+        return ui_with_pane(st, next_tab, 0, "Pane: " + ui_inspector_tab_name(next_tab), not ui_is_split(cols))
+
+    if key == "shift+tab":
+        define prev_tab: Int as (st.inspector_tab + 5) % 6
+        return ui_with_pane(st, prev_tab, 0, "Pane: " + ui_inspector_tab_name(prev_tab), not ui_is_split(cols))
+
+    if key == "ctrl+u":
+        define sc: Int as st.inspector_scroll - 5
+        if sc < 0:
+            set sc to 0
+        return ui_with_pane(st, st.inspector_tab, sc, st.status_msg, st.narrow_pane)
+
+    if key == "ctrl+d":
+        define insp_len: Int as length of ui_inspector_lines(st)
+        define max_sc: Int as insp_len - 1
+        if max_sc < 0:
+            set max_sc to 0
+        define sc: Int as st.inspector_scroll + 5
+        if sc > max_sc:
+            set sc to max_sc
+        return ui_with_pane(st, st.inspector_tab, sc, st.status_msg, st.narrow_pane)
+
+    if key == "ctrl+f" or key == "f4":
+        if st.report.ok and st.report.is_canonical:
+            return ui_with_msg(st, "Already canonical")
+        if st.report.ok and length of string st.report.canonical_text > 0:
+            define fmt_lines: List<String> as buf_split_lines(st.report.canonical_text)
+            define fb: EditBuffer as buf_clamp_cursor(EditBuffer(path=active.path, title=active.title, lines=fmt_lines, cursor_row=active.cursor_row, cursor_col=active.cursor_col, scroll_row=active.scroll_row, scroll_col=active.scroll_col, dirty=true))
+            return ui_set_active_buf_and_inspect(st, fb, "Formatted to canonical Memelang", rows, cols)
+        return ui_with_pane(st, 0, 0, "Cannot format: fix diagnostics first", not ui_is_split(cols))
+
+    if key == "ctrl+r" or key == "f5":
+        define next_run: RunnerState as run_buffer_action(st.runner, active, "run")
+        return ui_with_runner(st, next_run, 4, 0, "Run exit " + text of next_run.last_rc, not ui_is_split(cols))
+
+    if key == "ctrl+b" or key == "f6":
+        define next_run: RunnerState as run_buffer_action(st.runner, active, "build")
+        return ui_with_runner(st, next_run, 4, 0, "Build exit " + text of next_run.last_rc, not ui_is_split(cols))
+
+    if key == "ctrl+e" or key == "f3":
+        define base: TuiState as ui_with_pane(st, 5, st.inspector_scroll, "Enter memesh command (Enter runs, Esc cancels)", not ui_is_split(cols))
+        return ui_with_mode(base, "prompt_memesh", base.status_msg, 0)
+
+    if key == "ctrl+g" or key == "f7":
+        return TuiState(editor=st.editor, report=st.report, runner=st.runner, inspector_tab=5, inspector_scroll=0, mode="edit", prompt_input="", history_idx=-1, status_msg="Launching interactive memesh...", quit_armed=false, close_armed=false, should_quit=false, want_interactive_shell=true, narrow_pane=false, help_scroll=0, scratch_seq=st.scratch_seq)
+
+    if key == "f1" or key == "alt+h":
+        return ui_with_mode(st, "help", "Help", 0)
+
+    if key == "ctrl+l":
+        define refreshed: TuiState as ui_refresh_inspect(st)
+        return ui_with_msg(refreshed, "Refreshed")
+
+    define vr: Int as ui_editor_view_rows(rows)
+    if key == "up":
+        return ui_set_active_buf_nav(st, buf_move_up(active), rows, cols)
+    if key == "down":
+        return ui_set_active_buf_nav(st, buf_move_down(active), rows, cols)
+    if key == "left":
+        return ui_set_active_buf_nav(st, buf_move_left(active), rows, cols)
+    if key == "right":
+        return ui_set_active_buf_nav(st, buf_move_right(active), rows, cols)
+    if key == "home":
+        return ui_set_active_buf_nav(st, buf_move_home(active), rows, cols)
+    if key == "end":
+        return ui_set_active_buf_nav(st, buf_move_end(active), rows, cols)
+    if key == "page_up":
+        return ui_set_active_buf_nav(st, buf_page_up(active, vr), rows, cols)
+    if key == "page_down":
+        return ui_set_active_buf_nav(st, buf_page_down(active, vr), rows, cols)
+
+    if key == "enter":
+        return ui_set_active_buf_and_inspect(st, buf_newline(active), "Editing", rows, cols)
+    if key == "tab":
+        return ui_set_active_buf_and_inspect(st, buf_insert_tab(active), "Editing", rows, cols)
+    if key == "backspace":
+        return ui_set_active_buf_and_inspect(st, buf_backspace(active), "Editing", rows, cols)
+    if key == "delete":
+        return ui_set_active_buf_and_inspect(st, buf_delete(active), "Editing", rows, cols)
+
+    if length of string key == 1:
+        define code: Int as number of key
+        if code >= 32 and code <= 126:
+            return ui_set_active_buf_and_inspect(st, buf_insert_text(active, key), "Editing", rows, cols)
+
+    return st
+
+function ui_tab_label(b: EditBuffer, idx: Int) -> String:
+    define mark: String as ""
+    if b.dirty:
+        set mark to "*"
+    return " " + text of (idx + 1) + ":" + ansi_sanitize(b.title) + mark + " "
+
+function ui_render_tab_bar(st: TuiState, cols: Int) -> String:
+    define parts: List<String> as empty List<String>
+    append ansi_sgr("1;37;44") + " meme-tui " + ansi_reset() to parts
+    define used: Int as 10
+    define n: Int as length of st.editor.buffers
+    define act: Int as st.editor.active_idx
+    if act < 0:
+        set act to 0
+    if act >= n:
+        set act to n - 1
+    define start_tab: Int as 0
+    define need_w: Int as 0
+    for j from 0 to act:
+        set need_w to need_w + length of string ui_tab_label(st.editor.buffers[j], j)
+    while start_tab < act and used + need_w > cols:
+        set need_w to need_w - length of string ui_tab_label(st.editor.buffers[start_tab], start_tab)
+        set start_tab to start_tab + 1
+    for i from start_tab to n - 1:
+        define label: String as ui_tab_label(st.editor.buffers[i], i)
+        define avail: Int as cols - used
+        if avail <= 0:
+            break
+        if length of string label > avail:
+            if i == act:
+                append ansi_sgr("7;1") + (slice label from 0 to avail) + ansi_reset() to parts
+                set used to used + avail
+            break
+        if i == act:
+            append ansi_sgr("7;1") + label + ansi_reset() to parts
+        else:
+            append ansi_sgr("90") + label + ansi_reset() to parts
+        set used to used + length of string label
+    if used < cols:
+        append ansi_sgr("44") + ansi_repeat(" ", cols - used) + ansi_reset() to parts
+    return join parts with ""
+
+function ui_render_inspector_header(active_tab: Int, width: Int) -> String:
+    define labels: List<String> as empty List<String>
+    append "1:Diag" to labels
+    append "2:Tok" to labels
+    append "3:AST" to labels
+    append "4:Can" to labels
+    append "5:Out" to labels
+    append "6:Sh" to labels
+    define parts: List<String> as empty List<String>
+    define used: Int as 0
+    for i from 0 to 5:
+        define item: String as " " + labels[i] + " "
+        if i == active_tab:
+            set item to "[" + labels[i] + "]"
+        define ilen: Int as length of string item
+        if used + ilen > width:
+            break
+        if i == active_tab:
+            append ansi_sgr("1;36") + item + ansi_reset() to parts
+        else:
+            append ansi_sgr("90") + item + ansi_reset() to parts
+        set used to used + ilen
+    if used < width:
+        append ansi_repeat(" ", width - used) to parts
+    return join parts with ""
+
+function ui_render_inspector_row(insp_lines: List<String>, insp_len: Int, row_idx: Int, tab: Int, width: Int) -> String:
+    if row_idx >= insp_len:
+        return ansi_repeat(" ", width)
+    define raw_l: String as insp_lines[row_idx]
+    if tab == 0 and (raw_l starts with "line " or raw_l starts with "FAILED:"):
+        return ansi_sgr("31") + ansi_fit(raw_l, width) + ansi_reset()
+    if tab == 0 and raw_l starts with "OK:":
+        return ansi_sgr("32") + ansi_fit(raw_l, width) + ansi_reset()
+    return ansi_fit(raw_l, width)
+
+function ui_render_status_bar(st: TuiState, cols: Int) -> String:
+    if st.quit_armed or st.close_armed:
+        return ansi_sgr("1;37;41") + ansi_fit(" " + st.status_msg, cols) + ansi_reset()
+    define active: EditBuffer as editor_active(st.editor)
+    define name_part: String as active.title
+    if length of string active.path > 0:
+        set name_part to active.path
+    define dirty_tag: String as ""
+    if active.dirty:
+        set dirty_tag to " [MOD]"
+    define diag_tag: String as "OK"
+    if not st.report.ok:
+        define amb: Int as insp_count_severity(st.report, "AMBIGUITY")
+        define errs: Int as length of st.report.diagnostics
+        set diag_tag to text of errs + " ERR"
+        if amb > 0:
+            set diag_tag to diag_tag + "/" + text of amb + " AMB"
+    define pos_tag: String as "Ln " + text of (active.cursor_row + 1) + ", Col " + text of (active.cursor_col + 1)
+    define pane_tag: String as ui_inspector_tab_name(st.inspector_tab)
+    define left_txt: String as " " + name_part + dirty_tag + " | " + pos_tag + " | " + diag_tag + " | " + pane_tag
+    define msg_txt: String as ansi_sanitize(st.status_msg) + " "
+    define clean_left: String as ansi_sanitize(left_txt)
+    define gap: Int as cols - length of string clean_left - length of string msg_txt
+    if gap >= 1:
+        return ansi_sgr("7") + clean_left + ansi_repeat(" ", gap) + msg_txt + ansi_reset()
+    # Reserve space for status message so errors remain visible even with long paths.
+    define short_left: String as ansi_sanitize(" " + active.title + dirty_tag + " | " + diag_tag)
+    define short_gap: Int as cols - length of string short_left - length of string msg_txt
+    if short_gap >= 1:
+        return ansi_sgr("7") + short_left + ansi_repeat(" ", short_gap) + msg_txt + ansi_reset()
+    return ansi_sgr("7") + ansi_fit(msg_txt, cols) + ansi_reset()
+
+function ui_prompt_prefix(mode: String) -> String:
+    if mode == "prompt_open":
+        return "Open file: "
+    if mode == "prompt_save":
+        return "Save as: "
+    if mode == "prompt_memesh":
+        return "memesh> "
+    return ""
+
+function ui_prompt_visible_input(prompt_in: String, prefix_len: Int, cols: Int) -> String:
+    define clean: String as ansi_sanitize(prompt_in)
+    define avail: Int as cols - prefix_len
+    if avail < 1:
+        return ""
+    define n: Int as length of string clean
+    if n <= avail:
+        return clean
+    return slice clean from (n - avail) to n
+
+function ui_render_bottom_bar(st: TuiState, cols: Int) -> String:
+    if st.mode == "help":
+        return ansi_sgr("90") + ansi_fit("Help: Up/Down Scroll | Esc, Enter, F1, or q to close", cols) + ansi_reset()
+    if st.mode == "prompt_open" or st.mode == "prompt_save" or st.mode == "prompt_memesh":
+        define pref: String as ui_prompt_prefix(st.mode)
+        define vis_in: String as ui_prompt_visible_input(st.prompt_input, length of string pref, cols)
+        define color: String as "1;33"
+        if st.mode == "prompt_memesh":
+            set color to "1;32"
+        return ansi_sgr(color) + ansi_fit(pref + vis_in, cols) + ansi_reset()
+    define hints: String as "^S Save ^O Open ^N New ^T/F9 Tab ^P Pane ^F Canon ^R Run ^B Build ^E Sh ^G Memesh F1 Help ^Q Quit"
+    return ansi_sgr("90") + ansi_fit(hints, cols) + ansi_reset()
+
+function ui_render_frame(st: TuiState, raw_rows: Int, raw_cols: Int) -> String:
+    define rows: Int as ui_clamp_rows(raw_rows)
+    define cols: Int as ui_clamp_cols(raw_cols)
+    if rows < 8 or cols < 20:
+        return ansi_hide_cursor() + ansi_clear_screen() + ansi_move(1, 1) + ansi_fit("meme-tui: terminal too small", cols) + ansi_reset()
+
+    define active: EditBuffer as editor_active(st.editor)
+    define body_rows: Int as ui_editor_view_rows(rows)
+    define split_mode: Bool as ui_is_split(cols)
+    define left_w: Int as ui_left_width(cols)
+    define right_w: Int as 0
+    if split_mode:
+        set right_w to cols - left_w - 1
+    define code_w: Int as left_w - 6
+    if code_w < 1:
+        set code_w to 1
+
+    define buf: EditBuffer as buf_clamp_viewport(active, body_rows, code_w)
+    define insp_lines: List<String> as ui_inspector_lines(st)
+    define insp_len: Int as length of insp_lines
+    define insp_scroll: Int as st.inspector_scroll
+    if insp_scroll > insp_len - 1:
+        set insp_scroll to insp_len - 1
+    if insp_scroll < 0:
+        set insp_scroll to 0
+    define show_narrow_pane: Bool as (not split_mode) and (st.mode == "prompt_memesh" or st.narrow_pane)
+
+    define parts: List<String> as empty List<String>
+    append ansi_hide_cursor() to parts
+    # Row 1: Top file-tab bar
+    append ansi_move(1, 1) to parts
+    append ui_render_tab_bar(st, cols) to parts
+
+    if st.mode == "help":
+        define help_lines: List<String> as ui_render_help_lines()
+        define hlen: Int as length of help_lines
+        define hscroll: Int as st.help_scroll
+        if hscroll > hlen - body_rows:
+            set hscroll to hlen - body_rows
+        if hscroll < 0:
+            set hscroll to 0
+        for r from 0 to body_rows - 1:
+            define hidx: Int as hscroll + r
+            define hline: String as ""
+            if hidx < hlen:
+                set hline to help_lines[hidx]
+            append ansi_move(r + 2, 1) to parts
+            append ansi_fit(hline, cols) to parts
+    else if show_narrow_pane:
+        for r from 0 to body_rows - 1:
+            append ansi_move(r + 2, 1) to parts
+            if r == 0:
+                append ui_render_inspector_header(st.inspector_tab, cols) to parts
+            else:
+                append ui_render_inspector_row(insp_lines, insp_len, insp_scroll + (r - 1), st.inspector_tab, cols) to parts
+    else:
+        define n_lines: Int as length of buf.lines
+        for r from 0 to body_rows - 1:
+            define line_idx: Int as buf.scroll_row + r
+            define left_str: String as ""
+            if line_idx < n_lines:
+                define num_str: String as ansi_pad_left(text of (line_idx + 1), 4)
+                define gutter: String as " "
+                if insp_has_error_on_line(st.report, line_idx + 1):
+                    set gutter to ansi_sgr("1;31") + "!" + ansi_reset()
+                define hl: String as ansi_highlight_line(buf.lines[line_idx], buf.scroll_col, code_w)
+                set left_str to ansi_sgr("90") + num_str + ansi_reset() + gutter + " " + hl
+            else:
+                set left_str to ansi_sgr("90") + "   ~" + ansi_reset() + ansi_repeat(" ", left_w - 4)
+
+            append ansi_move(r + 2, 1) to parts
+            append left_str to parts
+            if split_mode:
+                append ansi_sgr("90") + "|" + ansi_reset() to parts
+                if r == 0:
+                    append ui_render_inspector_header(st.inspector_tab, right_w) to parts
+                else:
+                    append ui_render_inspector_row(insp_lines, insp_len, insp_scroll + (r - 1), st.inspector_tab, right_w) to parts
+
+    # Row rows - 1: Status bar
+    append ansi_move(rows - 1, 1) to parts
+    append ui_render_status_bar(st, cols) to parts
+    # Row rows: Prompt or keybinding hints
+    append ansi_move(rows, 1) to parts
+    append ui_render_bottom_bar(st, cols) to parts
+
+    # Position visible cursor
+    if st.mode == "prompt_open" or st.mode == "prompt_save" or st.mode == "prompt_memesh":
+        define pref: String as ui_prompt_prefix(st.mode)
+        define plen: Int as length of string pref
+        define vis_in: String as ui_prompt_visible_input(st.prompt_input, plen, cols)
+        define pcol: Int as plen + length of string vis_in + 1
+        if pcol > cols:
+            set pcol to cols
+        append ansi_move(rows, pcol) to parts
+        append ansi_show_cursor() to parts
+    else if st.mode == "edit" and not show_narrow_pane:
+        define cur_r: Int as 2 + (buf.cursor_row - buf.scroll_row)
+        define cur_vis: Int as buf_visual_col(buf_line_at(buf, buf.cursor_row), buf.cursor_col)
+        define cur_c: Int as 7 + (cur_vis - buf.scroll_col)
+        if cur_r >= 2 and cur_r <= rows - 2 and cur_c >= 7 and cur_c <= left_w:
+            append ansi_move(cur_r, cur_c) to parts
+            append ansi_show_cursor() to parts
+
+    return join parts with ""
