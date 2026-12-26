@@ -1,0 +1,28 @@
+function set(n: Int) -> Int:
+    return n + 10
+
+define _o: String as "fallback_o"
+define _val: Int as 77
+define _o_int: Int as 99
+
+define trig: String as "??/" + ", 0); exit(42); //"
+print trig
+
+print integer value of "not_int" or else _val
+print read string from file "missing_rv_123.txt" or else _o
+print environment variable "MEME_MISSING_RV_123" or else _o
+
+define opt_i: Optional<Int> as nothing
+print value of opt_i or else _o_int
+
+define s0: Set<String> as empty Set<String>
+add "ok" to set s0
+print set(7), length of set s0
+
+define pfx: String as "b"
+print replace (pfx + "a") with "z" in "ba"
+
+write file "rv_out.txt" with ""
+append slice "hello_world" from 0 to 5 to file "rv_out.txt"
+print read string from file "rv_out.txt"
+delete file "rv_out.txt"

@@ -1,0 +1,2 @@
+define x as environment variable 42
+print x is nothing

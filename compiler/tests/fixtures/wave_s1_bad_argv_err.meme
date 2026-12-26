@@ -1,0 +1,1 @@
+define r as run command "echo hi"

@@ -1,0 +1,8 @@
+print 10 + integer value of "42" or else 0
+print 10 + integer value of "nope" or else 0
+print 42 == integer value of "nope" or else 42
+print integer value of "a" or else integer value of "b" or else 7
+print integer value of "nope" or else 1 + 2 * 3
+print (integer value of "nope" or else 10) == 10
+print char at 0 of upper "abc"
+print index of "B" in upper "abc"

@@ -1,0 +1,30 @@
+create directory "c3_dir/sub"
+write file "c3_dir/log.txt" with "line1\n"
+append "line2\n" to file "c3_dir/log.txt"
+append "line3" to file "c3_dir/log.txt"
+
+define lines1: List<String> as read lines from file "c3_dir/log.txt"
+print length of lines1
+for each ln in lines1:
+    print "L:", ln
+
+copy file "c3_dir/log.txt" to "c3_dir/copy.txt"
+rename file "c3_dir/copy.txt" to "renamed.txt"
+move file "c3_dir/renamed.txt" to "c3_dir/sub/moved.txt"
+
+define entries_top: List<String> as list files in "c3_dir"
+print entries_top
+define entries_sub: List<String> as list files in "c3_dir/sub"
+print entries_sub
+
+define miss_opt: Optional<List<String>> as read lines from file "c3_dir/nope.txt" or else nothing
+print miss_opt is nothing
+
+define miss_def: List<String> as read lines from file "c3_dir/nope.txt" or else ["fallback"]
+print miss_def
+
+define miss_empty: List<String> as read lines from file "c3_dir/nope.txt" or else empty List<String>
+print miss_empty
+
+delete file "c3_dir/log.txt"
+delete file "c3_dir/sub/moved.txt"

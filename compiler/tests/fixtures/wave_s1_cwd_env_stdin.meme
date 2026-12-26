@@ -1,0 +1,55 @@
+# wave_s1_cwd_env_stdin.meme - Wave S1 cwd, env, and read line or else oracle fixture
+function lazy_skip() -> String:
+    print "LAZY_SKIP_ERROR"
+    return "should_not_run"
+
+function lazy_eof() -> String:
+    print "LAZY_EOF_CALLED"
+    return "eof_fallback"
+
+# 1. current directory, try change directory, change directory
+define orig_dir: String as current directory
+print length of string orig_dir > 0, orig_dir starts with "/"
+
+create directory "s1_sub"
+define bad_cd: Bool as try change directory "/nonexistent/wave_s1_missing_dir"
+define blank_cd: Bool as try change directory "   "
+define good_cd: Bool as try change directory "  s1_sub  "
+define sub_dir: String as current directory
+print bad_cd, blank_cd, good_cd, sub_dir != orig_dir, sub_dir ends with "/s1_sub"
+
+write file "cwd_probe.txt" with "cwd_ok"
+change directory orig_dir
+define restored_dir: String as current directory
+print restored_dir == orig_dir, file exists "s1_sub/cwd_probe.txt"
+
+# 2. set environment variable (+ var alias) + before/after + child process inheritance
+define env_before_opt: Optional<String> as environment variable "MEME_WAVE_S1_KEY"
+define env_before: String as environment variable "MEME_WAVE_S1_KEY" or else "unset"
+set environment variable "MEME_WAVE_S1_KEY" to "s1_val"
+set environment var "MEME_WAVE_S1_ALIAS" to "alias_ok"
+for i from 0 to 29:
+    set environment variable ("MEME_WAVE_S1_PAD_" + text of i) to ("pad_" + text of i)
+define env_after: String as environment variable "MEME_WAVE_S1_KEY" or else "unset"
+define env_alias: String as environment variable "MEME_WAVE_S1_ALIAS" or else "unset"
+define child_opt: Optional<ProcessResult> as run command ["/bin/sh", "-c", "printf '%s|%s' \"$MEME_WAVE_S1_KEY\" \"$MEME_WAVE_S1_ALIAS\""]
+define child_fb: ProcessResult as ProcessResult(exit_code=-1, stdout="", stderr="")
+define child_res: ProcessResult as value of child_opt or else child_fb
+print env_before_opt is nothing, env_before, env_after, env_alias, child_res.stdout
+
+# 3. read line or else: CRLF, blank line, no trailing newline, EOF, lazy default, chaining
+define l1: String as read line or else lazy_skip()
+define l2_opt: Optional<String> as read line or else nothing
+define l3: String as read line or else lazy_skip()
+define l4_opt: Optional<String> as read line or else nothing
+define l5: String as read line or else lazy_eof()
+define l6: String as read line or else environment variable "MEME_WAVE_S1_MISSING_CHAIN" or else "chained_ok"
+print "[" + l1 + "]"
+if l2_opt is not nothing:
+    print "l2_present", "[" + (value of l2_opt) + "]"
+else:
+    print "l2_nothing"
+print "[" + l3 + "]"
+print l4_opt is nothing
+print l5
+print l6

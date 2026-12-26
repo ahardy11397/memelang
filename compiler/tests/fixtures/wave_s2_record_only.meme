@@ -1,0 +1,21 @@
+# wave_s2_record_only.meme - Standalone TerminalSize & List<TerminalSize> without terminal size
+record PaneSpec:
+    id: Int
+    size: TerminalSize
+
+function make_size(r: Int, c: Int) -> TerminalSize:
+    return TerminalSize(rows=r, cols=c)
+
+define s1: TerminalSize as make_size(24, 80)
+define s2: TerminalSize as TerminalSize(rows=24, cols=80)
+define s3: TerminalSize as TerminalSize(rows=40, cols=120)
+define list sizes as [s1, s3]
+define opt_s: Optional<TerminalSize> as optional s1
+define empty_opt: Optional<TerminalSize> as nothing
+define pane: PaneSpec as PaneSpec(id=7, size=s1)
+
+print s1.rows, s1.cols, length of sizes, s1 == s2, s1 == s3
+print s1
+print opt_s is not nothing, empty_opt is nothing
+print (value of opt_s).cols, (empty_opt or else s3).rows
+print pane.id, pane.size.rows, pane.size.cols

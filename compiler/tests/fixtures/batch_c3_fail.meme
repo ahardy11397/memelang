@@ -1,0 +1,8 @@
+function guard_pos(n: Int) -> Int:
+    if n > 0:
+        return n * 2
+    else:
+        fail with "non-positive input"
+
+print guard_pos(5)
+print guard_pos(0)

@@ -1,0 +1,29 @@
+record Item:
+    label: String
+
+record Holder:
+    items: List<Map<String, Int>>
+
+# 1. Map literal UAF isolation (value-copy identifier values)
+define xs: List<Int> as [1, 2]
+define m: Map<String, List<Int>> as {"a": xs}
+append 3 to xs
+print xs
+print m["a"]
+
+# 2. Untyped [] defaults for non-Int lists
+define missing_s: List<String> as read json file "does_not_exist_c2.json" as List<String> or else []
+print missing_s
+define m2: Map<String, List<String>> as {"k": ["one"]}
+print m2["missing"] default []
+
+# 3. Complex Map-in-container and Map-of-Map-of-Record struct ordering
+define lm: List<Map<String, Int>> as [{"k": 5}]
+define h: Holder as Holder(items=lm)
+print h.items[0]["k"]
+
+define mm: Map<String, List<Map<String, Int>>> as {"row": [{"k": 9}]}
+print mm["row"][0]["k"]
+
+define mr: Map<String, Map<String, Item>> as {"g": {"it": Item(label="ok")}}
+print mr["g"]["it"].label

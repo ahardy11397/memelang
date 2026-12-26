@@ -1,0 +1,37 @@
+print "Hello" starts with "hello"
+print "Hello" starts with "He"
+print "Report.JSON" ends with ".json"
+print "Report.JSON " ends with ".json"
+print "Report.JSON" ends with ".txt"
+
+print upper "abc123"
+print lower "AbC123"
+print upper of "hi!"
+print lower of "HI!"
+
+print replace "foo" with "bar" in "foo baz foo"
+print replace "foo" in "foo baz foo" with "qux"
+print replace "x" with "--" in "axbxc"
+
+print is digit "7"
+print is digit "a"
+print is digit "12"
+print is upper "Z"
+print is upper "z"
+print is lower "m"
+print is lower "M"
+
+print number of "A"
+print number of "a"
+print character of 65
+print character of 97
+
+print replace "x" with "y" in "a" + "x"
+
+define number: Int as 5
+define upper: Int as 10
+define lower: Int as 2
+print number + upper + lower
+
+define replace: String as "x"
+print replace + "y"

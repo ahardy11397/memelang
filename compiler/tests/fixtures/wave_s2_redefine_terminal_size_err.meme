@@ -1,0 +1,3 @@
+record TerminalSize:
+    rows: Int
+    cols: Int

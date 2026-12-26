@@ -1,0 +1,78 @@
+# main.meme - CLI entry point for meme-transpiler-c
+use ast
+use stmt
+use checker
+use cgen
+
+function print_usage() -> Void:
+    print "Usage: transpile <file.meme> -o <out.c>"
+    print "       check <file.meme> [more.meme ...]"
+
+if argument count < 2:
+    call print_usage()
+    exit with code 1
+
+define cmd: String as argument 1
+
+if cmd == "check":
+    if argument count < 3:
+        call print_usage()
+        exit with code 1
+
+    define any_errors: Bool as false
+    define num_files: Int as argument count
+
+    for i from 2 to num_files - 1:
+        define file_path: String as argument i
+        define res: VerifyResult as verify_file(file_path)
+        define num_errs: Int as length of res.errors
+        if num_errs == 0:
+            define msg: String as file_path + ": OK (" + text of res.statements_checked + " statements checked)"
+            print msg
+        else:
+            set any_errors to true
+            for each err in res.errors:
+                define err_msg: String as file_path + ": line " + text of err.line + ": " + err.message
+                print err_msg
+
+    if any_errors:
+        exit with code 1
+    else:
+        exit with code 0
+
+else if cmd == "transpile":
+    if argument count < 3:
+        call print_usage()
+        exit with code 1
+
+    define file_path: String as ""
+    define out_path: String as ""
+    define num_args: Int as argument count
+
+    for i from 2 to num_args - 1:
+        define a: String as argument i
+        if a == "-o" and i + 1 < num_args:
+            set out_path to argument (i + 1)
+        else if (i == 2 or argument (i - 1) != "-o") and file_path == "":
+            set file_path to a
+
+    if file_path == "":
+        call print_usage()
+        exit with code 1
+
+    define t_res: TranspileResult as transpile_file_to_result(file_path)
+    if length of string t_res.error > 0:
+        define err_str: String as "transpile: " + t_res.error + " (line " + text of t_res.error_line + ")"
+        print err_str
+        exit with code 1
+
+    if out_path != "":
+        write file out_path with t_res.c_source
+    else:
+        print t_res.c_source
+
+    exit with code 0
+
+else:
+    call print_usage()
+    exit with code 1

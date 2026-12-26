@@ -1,0 +1,7 @@
+define first: Optional<String> as read line or else nothing
+print "before"
+define rc: Optional<Int> as run interactive ["cat"]
+define after_eof: Optional<String> as read line or else nothing
+print "first=" + (first or else "NONE")
+print rc or else -1
+print after_eof is nothing

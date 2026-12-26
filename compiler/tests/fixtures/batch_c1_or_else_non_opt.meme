@@ -1,0 +1,2 @@
+define x: Int as 10
+print x or else 0

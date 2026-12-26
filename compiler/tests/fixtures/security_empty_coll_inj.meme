@@ -1,0 +1,2 @@
+define xs: List<Int> as empty List<NotARecord>
+print length of xs

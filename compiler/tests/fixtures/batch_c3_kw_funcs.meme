@@ -1,0 +1,35 @@
+function add(a: Int, b: Int) -> Int:
+    return a + b
+
+function join(a: String, b: String) -> String:
+    return a + ":" + b
+
+function split(s: String) -> List<String>:
+    return [s, s]
+
+function empty(x: Int) -> Int:
+    return x - 1
+
+function filter(s: String) -> String:
+    return "[" + s + "]"
+
+function test(s: String) -> Void:
+    print "w:", s
+
+function sort(n: Int) -> Int:
+    return n * 2
+
+function set(n: Int) -> Int:
+    return n + 10
+
+print add(2, 3)
+print join("x", "y")
+print split("hi")
+print empty(5)
+print filter("ok")
+call test("done")
+print sort(9)
+print set(4)
+
+print format 3.14159 with 2 decimals
+print length of [10, 20, 30]

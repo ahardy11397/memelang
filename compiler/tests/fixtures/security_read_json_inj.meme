@@ -1,0 +1,2 @@
+define xs: List<Int> as read json file "a.json" as List<Int_inject> or else []
+print length of xs

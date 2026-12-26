@@ -1,0 +1,2 @@
+define m: Map<String, Int> as {"a": 1}
+print m["nope"]

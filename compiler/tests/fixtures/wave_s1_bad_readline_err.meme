@@ -1,0 +1,1 @@
+define s as read line or else 42

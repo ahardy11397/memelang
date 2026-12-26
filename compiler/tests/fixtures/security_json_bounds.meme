@@ -1,0 +1,33 @@
+record NumRec:
+    n: Int
+
+record FltRec:
+    x: Float
+
+write file "sec_pow263.json" with "{\"n\":9223372036854775808.0}"
+define a: Optional<NumRec> as read json record NumRec from file "sec_pow263.json" or else nothing
+assert a is nothing
+
+write file "sec_erange.json" with "{\"n\":99999999999999999999999}"
+define b: Optional<NumRec> as read json record NumRec from file "sec_erange.json" or else nothing
+assert b is nothing
+
+write file "sec_inf.json" with "{\"x\":1e999}"
+define c: Optional<FltRec> as read json record FltRec from file "sec_inf.json" or else nothing
+assert c is nothing
+
+define open_br: String as ""
+define close_br: String as ""
+for i from 1 to 600:
+    set open_br to open_br + "["
+    set close_br to close_br + "]"
+write file "sec_deep.json" with (open_br + "{\"n\":1}" + close_br)
+define d: Optional<NumRec> as read json record NumRec from file "sec_deep.json" or else nothing
+assert d is nothing
+
+write file "sec_ok.json" with "{\"n\":42}"
+define ok_rec: Optional<NumRec> as read json record NumRec from file "sec_ok.json" or else nothing
+assert ok_rec is not nothing
+assert (value of ok_rec).n == 42
+
+print "ok_json_bounds"

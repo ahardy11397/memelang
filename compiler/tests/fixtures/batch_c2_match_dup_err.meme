@@ -1,0 +1,6 @@
+define x: Int as 1
+match x:
+    when 1:
+        print "a"
+    when 1:
+        print "b"

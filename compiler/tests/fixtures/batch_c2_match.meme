@@ -1,0 +1,27 @@
+function check_num(n: Int, mode: String) -> String:
+    match n:
+        when -1:
+            match mode:
+                when "strict":
+                    return "neg-strict"
+                otherwise:
+                    return "neg-other"
+        when 0:
+            return "zero"
+        otherwise:
+            return "pos"
+
+function always_default(x: Int) -> Int:
+    define out: Int as 0
+    match x:
+        otherwise:
+            set out to x + 10
+    return out
+
+define match: Int as 42
+print match
+print check_num(-1, "strict")
+print check_num(-1, "loose")
+print check_num(0, "strict")
+print check_num(7, "strict")
+print always_default(5)

@@ -1,0 +1,2 @@
+define xs: List<Int> as [1, 2, 3]
+print xs contains 2

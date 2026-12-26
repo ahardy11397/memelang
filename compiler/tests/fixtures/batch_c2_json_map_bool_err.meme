@@ -1,0 +1,6 @@
+record BadJsonMap:
+    flags: Map<Bool, String>
+
+define bm: Map<Bool, String> as {true: "yes"}
+define r: BadJsonMap as BadJsonMap(flags=bm)
+write r as json to file "bad_map_bool.json"

@@ -1,0 +1,37 @@
+function boom() -> Int:
+    print "BOOM"
+    return -999
+
+print integer value of " 42 "
+print integer value of "-17"
+print integer of "7"
+print integer value of "42" or else boom()
+print integer value of "nope" or else 99
+
+define cents: Int as 125
+define dollars: Float as float of cents
+print format dollars / 100.0 with 2 decimals
+print format (float of 7) / 2.0 with 2 decimals
+
+define a: Int as 10
+subtract 3 from a
+print a
+multiply a by 4
+print a
+divide a by 3
+print a
+
+define neg: Int as -7
+divide neg by 2
+print neg
+
+define f: Float as 7.0
+subtract 1.5 from f
+multiply f by 2.0
+divide f by 2.0
+print format f with 2 decimals
+
+define integer: Int as 3
+define float: Float as 1.5
+print integer
+print format float with 1 decimals

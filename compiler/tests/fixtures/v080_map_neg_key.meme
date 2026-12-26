@@ -1,0 +1,4 @@
+define m: Map<Int, String> as empty Map<Int, String>
+set m[-1] to "neg_one"
+set m[0] to "zero"
+print m[-1], m[0]

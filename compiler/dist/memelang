@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# memelang — the Memelang compiler driver.
+# The compiler binary itself (memelang-compiler) is compiled Memelang:
+# a Memelang-authored transpiler, transpiled to C by itself, then cc'd.
+set -euo pipefail
+
+DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+CC="${MEMELANG_CC:-${CC:-cc}}"
+COMPILER="$DIR/memelang-compiler"
+tmp=""
+
+cleanup() { [ -n "$tmp" ] && rm -rf "$tmp"; }
+die() { echo "memelang: $*" >&2; exit 1; }
+[ -x "$COMPILER" ] || die "memelang-compiler not found next to this script"
+trap cleanup EXIT INT TERM
+
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+
+compile_to_binary() {
+  local src="$1" out="$2"
+  [ -f "$src" ] || die "no such file: $src"
+  [ -n "$tmp" ] || tmp="$(mktemp -d)"
+  "$COMPILER" transpile "$src" -o "$tmp/prog.c"
+  local -a cflags ldflags
+  set -f
+  read -r -a cflags <<< "${MEMELANG_CFLAGS:--std=c11 -O2}"
+  read -r -a ldflags <<< "${MEMELANG_LDFLAGS:--lm}"
+  set +f
+  "$CC" "${cflags[@]}" "$tmp/prog.c" -o "$out" "${ldflags[@]}"
+}
+
+case "$cmd" in
+  check)
+    [ $# -ge 1 ] || die "usage: memelang check <prog.meme> [more.meme ...]"
+    exec "$COMPILER" check "$@"
+    ;;
+  transpile)
+    [ $# -ge 1 ] || die "usage: memelang transpile <prog.meme> -o <out.c>"
+    exec "$COMPILER" transpile "$@"
+    ;;
+  build)
+    src="" out=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -o) [ $# -ge 2 ] || die "usage: memelang build <prog.meme> [-o out]"; out="$2"; shift 2 ;;
+        -*) die "unknown option: $1" ;;
+        *) src="$1"; shift ;;
+      esac
+    done
+    [ -n "$src" ] || die "usage: memelang build <prog.meme> [-o out]"
+    out="${out:-${src%.*}}"
+    compile_to_binary "$src" "$out"
+    echo "built $out"
+    ;;
+  run)
+    [ $# -ge 1 ] || die "usage: memelang run <prog.meme> [args...]"
+    src="$1"; shift
+    tmp="$(mktemp -d)"
+    compile_to_binary "$src" "$tmp/prog" > /dev/null
+    rc=0
+    "$tmp/prog" "$@" || rc=$?
+    exit "$rc"
+    ;;
+  *)
+    echo "memelang — natural-language programming, compiled natively"
+    echo "  (the compiler binary is compiled Memelang: it transpiled itself to C)"
+    echo
+    echo "usage:"
+    echo "  memelang run <prog.meme> [args...]      compile & run (args + stdin forwarded)"
+    echo "  memelang build <prog.meme> [-o out]     compile to a native executable"
+    echo "  memelang transpile <prog.meme> -o out.c emit C11 only"
+    echo "  memelang check <prog.meme> [...]        type-check only"
+    echo
+    echo "requires: any C compiler as \$CC (default: cc)"
+    ;;
+esac

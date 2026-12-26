@@ -1,0 +1,51 @@
+# 01_unit_test.meme - Transpiler unit and error-refusal tests
+use ../../ast
+use ../../lexer
+use ../../expr
+use ../../stmt
+use ../../checker
+use ../../cgen
+
+test transpiler_unit_and_refusal:
+    create directory "tests/tmp"
+
+    # 1. Determinism and structural checks on simple program
+    define prog1: String as "print \"hello world\"\n"
+    write file "tests/tmp/prog1.meme" with prog1
+    define res1: TranspileResult as transpile_file_to_result("tests/tmp/prog1.meme")
+    assert length of string res1.error == 0
+    assert length of string res1.c_source > 0
+    assert res1.c_source contains "int main(int meme_argc, char** meme_argv) {"
+    assert res1.c_source contains "printf(\"%s\\n\", _meme_fmt_string(\"hello world\"));"
+
+    # Transpile again -> identical output (determinism)
+    define res1_again: TranspileResult as transpile_file_to_result("tests/tmp/prog1.meme")
+    assert res1.c_source == res1_again.c_source
+
+    # 2. Arithmetic, functions, and loop constructs
+    define prog2: String as "function add_nums(a: Int, b: Int) -> Int:\n    return a + b\n\ndefine list nums as [1, 2, 3]\nfor each x in nums:\n    print add_nums(x, 10)\n"
+    write file "tests/tmp/prog2.meme" with prog2
+    define res2: TranspileResult as transpile_file_to_result("tests/tmp/prog2.meme")
+    assert length of string res2.error == 0
+    assert res2.c_source contains "static int64_t add_nums(int64_t a, int64_t b) {"
+    assert res2.c_source contains "return (a + b);"
+    assert res2.c_source contains "for (int64_t _meme_idx = 0; _meme_idx < _meme_col.len; ++_meme_idx) {"
+
+    # 3. Type-error program refusal
+    define err_prog: String as "define x: Int as \"not an int\"\n"
+    write file "tests/tmp/err_prog.meme" with err_prog
+    define err_res: TranspileResult as transpile_file_to_result("tests/tmp/err_prog.meme")
+    assert length of string err_res.error > 0
+
+    # 4. Out-of-scope construct (absolute use) refusal
+    define rel_prog: String as "use /outside_module\n"
+    write file "tests/tmp/rel_prog.meme" with rel_prog
+    define rel_res: TranspileResult as transpile_file_to_result("tests/tmp/rel_prog.meme")
+    assert length of string rel_res.error > 0
+    assert rel_res.error == "construct 'absolute use' is outside the transpiler subset"
+
+    # Clean up fixtures in tests/tmp
+    delete file "tests/tmp/prog1.meme"
+    delete file "tests/tmp/prog2.meme"
+    delete file "tests/tmp/err_prog.meme"
+    delete file "tests/tmp/rel_prog.meme"

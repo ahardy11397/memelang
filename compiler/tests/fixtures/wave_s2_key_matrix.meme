@@ -1,0 +1,6 @@
+# wave_s2_key_matrix.meme - Reads decoded keys until nothing and prints each
+while true:
+    define k: Optional<String> as read key within 100 milliseconds
+    if k is nothing:
+        break
+    print value of k

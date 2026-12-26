@@ -1,0 +1,1 @@
+define k: Optional<String> as read key within "fast" milliseconds

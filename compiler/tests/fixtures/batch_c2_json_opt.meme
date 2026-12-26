@@ -1,0 +1,40 @@
+record Entry:
+    id: Int
+    score: Float
+    active: Bool
+    tags: List<String>
+
+write file "c2_ints.json" with "[10, 20, 30]"
+write file "c2_floats.json" with "[1.5, 2.25]"
+write file "c2_strs.json" with "[\"x\", \"y\"]"
+write file "c2_bools.json" with "[true, false]"
+
+define ints_opt: Optional<List<Int>> as read json file "c2_ints.json" as List<Int> or else nothing
+if ints_opt is not nothing:
+    print "ints:", value of ints_opt
+
+define miss_ints: List<Int> as read json file "c2_missing.json" as List<Int> or else [99, 100]
+print "miss_ints:", miss_ints
+
+define floats_opt: Optional<List<Float>> as read json file "c2_floats.json" as List<Float> or else nothing
+if floats_opt is not nothing:
+    print "floats:", value of floats_opt
+
+define strs_opt: Optional<List<String>> as read json file "c2_strs.json" as List<String> or else nothing
+if strs_opt is not nothing:
+    print "strs:", value of strs_opt
+
+define bools_opt: Optional<List<Bool>> as read json file "c2_bools.json" as List<Bool> or else nothing
+if bools_opt is not nothing:
+    print "bools:", value of bools_opt
+
+define entries: List<Entry> as [Entry(id=1, score=2.5, active=true, tags=["a"]), Entry(id=2, score=3.5, active=false, tags=["b"])]
+write entries as json to file "c2_entries.json"
+define raw: String as read string from file "c2_entries.json"
+print raw
+
+delete file "c2_ints.json"
+delete file "c2_floats.json"
+delete file "c2_strs.json"
+delete file "c2_bools.json"
+delete file "c2_entries.json"

@@ -1,0 +1,34 @@
+record Player:
+    name: String
+    score: Int
+
+define nums: List<Int> as [5, 1, 9, 3, 7]
+sort nums
+print nums
+sort nums descending
+print nums
+
+define flts: List<Float> as [3.5, 1.2, 2.8]
+sort flts ascending
+print flts
+sort flts descending
+print flts
+
+define words: List<String> as ["pear", "apple", "fig"]
+sort words ascending
+print words
+sort words descending
+print words
+
+define vals: List<Int> as [4, 12, 8, 25, 15]
+filter vals where item >= 10
+print vals
+
+define other: List<Int> as [1, 20, 5, 30]
+filter other where x > 10
+print other
+
+define players: List<Player> as [Player(name="Ada", score=95), Player(name="Bob", score=40), Player(name="Cy", score=88)]
+filter players where p.score >= 80
+for each pl in players:
+    print pl.name, pl.score

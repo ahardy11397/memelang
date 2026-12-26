@@ -1,0 +1,3 @@
+define xs: List<Int> as [10, 20, 30]
+define idx: Int as 0 - 1
+print xs[idx]

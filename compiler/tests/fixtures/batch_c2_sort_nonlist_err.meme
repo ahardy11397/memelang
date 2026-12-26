@@ -1,0 +1,2 @@
+define x: Int as 5
+sort x ascending

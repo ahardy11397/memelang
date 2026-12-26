@@ -1,0 +1,1 @@
+define rc as run interactive 42

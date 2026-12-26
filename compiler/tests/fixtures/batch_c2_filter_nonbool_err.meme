@@ -1,0 +1,2 @@
+define xs: List<Int> as [1, 2, 3]
+filter xs where item + 1

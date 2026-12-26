@@ -1,0 +1,55 @@
+# wave_s1_process.meme - Wave S1 subprocess execution oracle fixture
+record JobInfo:
+    label: String
+    result: ProcessResult
+
+define fb: ProcessResult as ProcessResult(exit_code=-1, stdout="", stderr="")
+
+# 1. stdout, stderr, CRLF preservation, exit code 0 and non-zero
+define r_ok_opt: Optional<ProcessResult> as run command ["/bin/sh", "-c", "printf 'line1\\r\\nline2\\n' && printf 'err_msg\\n' >&2"]
+define r_fail_opt: Optional<ProcessResult> as run command ["/bin/sh", "-c", "printf 'partial_out' && printf 'boom_err\\r\\n' >&2 && exit 7"]
+define r_ok: ProcessResult as value of r_ok_opt or else fb
+define r_fail: ProcessResult as value of r_fail_opt or else fb
+print r_ok.exit_code, sha256 of r_ok.stdout, sha256 of r_ok.stderr
+print r_fail.exit_code, "[" + r_fail.stdout + "]", sha256 of r_fail.stderr
+
+# 2. Shell metacharacter immunity (no shell expansion)
+define payload: String as "; echo PWNED $(id) && touch pwned_s1.txt | cat `id`"
+define r_meta_opt: Optional<ProcessResult> as run command ["printf", "%s", payload]
+define r_meta: ProcessResult as r_meta_opt or else fb
+print r_meta.exit_code, r_meta.stdout == payload, file exists "pwned_s1.txt"
+
+# 3. >128 KB interleaved pipe stress on stdout & stderr
+define awk_prog: String as "BEGIN { s=\"\"; e=\"\"; for (i=0; i<64; i++) { s = s \"O\"; e = e \"E\"; } for (j=0; j<2500; j++) { printf \"%04d%s\\n\", j, s; printf \"%04d%s\\n\", j, e > \"/dev/stderr\"; } }"
+define r_big_opt: Optional<ProcessResult> as run command ["awk", awk_prog]
+define r_big: ProcessResult as value of r_big_opt or else fb
+print r_big.exit_code, length of string r_big.stdout, length of string r_big.stderr
+print sha256 of r_big.stdout, sha256 of r_big.stderr
+
+# 4. Signal exit code 143 (SIGTERM)
+define r_sig_opt: Optional<ProcessResult> as run command ["/bin/sh", "-c", "kill -TERM $$"]
+define r_sig: ProcessResult as value of r_sig_opt or else fb
+print r_sig.exit_code
+
+# 5. Missing binary, empty argv, empty argv[0] -> nothing
+define r_miss: Optional<ProcessResult> as run command ["/nonexistent/wave_s1_missing_bin"]
+define empty_argv: List<String> as empty List<String>
+define r_empty: Optional<ProcessResult> as run command empty_argv
+define r_empty0: Optional<ProcessResult> as run command [""]
+print r_miss is nothing, r_empty is nothing, r_empty0 is nothing
+
+# 6. User record containing ProcessResult
+define job: JobInfo as JobInfo(label="build", result=r_ok)
+print job.label, job.result.exit_code, sha256 of job.result.stdout
+
+# 7. run interactive exit codes & missing/empty/signal
+define i_true: Optional<Int> as run interactive ["true"]
+define i_false: Optional<Int> as run interactive ["false"]
+define i_miss: Optional<Int> as run interactive ["/nonexistent/wave_s1_missing_bin"]
+define i_empty: Optional<Int> as run interactive empty_argv
+define i_empty0: Optional<Int> as run interactive [""]
+define i_sig: Optional<Int> as run interactive ["/bin/sh", "-c", "kill -TERM $$"]
+print i_true is not nothing, i_true or else -1
+print i_false is not nothing, i_false or else -1
+print i_miss is nothing, i_empty is nothing, i_empty0 is nothing
+print i_sig is not nothing, i_sig or else -1

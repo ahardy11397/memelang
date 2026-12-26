@@ -1,0 +1,82 @@
+# 02_oracle_structural_test.meme - Structural verification of real programs
+use ../../ast
+use ../../lexer
+use ../../expr
+use ../../stmt
+use ../../checker
+use ../../cgen
+
+test oracle_structural_examples:
+    create directory "tests/tmp"
+
+    # 1. Hello World
+    define s_hello: String as read string from file "/mnt/ssd/projects/meme/examples/hello.meme"
+    write file "tests/tmp/hello.meme" with s_hello
+    define r_hello: TranspileResult as transpile_file_to_result("tests/tmp/hello.meme")
+    assert length of string r_hello.error == 0
+    assert r_hello.c_source contains "int main(int meme_argc, char** meme_argv) {"
+    assert r_hello.c_source contains "printf(\"%s\\n\", _meme_fmt_string(\"Hello, World!\"));"
+
+    # 2. FizzBuzz
+    define s_fb: String as read string from file "/mnt/ssd/projects/meme/examples/fizzbuzz.meme"
+    write file "tests/tmp/fizzbuzz.meme" with s_fb
+    define r_fb: TranspileResult as transpile_file_to_result("tests/tmp/fizzbuzz.meme")
+    assert length of string r_fb.error == 0
+    assert r_fb.c_source contains "static bool is_divisible(int64_t n, int64_t d) {"
+    assert r_fb.c_source contains "for (int64_t i = _start; i <= _end; ++i) {"
+
+    # 3. 538 Recursive Optional Record
+    define s_538: String as read string from file "/mnt/ssd/projects/meme/examples/advanced/538_recursive_optional.meme"
+    write file "tests/tmp/538_recursive_optional.meme" with s_538
+    define r_538: TranspileResult as transpile_file_to_result("tests/tmp/538_recursive_optional.meme")
+    assert length of string r_538.error == 0
+    assert r_538.c_source contains "typedef struct Node Node;"
+    assert r_538.c_source contains "struct Node {"
+    assert r_538.c_source contains "static int64_t count_nodes(Node n) {"
+    assert r_538.c_source contains "static const char* root_name(Node n) {"
+
+    # 4. 512 CLI Argument Router
+    define s_512: String as read string from file "/mnt/ssd/projects/meme/examples/advanced/512_cli_argument_router.meme"
+    write file "tests/tmp/512_cli_argument_router.meme" with s_512
+    define r_512: TranspileResult as transpile_file_to_result("tests/tmp/512_cli_argument_router.meme")
+    assert length of string r_512.error == 0
+    assert r_512.c_source contains "struct CliInvocation {"
+    assert r_512.c_source contains "static CliInvocation parse_cli(int64_t argc) {"
+    assert r_512.c_source contains "_meme_argc"
+    assert r_512.c_source contains "_meme_arg_at(0LL)"
+
+    # 5. 539 JSON Record Collections
+    define s_539: String as read string from file "/mnt/ssd/projects/meme/examples/advanced/539_json_record_collections.meme"
+    write file "tests/tmp/539_json_record_collections.meme" with s_539
+    define r_539: TranspileResult as transpile_file_to_result("tests/tmp/539_json_record_collections.meme")
+    assert length of string r_539.error == 0
+    assert r_539.c_source contains "struct ConfigProfile {"
+    assert r_539.c_source contains "_meme_serialize_json_record_ConfigProfile"
+    assert r_539.c_source contains "_meme_read_json_record_ConfigProfile"
+
+    # 6. 540 JSON Nested Records
+    define s_540: String as read string from file "/mnt/ssd/projects/meme/examples/advanced/540_json_nested_records.meme"
+    write file "tests/tmp/540_json_nested_records.meme" with s_540
+    define r_540: TranspileResult as transpile_file_to_result("tests/tmp/540_json_nested_records.meme")
+    assert length of string r_540.error == 0
+    assert r_540.c_source contains "struct Item {"
+    assert r_540.c_source contains "struct Order {"
+    assert r_540.c_source contains "_meme_serialize_json_record_Order"
+    assert r_540.c_source contains "_meme_read_json_record_Order"
+
+    # 7. 541 SHA256
+    define s_541: String as read string from file "/mnt/ssd/projects/meme/projects/meme-parser/examples/541_sha256.meme"
+    write file "tests/tmp/541_sha256.meme" with s_541
+    define r_541: TranspileResult as transpile_file_to_result("tests/tmp/541_sha256.meme")
+    assert length of string r_541.error == 0
+    assert r_541.c_source contains "_meme_sha256(\"\")"
+    assert r_541.c_source contains "_meme_sha256(\"abc\")"
+
+    # Clean up fixtures in tests/tmp
+    delete file "tests/tmp/hello.meme"
+    delete file "tests/tmp/fizzbuzz.meme"
+    delete file "tests/tmp/538_recursive_optional.meme"
+    delete file "tests/tmp/512_cli_argument_router.meme"
+    delete file "tests/tmp/539_json_record_collections.meme"
+    delete file "tests/tmp/540_json_nested_records.meme"
+    delete file "tests/tmp/541_sha256.meme"

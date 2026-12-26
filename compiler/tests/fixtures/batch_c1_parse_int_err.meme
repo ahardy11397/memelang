@@ -1,0 +1,2 @@
+define bad: Int as integer value of "not_a_number"
+print bad

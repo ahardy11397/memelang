@@ -1,0 +1,5 @@
+define x: Int as 1
+define y: Int as 2
+match x:
+    when y:
+        print "bad"

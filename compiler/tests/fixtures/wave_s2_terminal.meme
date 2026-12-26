@@ -1,0 +1,43 @@
+# wave_s2_terminal.meme - All 7 Wave S2 constructs and TerminalSize fields (piped deterministic)
+define enter: Int as 1
+define sleep: Int as 2
+print "nonreserved:", enter, sleep
+
+define tty: Bool as is terminal
+print "is terminal:", tty
+
+define sz_opt: Optional<TerminalSize> as terminal size
+print "sz present:", sz_opt is not nothing
+define fallback: TerminalSize as TerminalSize(rows=24, cols=80)
+define sz: TerminalSize as sz_opt or else fallback
+print "rows:", sz.rows, "cols:", sz.cols
+
+enter raw mode
+enter raw mode
+exit raw mode
+exit raw mode
+print "raw ok:", true
+
+print without newline "progress:", 1
+print without newline " "
+print without newline "of", 2
+print ""
+
+define esc: String as character of 27
+define ansi: String as esc + "[0m"
+if tty:
+    print without newline ansi
+print "ansi len:", length of string ansi
+
+sleep 0 milliseconds
+sleep -5 milliseconds
+sleep 1 milliseconds
+print "sleep ok:", true
+
+define k1: String as read key or else "none"
+define k2: String as read key within 50 milliseconds or else "none"
+define dt: Int as 5
+define k3: Optional<String> as read key within dt + 5 milliseconds
+print "k1:", k1
+print "k2:", k2
+print "k3 present:", k3 is not nothing

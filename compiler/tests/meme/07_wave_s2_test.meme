@@ -1,0 +1,85 @@
+# 07_wave_s2_test.meme - Wave S2 terminal, key input, non-newline output, and timing tests
+use ../../ast
+use ../../lexer
+use ../../expr
+use ../../stmt
+use ../../checker
+use ../../cgen
+
+test wave_s2_codegen_and_refusals:
+    create directory "tests/tmp"
+
+    # 1. Non-S2 program must not pull in termios/ioctl/poll or terminal helpers
+    define s_plain: String as "print \"plain\"\n"
+    write file "tests/tmp/wave_s2_plain.meme" with s_plain
+    define r_plain: TranspileResult as transpile_file_to_result("tests/tmp/wave_s2_plain.meme")
+    assert length of string r_plain.error == 0
+    assert not (r_plain.c_source contains "<termios.h>")
+    assert not (r_plain.c_source contains "<sys/ioctl.h>")
+    assert not (r_plain.c_source contains "<poll.h>")
+    assert not (r_plain.c_source contains "_meme_read_key")
+    assert not (r_plain.c_source contains "_meme_terminal_size")
+    assert not (r_plain.c_source contains "_meme_enter_raw_mode")
+    assert not (r_plain.c_source contains "_meme_sleep_ms")
+    assert not (r_plain.c_source contains "struct TerminalSize")
+
+    # 2. Full Wave S2 program emits expected headers, struct, and helpers
+    define s_full: String as "define enter: Int as 1\ndefine sleep: Int as 2\nprint enter, sleep\ndefine tty: Bool as is terminal\ndefine sz_opt: Optional<TerminalSize> as terminal size\ndefine sz: TerminalSize as sz_opt or else TerminalSize(rows=24, cols=80)\nprint tty, sz.rows, sz.cols\nenter raw mode\nexit raw mode\nprint without newline \"a\", 1\nsleep 0 milliseconds\nsleep 1 milliseconds\ndefine k1: String as read key or else \"none\"\ndefine k2: String as read key within 50 milliseconds or else \"none\"\nprint k1, k2\n"
+    write file "tests/tmp/wave_s2_full.meme" with s_full
+    define r_full: TranspileResult as transpile_file_to_result("tests/tmp/wave_s2_full.meme")
+    assert length of string r_full.error == 0
+    assert r_full.c_source contains "#include <termios.h>"
+    assert r_full.c_source contains "#include <sys/ioctl.h>"
+    assert r_full.c_source contains "#include <poll.h>"
+    assert not (r_full.c_source contains "#include <sys/wait.h>")
+    assert r_full.c_source contains "struct TerminalSize {"
+    assert r_full.c_source contains "meme_opt_TerminalSize"
+    assert r_full.c_source contains "atexit(_meme_exit_raw_mode);"
+    assert r_full.c_source contains "isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)"
+    assert r_full.c_source contains "TIOCGWINSZ"
+    assert r_full.c_source contains "_meme_read_key("
+    assert r_full.c_source contains "fflush(stdout);"
+    assert r_full.c_source contains "_meme_sleep_ms("
+
+    # 3. Record-only TerminalSize does not pull in termios/poll/raw mode helpers
+    define s_rec: String as "define s1: TerminalSize as TerminalSize(rows=24, cols=80)\ndefine list sizes as [s1]\nprint s1.rows, s1.cols, length of sizes\n"
+    write file "tests/tmp/wave_s2_rec.meme" with s_rec
+    define r_rec: TranspileResult as transpile_file_to_result("tests/tmp/wave_s2_rec.meme")
+    assert length of string r_rec.error == 0
+    assert r_rec.c_source contains "struct TerminalSize {"
+    assert not (r_rec.c_source contains "struct ProcessResult {")
+    assert not (r_rec.c_source contains "<termios.h>")
+    assert not (r_rec.c_source contains "<poll.h>")
+    assert not (r_rec.c_source contains "_meme_terminal_size")
+
+    # 4. Negative static checks
+    write file "tests/tmp/wave_s2_redef.meme" with "record TerminalSize:\n    rows: Int\n    cols: Int\n"
+    define r_redef: TranspileResult as transpile_file_to_result("tests/tmp/wave_s2_redef.meme")
+    assert r_redef.error == "cannot redefine built-in record TerminalSize"
+
+    write file "tests/tmp/wave_s2_tmo.meme" with "define k: Optional<String> as read key within \"fast\" milliseconds\n"
+    define r_tmo: TranspileResult as transpile_file_to_result("tests/tmp/wave_s2_tmo.meme")
+    assert r_tmo.error == "`read_key` timeout must be Int"
+
+    write file "tests/tmp/wave_s2_slp.meme" with "sleep \"slow\" milliseconds\n"
+    define r_slp: TranspileResult as transpile_file_to_result("tests/tmp/wave_s2_slp.meme")
+    assert r_slp.error == "`sleep_ms` duration must be Int"
+
+    write file "tests/tmp/wave_s2_bare.meme" with "print without newline\n"
+    define r_bare: TranspileResult as transpile_file_to_result("tests/tmp/wave_s2_bare.meme")
+    assert r_bare.error == "`print without newline` requires at least one expression"
+
+    # 5. Void function call inside print without newline is rejected
+    define s_void: String as "function noop() -> Void:\n    print \"x\"\n\nprint without newline noop()\n"
+    write file "tests/tmp/wave_s2_void.meme" with s_void
+    define r_void: TranspileResult as transpile_file_to_result("tests/tmp/wave_s2_void.meme")
+    assert length of string r_void.error > 0
+
+    delete file "tests/tmp/wave_s2_plain.meme"
+    delete file "tests/tmp/wave_s2_full.meme"
+    delete file "tests/tmp/wave_s2_rec.meme"
+    delete file "tests/tmp/wave_s2_redef.meme"
+    delete file "tests/tmp/wave_s2_tmo.meme"
+    delete file "tests/tmp/wave_s2_slp.meme"
+    delete file "tests/tmp/wave_s2_bare.meme"
+    delete file "tests/tmp/wave_s2_void.meme"

@@ -1,0 +1,21 @@
+# wave_s1_record_only.meme - Standalone ProcessResult & List<ProcessResult> without run command
+record BatchSummary:
+    ok_count: Int
+    first_result: ProcessResult
+
+function make_res(code: Int, out: String, err: String) -> ProcessResult:
+    return ProcessResult(exit_code=code, stdout=out, stderr=err)
+
+define r1: ProcessResult as make_res(0, "hello", "")
+define r2: ProcessResult as ProcessResult(exit_code=0, stdout="hello", stderr="")
+define r3: ProcessResult as ProcessResult(exit_code=2, stdout="", stderr="oops")
+define list results as [r1, r3]
+define opt_r: Optional<ProcessResult> as optional r1
+define empty_opt: Optional<ProcessResult> as nothing
+define batch: BatchSummary as BatchSummary(ok_count=1, first_result=r1)
+
+print r1.exit_code, r1.stdout, length of results, r1 == r2, r1 == r3
+print r1
+print opt_r is not nothing, empty_opt is nothing
+print (value of opt_r).stdout, (empty_opt or else r3).stderr
+print batch.ok_count, batch.first_result.stdout

@@ -1,0 +1,27 @@
+record Tag:
+    name: String
+
+record Post:
+    title: String
+    note: Optional<String>
+    tags: Set<Tag>
+
+define om1: Optional<Map<String, Int>> as optional {"x": 1, "y": 2}
+define om2: Optional<Map<String, Int>> as optional {"y": 2, "x": 1}
+print om1 == om2
+
+define os1: Optional<Set<Int>> as optional empty Set<Int>
+define os2: Optional<Set<Int>> as nothing
+print os1 == os2
+
+define ts1: Set<Tag> as empty Set<Tag>
+add Tag(name="alpha") to ts1
+define p1: Post as Post(title="hello", note=optional "world", tags=ts1)
+write p1 as json to file "post1_review.json"
+print read string from file "post1_review.json"
+
+define ts2: Set<Tag> as empty Set<Tag>
+add Tag(name="beta") to ts2
+define p2: Post as Post(title="empty_note", note=nothing, tags=ts2)
+write p2 as json to file "post2_review.json"
+print read string from file "post2_review.json"

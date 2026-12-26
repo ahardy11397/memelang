@@ -1,0 +1,5 @@
+use ../lib
+
+define pt: Point as Point(x=17, y=25)
+define sum: Int as add_coords(pt)
+print "Parent relative result:", sum

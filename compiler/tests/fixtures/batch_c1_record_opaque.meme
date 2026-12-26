@@ -1,0 +1,3 @@
+record BadRec:
+    bad field syntax here
+print 1

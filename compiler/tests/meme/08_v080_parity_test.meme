@@ -1,0 +1,81 @@
+# 08_v080_parity_test.meme - Set literals, explicit //, and negative literal index rejection
+use ../../ast
+use ../../lexer
+use ../../expr
+use ../../stmt
+use ../../checker
+use ../../cgen
+
+test v080_set_literals_int_div_and_neg_index:
+    create directory "tests/tmp"
+
+    # 1. Set literals and explicit // emit expected C helpers and compile cleanly
+    define s_ok: String as "record Point:\n    x: Int\n    y: Int\ndefine nums: Set<Int> as {5, 1, 5, 3}\ndefine words: Set<String> as {\"pear\", \"apple\", \"pear\"}\ndefine pts: Set<Point> as {Point(x=2, y=1), Point(x=1, y=2), Point(x=2, y=1)}\nprint length of set nums, nums contains 3, length of set words, length of set pts\nprint {1, 2} == {2, 1}, {1, 2} != {1, 3}\nprint 7 // 2, -7 // 2, 7 // -2, -7 // -2\n"
+    write file "tests/tmp/v080_ok.meme" with s_ok
+    define r_ok: TranspileResult as transpile_file_to_result("tests/tmp/v080_ok.meme")
+    assert length of string r_ok.error == 0
+    assert r_ok.c_source contains "_meme_set_Int_literal("
+    assert r_ok.c_source contains "_meme_set_String_literal("
+    assert r_ok.c_source contains "_meme_set_Point_literal("
+    assert r_ok.c_source contains "_meme_int_div("
+
+    # 2. Map<Int, String> with negative literal key MUST remain valid
+    define s_map_neg: String as "define m: Map<Int, String> as empty Map<Int, String>\nset m[-1] to \"neg\"\nprint m[-1]\n"
+    write file "tests/tmp/v080_map_neg.meme" with s_map_neg
+    define r_map_neg: TranspileResult as transpile_file_to_result("tests/tmp/v080_map_neg.meme")
+    assert length of string r_map_neg.error == 0
+
+    # 3. Invalid set literals and // rejected
+    write file "tests/tmp/v080_empty.meme" with "define s: Set<Int> as {}\n"
+    define r_empty: TranspileResult as transpile_file_to_result("tests/tmp/v080_empty.meme")
+    assert length of string r_empty.error > 0
+
+    write file "tests/tmp/v080_mix.meme" with "define s: Set<Int> as {1, \"bad\"}\n"
+    define r_mix: TranspileResult as transpile_file_to_result("tests/tmp/v080_mix.meme")
+    assert r_mix.error contains "Set literal element type mismatch"
+
+    write file "tests/tmp/v080_div_f.meme" with "print 7.0 // 2.0\n"
+    define r_div_f: TranspileResult as transpile_file_to_result("tests/tmp/v080_div_f.meme")
+    assert r_div_f.error contains "incompatible operand types for //"
+
+    write file "tests/tmp/v080_div_z.meme" with "print 7 // 0\n"
+    define r_div_z: TranspileResult as transpile_file_to_result("tests/tmp/v080_div_z.meme")
+    assert r_div_z.error contains "literal zero"
+
+    # 4. Negative literal indices rejected statically at all 6 sites
+    write file "tests/tmp/v080_neg_li.meme" with "define xs: List<Int> as [1, 2, 3]\nprint xs[-1]\n"
+    define r_neg_li: TranspileResult as transpile_file_to_result("tests/tmp/v080_neg_li.meme")
+    assert r_neg_li.error contains "Negative list index"
+
+    write file "tests/tmp/v080_neg_ch.meme" with "define s: String as \"abc\"\nprint char at -1 of s\n"
+    define r_neg_ch: TranspileResult as transpile_file_to_result("tests/tmp/v080_neg_ch.meme")
+    assert r_neg_ch.error contains "Negative string index"
+
+    write file "tests/tmp/v080_neg_sl.meme" with "define s: String as \"abc\"\nprint slice s from -1 to 2\n"
+    define r_neg_sl: TranspileResult as transpile_file_to_result("tests/tmp/v080_neg_sl.meme")
+    assert r_neg_sl.error contains "Negative string slice index"
+
+    write file "tests/tmp/v080_neg_arg.meme" with "print argument -1\n"
+    define r_neg_arg: TranspileResult as transpile_file_to_result("tests/tmp/v080_neg_arg.meme")
+    assert r_neg_arg.error contains "Negative argument index"
+
+    write file "tests/tmp/v080_neg_si.meme" with "define xs: List<Int> as [1, 2, 3]\nset xs[-1] to 9\n"
+    define r_neg_si: TranspileResult as transpile_file_to_result("tests/tmp/v080_neg_si.meme")
+    assert r_neg_si.error contains "Negative list set index"
+
+    write file "tests/tmp/v080_neg_rm.meme" with "define xs: List<Int> as [1, 2, 3]\nremove item -1 from xs\n"
+    define r_neg_rm: TranspileResult as transpile_file_to_result("tests/tmp/v080_neg_rm.meme")
+    assert r_neg_rm.error contains "Negative list remove index"
+
+    delete file "tests/tmp/v080_ok.meme"
+    delete file "tests/tmp/v080_map_neg.meme"
+    delete file "tests/tmp/v080_empty.meme"
+    delete file "tests/tmp/v080_mix.meme"
+    delete file "tests/tmp/v080_div_f.meme"
+    delete file "tests/tmp/v080_div_z.meme"
+    delete file "tests/tmp/v080_neg_li.meme"
+    delete file "tests/tmp/v080_neg_ch.meme"
+    delete file "tests/tmp/v080_neg_sl.meme"
+    delete file "tests/tmp/v080_neg_arg.meme"
+    delete file "tests/tmp/v080_neg_si.meme"
+    delete file "tests/tmp/v080_neg_rm.meme"
