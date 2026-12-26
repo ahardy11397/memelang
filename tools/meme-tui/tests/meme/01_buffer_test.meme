@@ -1,0 +1,128 @@
+# 01_buffer_test.meme - Unit tests for multi-file EditBuffer and EditorState
+use ../../buffer
+
+test buffer_edit_and_indent:
+    define b: EditBuffer as buf_from_source("demo.meme", "if true:")
+    assert not b.dirty
+    set b to buf_move_end(b)
+    assert b.cursor_row == 0
+    assert b.cursor_col == 8
+    set b to buf_newline(b)
+    assert b.dirty
+    assert b.cursor_row == 1
+    assert b.cursor_col == 4
+    assert b.lines[1] == "    "
+    set b to buf_insert_text(b, "print 1")
+    assert b.lines[1] == "    print 1"
+    set b to buf_backspace(b)
+    assert b.lines[1] == "    print "
+    set b to buf_move_home(b)
+    assert b.cursor_col == 0
+    set b to buf_backspace(b)
+    assert b.cursor_row == 0
+    assert b.cursor_col == 8
+    assert b.lines[0] == "if true:    print "
+
+test buffer_delete_and_join:
+    define b: EditBuffer as buf_from_source("a.meme", "abc\ndef")
+    set b to buf_move_right(b)
+    assert b.cursor_col == 1
+    set b to buf_delete(b)
+    assert b.lines[0] == "ac"
+    set b to buf_move_end(b)
+    set b to buf_delete(b)
+    assert buf_line_count(b) == 1
+    assert b.lines[0] == "acdef"
+
+test buffer_navigation_and_viewport:
+    define b: EditBuffer as buf_from_source("nav.meme", "l1\nl2\nl3\nl4\nl5\nlong_line_here")
+    set b to buf_page_down(b, 3)
+    assert b.cursor_row == 3
+    set b to buf_page_down(b, 10)
+    assert b.cursor_row == 5
+    set b to buf_move_end(b)
+    set b to buf_clamp_viewport(b, 2, 6)
+    assert b.scroll_row == 4
+    assert b.scroll_col == 9
+    set b to buf_page_up(b, 4)
+    assert b.cursor_row == 1
+    assert b.cursor_col == 2
+
+test buffer_validate_and_save_roundtrip:
+    assert buf_validate_path("") is not nothing
+    assert buf_validate_path("   ") is not nothing
+    assert buf_validate_path("dir/") is not nothing
+    assert buf_validate_path("bad" + (character of 27) + "path.meme") is not nothing
+    assert buf_validate_path("/tmp/ok.meme") is nothing
+
+    define tmp_path: String as "/tmp/meme_tui_buf_test_" + text of (current epoch seconds) + ".meme"
+    define b: EditBuffer as buf_from_source("", "define x: Int as 7\nprint x")
+    define sres: BufIoResult as buf_save_file(b, tmp_path)
+    assert sres.ok
+    assert not sres.buffer.dirty
+    assert sres.buffer.path == tmp_path
+    define ores: BufIoResult as buf_open_file(tmp_path)
+    assert ores.ok
+    assert buf_line_count(ores.buffer) == 2
+    assert ores.buffer.lines[0] == "define x: Int as 7"
+    assert ores.buffer.lines[1] == "print x"
+    if file exists tmp_path:
+        delete file tmp_path
+
+test editor_multi_tab_ops:
+    define empty_paths: List<String> as empty List<String>
+    define ed: EditorState as editor_init(empty_paths)
+    assert length of ed.buffers == 1
+    define b2: EditBuffer as buf_from_source("/tmp/second.meme", "print 2")
+    set ed to editor_add_or_focus(ed, b2)
+    assert length of ed.buffers == 2
+    assert ed.active_idx == 1
+    set ed to editor_prev_tab(ed)
+    assert ed.active_idx == 0
+    # Adding same path focuses existing tab instead of duplicating.
+    set ed to editor_add_or_focus(ed, b2)
+    assert length of ed.buffers == 2
+    assert ed.active_idx == 1
+    set ed to editor_next_tab(ed)
+    assert ed.active_idx == 0
+    set ed to editor_close_active(ed)
+    assert length of ed.buffers == 1
+    assert editor_active(ed).path == "/tmp/second.meme"
+    set ed to editor_close_active(ed)
+    assert length of ed.buffers == 1
+    assert editor_active(ed).title == "scratch.meme"
+
+test buffer_dir_and_missing_parent_safety:
+    define b: EditBuffer as buf_from_source("", "print 1")
+    define dir_open: BufIoResult as buf_open_file("/tmp")
+    assert not dir_open.ok
+    assert dir_open.message contains "directory"
+    define dir_save: BufIoResult as buf_save_file(b, "/tmp")
+    assert not dir_save.ok
+    assert dir_save.message contains "directory"
+    define miss_save: BufIoResult as buf_save_file(b, "/tmp/meme_tui_no_such_dir_999999/foo.meme")
+    assert not miss_save.ok
+    assert miss_save.message contains "parent directory"
+
+test buffer_visual_col_with_tabs:
+    assert buf_visual_col("\ta\tb", 0) == 0
+    assert buf_visual_col("\ta\tb", 1) == 4
+    assert buf_visual_col("\ta\tb", 2) == 5
+    assert buf_visual_col("\ta\tb", 3) == 9
+    define tb: EditBuffer as buf_from_source("tab.meme", "\t\tabcdef")
+    set tb to buf_move_end(tb)
+    set tb to buf_clamp_viewport(tb, 2, 6)
+    assert tb.scroll_col == 9
+
+test editor_init_deduplicates_paths:
+    define tmp_path: String as "/tmp/meme_tui_dedup_" + text of (current epoch seconds) + ".meme"
+    define b: EditBuffer as buf_from_source("", "print 1")
+    define sr: BufIoResult as buf_save_file(b, tmp_path)
+    assert sr.ok
+    define ps: List<String> as empty List<String>
+    append tmp_path to ps
+    append tmp_path to ps
+    define ed: EditorState as editor_init(ps)
+    assert length of ed.buffers == 1
+    if file exists tmp_path:
+        delete file tmp_path

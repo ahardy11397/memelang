@@ -1,0 +1,93 @@
+# 04_runner_memesh_test.meme - Unit tests for build/run runner and embedded memesh pane
+use ../../buffer
+use ../../runner
+
+function lines_contain(lines: List<String>, needle: String) -> Bool:
+    for each l in lines:
+        if l contains needle:
+            return true
+    return false
+
+test runner_tool_discovery:
+    define st: RunnerState as run_init_state()
+    assert length of string st.memelang_bin > 0
+    assert length of string st.memesh_bin > 0
+    assert length of string st.shell_cwd > 0
+
+test runner_memelang_run_and_build:
+    define st: RunnerState as run_init_state()
+    define b: EditBuffer as buf_from_source("", "print \"tui_runner_ok\"\n")
+    set st to run_buffer_action(st, b, "run")
+    assert st.last_rc == 0
+    assert lines_contain(st.output_lines, "tui_runner_ok")
+    set st to run_buffer_action(st, b, "build")
+    assert st.last_rc == 0
+    assert lines_contain(st.output_lines, "built ")
+
+test runner_memesh_pane_commands:
+    define st: RunnerState as run_init_state()
+    define orig_cwd: String as st.shell_cwd
+    set st to run_memesh_command(st, ": 2 + 3 * 4")
+    assert st.shell_last_rc == 0
+    assert lines_contain(st.shell_lines, "14")
+    set st to run_memesh_command(st, "cd /tmp")
+    assert st.shell_last_rc == 0
+    assert st.shell_cwd == "/tmp"
+    set st to run_memesh_command(st, "pwd")
+    assert st.shell_last_rc == 0
+    assert lines_contain(st.shell_lines, "/tmp")
+    assert current directory == orig_cwd
+    set st to run_memesh_command(st, "sh -c 'exit 7'")
+    assert st.shell_last_rc == 7
+    assert lines_contain(st.shell_lines, "[exit 7]")
+    set st to run_memesh_command(st, "clear")
+    assert st.shell_last_rc == 0
+    assert length of st.shell_lines == 1
+    assert st.shell_lines[0] == "(cleared)"
+
+test runner_cd_quotes_and_compound_passthrough:
+    define st: RunnerState as run_init_state()
+    set st to run_memesh_command(st, "cd \"/tmp\"")
+    assert st.shell_last_rc == 0
+    assert st.shell_cwd == "/tmp"
+    # Compound command starting with cd passes through to memesh (not intercepted locally).
+    define prev_cwd: String as st.shell_cwd
+    set st to run_memesh_command(st, "cd /nonexistent_xyz && echo compound_ok")
+    assert st.shell_cwd == prev_cwd
+    assert st.shell_last_rc != 0
+    assert lines_contain(st.shell_lines, "[stderr] cd:")
+
+test runner_dirty_multimodule_run:
+    define st: RunnerState as run_init_state()
+    # Dirty multi-module buffer resolves sibling `use` import via same-dir temp file.
+    define mod_dir: String as run_mktemp(true, "", "/tmp/meme_tui_mod_test.XXXXXXXXXX")
+    assert length of string mod_dir > 0
+    define helper_path: String as mod_dir + "/helper.meme"
+    define app_path: String as mod_dir + "/app.meme"
+    write file helper_path with "function greet_tui() -> String:\n    return \"mod_dirty_ok\"\n"
+    write file app_path with "use helper\nprint greet_tui()\n"
+    define dirty_buf: EditBuffer as EditBuffer(path=app_path, title="app.meme", lines=["use helper", "# dirty edit", "print greet_tui()"], cursor_row=0, cursor_col=0, scroll_row=0, scroll_col=0, dirty=true)
+    set st to run_buffer_action(st, dirty_buf, "run")
+    assert st.last_rc == 0
+    assert lines_contain(st.output_lines, "mod_dirty_ok")
+    delete file app_path
+    delete file helper_path
+    call run_rmdir(mod_dir)
+
+test runner_security_helpers:
+    assert run_safe_cli_path("-dash.meme") == "./-dash.meme"
+    assert run_safe_cli_path("ok.meme") == "ok.meme"
+    assert run_strip_outer_quotes("\"/tmp\"") == "/tmp"
+    assert run_strip_outer_quotes("\"a\" \"b\"") == "\"a\" \"b\""
+    assert run_is_plain_cd("cd /tmp")
+    assert not run_is_plain_cd("cd /tmp && ls")
+    assert not run_is_plain_cd("cd /tmp & ls")
+    assert not run_is_plain_cd("cd /tmp > out")
+    assert not run_is_plain_cd("cd /tmp" + (character of 10) + "id")
+
+test runner_resolve_abs_path_keeps_abs:
+    assert run_resolve_abs_path("/usr/bin/env") == "/usr/bin/env"
+    assert run_resolve_abs_path("memesh") == "memesh"
+    define resolved: String as run_resolve_abs_path("projects/memesh/dist/memesh")
+    if file exists "projects/memesh/dist/memesh":
+        assert resolved starts with "/"

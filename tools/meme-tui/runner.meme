@@ -1,0 +1,340 @@
+# runner.meme - Integrated build/run runner and embedded memesh pane
+use buffer
+
+record RunnerState:
+    memelang_bin: String
+    memesh_bin: String
+    output_lines: List<String>
+    last_rc: Int
+    shell_cwd: String
+    shell_lines: List<String>
+    shell_history: List<String>
+    shell_last_rc: Int
+    temp_seq: Int
+
+function run_with_output(st: RunnerState, out_lines: List<String>, rc: Int, next_seq: Int) -> RunnerState:
+    return RunnerState(memelang_bin=st.memelang_bin, memesh_bin=st.memesh_bin, output_lines=out_lines, last_rc=rc, shell_cwd=st.shell_cwd, shell_lines=st.shell_lines, shell_history=st.shell_history, shell_last_rc=st.shell_last_rc, temp_seq=next_seq)
+
+function run_with_shell(st: RunnerState, cwd: String, sh_lines: List<String>, hist: List<String>, sh_rc: Int) -> RunnerState:
+    return RunnerState(memelang_bin=st.memelang_bin, memesh_bin=st.memesh_bin, output_lines=st.output_lines, last_rc=st.last_rc, shell_cwd=cwd, shell_lines=sh_lines, shell_history=hist, shell_last_rc=sh_rc, temp_seq=st.temp_seq)
+
+function run_tail_lines(lines: List<String>, max_keep: Int) -> List<String>:
+    define n: Int as length of lines
+    if n <= max_keep:
+        return lines
+    define start_idx: Int as n - max_keep
+    define out: List<String> as empty List<String>
+    for i from start_idx to n - 1:
+        append lines[i] to out
+    return out
+
+function run_append_text_lines(lines: List<String>, text_in: String, prefix: String) -> List<String>:
+    define out: List<String> as empty List<String>
+    for each l in lines:
+        append l to out
+    if length of string text_in == 0:
+        return out
+    define split_in: List<String> as buf_split_lines(text_in)
+    for each sl in split_in:
+        append prefix + sl to out
+    return run_tail_lines(out, 300)
+
+function run_append_one(lines: List<String>, line_in: String) -> List<String>:
+    define out: List<String> as empty List<String>
+    for each l in lines:
+        append l to out
+    append line_in to out
+    return run_tail_lines(out, 300)
+
+function run_resolve_abs_path(p: String) -> String:
+    if length of string p == 0 or p starts with "/" or not (p contains "/"):
+        return p
+    define dir: String as buf_parent_dir(p)
+    define base: String as buf_basename(p)
+    define orig: String as current directory
+    if try change directory dir:
+        define abs_dir: String as current directory
+        define _back: Bool as try change directory orig
+        if abs_dir == "/":
+            return "/" + base
+        return abs_dir + "/" + base
+    define _back2: Bool as try change directory orig
+    return orig + "/" + p
+
+function run_safe_cli_path(p: String) -> String:
+    if p starts with "-":
+        return "./" + p
+    return p
+
+function run_find_sys_bin(primary: String, secondary: String) -> String:
+    if file exists primary:
+        return primary
+    if file exists secondary:
+        return secondary
+    return ""
+
+function run_mktemp(is_dir: Bool, parent_dir: String, template: String) -> String:
+    define mktemp_bin: String as run_find_sys_bin("/usr/bin/mktemp", "/bin/mktemp")
+    if length of string mktemp_bin == 0:
+        return ""
+    define argv: List<String> as empty List<String>
+    append mktemp_bin to argv
+    if is_dir:
+        append "-d" to argv
+    if length of string parent_dir > 0:
+        append "--tmpdir=" + parent_dir to argv
+    append template to argv
+    define res_opt: Optional<ProcessResult> as run command argv
+    if res_opt is nothing:
+        return ""
+    define res: ProcessResult as value of res_opt
+    if res.exit_code != 0:
+        return ""
+    return trim res.stdout
+
+function run_rmdir(dir_path: String) -> Void:
+    if length of string dir_path == 0:
+        return
+    define rmdir_bin: String as run_find_sys_bin("/usr/bin/rmdir", "/bin/rmdir")
+    if length of string rmdir_bin == 0:
+        return
+    define argv: List<String> as empty List<String>
+    append rmdir_bin to argv
+    append dir_path to argv
+    define _res: Optional<ProcessResult> as run command argv
+
+function run_find_tool(env_var: String, rel_from_exe: String, fallback: String) -> String:
+    define env_opt: Optional<String> as environment variable env_var
+    if env_opt is not nothing:
+        define env_val: String as trim (value of env_opt)
+        if length of string env_val > 0:
+            return run_resolve_abs_path(env_val)
+    # Resolve bundled sibling binaries relative to the executable itself,
+    # never relative to the caller's cwd (prevents untrusted-repo hijack).
+    define exe_arg: String as argument 0
+    if exe_arg contains "/":
+        define exe_dir: String as buf_parent_dir(run_resolve_abs_path(exe_arg))
+        define cand: String as exe_dir + "/" + rel_from_exe
+        if file exists cand:
+            return cand
+    return fallback
+
+function run_init_state() -> RunnerState:
+    define out_lines: List<String> as empty List<String>
+    append "Press Ctrl+R (F5) to run or Ctrl+B (F6) to build the active buffer." to out_lines
+    define sh_lines: List<String> as empty List<String>
+    append "Embedded memesh pane. Press Ctrl+E (F3) to enter a command." to sh_lines
+    append "Press Ctrl+G (F7) to launch full interactive memesh." to sh_lines
+    define hist: List<String> as empty List<String>
+    define ml_bin: String as run_find_tool("MEMELANG_BIN", "../../meme-transpiler-c/dist/memelang", "memelang")
+    define ms_bin: String as run_find_tool("MEMESH_BIN", "../../memesh/dist/memesh", "memesh")
+    define cwd_now: String as current directory
+    return RunnerState(memelang_bin=ml_bin, memesh_bin=ms_bin, output_lines=out_lines, last_rc=0, shell_cwd=cwd_now, shell_lines=sh_lines, shell_history=hist, shell_last_rc=0, temp_seq=0)
+
+function run_strip_meme_ext(path: String) -> String:
+    define n: Int as length of string path
+    if n > 5 and path ends with ".meme":
+        return slice path from 0 to (n - 5)
+    return path + ".out"
+
+function run_cleanup_scratch(used_scratch: Bool, src_path: String, scratch_out_bin: String, scratch_dir: String) -> Void:
+    if used_scratch and length of string src_path > 0 and file exists src_path:
+        delete file src_path
+    if length of string scratch_out_bin > 0 and file exists scratch_out_bin:
+        delete file scratch_out_bin
+    if length of string scratch_dir > 0:
+        call run_rmdir(scratch_dir)
+
+function run_buffer_action(st: RunnerState, buf: EditBuffer, mode: String) -> RunnerState:
+    define next_seq: Int as st.temp_seq + 1
+    define used_scratch: Bool as false
+    define src_path: String as buf.path
+    define scratch_dir: String as ""
+    define scratch_out_bin: String as ""
+    if length of string src_path == 0 or buf.dirty or not (file exists src_path):
+        set used_scratch to true
+        define use_pdir: Bool as false
+        define pdir: String as ""
+        if length of string buf.path > 0:
+            set pdir to buf_parent_dir(buf.path)
+            if buf_is_dir(pdir) and buf_probe_test("-w", pdir) == 0 and not buf_is_symlink_path(pdir):
+                set use_pdir to true
+        if use_pdir:
+            set src_path to run_mktemp(false, pdir, ".meme_tui_tmp_XXXXXXXXXX.meme")
+            if length of string src_path == 0:
+                define err_lines: List<String> as empty List<String>
+                append "[error] failed to create private temporary file in " + pdir to err_lines
+                return run_with_output(st, err_lines, 1, next_seq)
+        else:
+            set scratch_dir to run_mktemp(true, "", "/tmp/meme_tui.XXXXXXXXXX")
+            if length of string scratch_dir == 0:
+                define err_lines2: List<String> as empty List<String>
+                append "[error] failed to create private temporary directory" to err_lines2
+                return run_with_output(st, err_lines2, 1, next_seq)
+            set src_path to scratch_dir + "/scratch.meme"
+        write file src_path with buf_text(buf)
+    else:
+        if buf_is_symlink_path(src_path):
+            define sym_lines: List<String> as empty List<String>
+            append "[error] refusing symlinked source path: " + src_path to sym_lines
+            return run_with_output(st, sym_lines, 1, next_seq)
+
+    define argv: List<String> as empty List<String>
+    define cmd_label: String as ""
+    define safe_src: String as run_safe_cli_path(src_path)
+    if mode == "build":
+        define out_bin: String as ""
+        if used_scratch:
+            if length of string scratch_dir == 0:
+                set scratch_dir to run_mktemp(true, "", "/tmp/meme_tui.XXXXXXXXXX")
+                if length of string scratch_dir == 0:
+                    call run_cleanup_scratch(used_scratch, src_path, "", "")
+                    define err_lines3: List<String> as empty List<String>
+                    append "[error] failed to create private build directory" to err_lines3
+                    return run_with_output(st, err_lines3, 1, next_seq)
+            set out_bin to scratch_dir + "/out"
+            set scratch_out_bin to out_bin
+        else:
+            set out_bin to run_strip_meme_ext(src_path)
+            if buf_is_dir(out_bin) or buf_is_symlink_path(out_bin):
+                define out_err: List<String> as empty List<String>
+                append "[error] refusing unsafe build output path: " + out_bin to out_err
+                return run_with_output(st, out_err, 1, next_seq)
+        define safe_out: String as run_safe_cli_path(out_bin)
+        append st.memelang_bin to argv
+        append "build" to argv
+        append safe_src to argv
+        append "-o" to argv
+        append safe_out to argv
+        set cmd_label to st.memelang_bin + " build " + safe_src + " -o " + safe_out
+    else:
+        append st.memelang_bin to argv
+        append "run" to argv
+        append safe_src to argv
+        set cmd_label to st.memelang_bin + " run " + safe_src
+
+    define lines: List<String> as empty List<String>
+    append "$ " + cmd_label to lines
+    define res_opt: Optional<ProcessResult> as run command argv
+    define rc: Int as 1
+    if res_opt is nothing:
+        append "[error] failed to execute: " + st.memelang_bin to lines
+        set rc to 1
+    else:
+        define res: ProcessResult as value of res_opt
+        set rc to res.exit_code
+        set lines to run_append_text_lines(lines, res.stdout, "")
+        set lines to run_append_text_lines(lines, res.stderr, "[stderr] ")
+        append "[exit " + text of rc + "]" to lines
+
+    call run_cleanup_scratch(used_scratch, src_path, scratch_out_bin, scratch_dir)
+    return run_with_output(st, run_tail_lines(lines, 300), rc, next_seq)
+
+function run_push_history(hist: List<String>, cmd: String) -> List<String>:
+    define out: List<String> as empty List<String>
+    for each h in hist:
+        append h to out
+    append cmd to out
+    return run_tail_lines(out, 100)
+
+function run_is_plain_cd(cmd: String) -> Bool:
+    if cmd == "cd":
+        return true
+    if not (cmd starts with "cd "):
+        return false
+    if cmd contains ";" or cmd contains "&" or cmd contains "|":
+        return false
+    if cmd contains ">" or cmd contains "<":
+        return false
+    if cmd contains (character of 10) or cmd contains (character of 13):
+        return false
+    return true
+
+function run_strip_outer_quotes(s: String) -> String:
+    define n: Int as length of string s
+    if n < 2:
+        return s
+    define first_c: String as char at 0 of s
+    define last_c: String as char at (n - 1) of s
+    if (first_c == "\"" and last_c == "\"") or (first_c == "'" and last_c == "'"):
+        define inner: String as slice s from 1 to (n - 1)
+        if not (inner contains first_c):
+            return inner
+    return s
+
+function run_memesh_command(st: RunnerState, raw_cmd: String) -> RunnerState:
+    define cmd: String as trim raw_cmd
+    if length of string cmd == 0:
+        return st
+    define hist: List<String> as run_push_history(st.shell_history, cmd)
+    define sh_lines: List<String> as st.shell_lines
+
+    if cmd == "clear":
+        define cleared: List<String> as empty List<String>
+        append "(cleared)" to cleared
+        return run_with_shell(st, st.shell_cwd, cleared, hist, 0)
+
+    if cmd == "pwd":
+        set sh_lines to run_append_one(sh_lines, "$ pwd")
+        set sh_lines to run_append_one(sh_lines, st.shell_cwd)
+        return run_with_shell(st, st.shell_cwd, sh_lines, hist, 0)
+
+    if run_is_plain_cd(cmd):
+        define target: String as ""
+        if cmd == "cd":
+            define home_opt: Optional<String> as environment variable "HOME"
+            if home_opt is not nothing:
+                set target to value of home_opt
+            else:
+                set target to "/"
+        else:
+            set target to run_strip_outer_quotes(trim (slice cmd from 3 to (length of string cmd)))
+            if target == "~" or target starts with "~/":
+                define home_opt2: Optional<String> as environment variable "HOME"
+                if home_opt2 is not nothing:
+                    define hv: String as value of home_opt2
+                    if target == "~":
+                        set target to hv
+                    else:
+                        set target to hv + (slice target from 1 to (length of string target))
+        set sh_lines to run_append_one(sh_lines, "$ " + cmd)
+        define orig_cwd: String as current directory
+        define next_cwd: String as st.shell_cwd
+        define cd_rc: Int as 1
+        define base_ok: Bool as try change directory st.shell_cwd
+        if base_ok and try change directory target:
+            set next_cwd to current directory
+            set cd_rc to 0
+            set sh_lines to run_append_one(sh_lines, next_cwd)
+        else:
+            set sh_lines to run_append_one(sh_lines, "[stderr] cd: cannot change directory to " + target)
+            set cd_rc to 1
+        define _restored: Bool as try change directory orig_cwd
+        return run_with_shell(st, next_cwd, sh_lines, hist, cd_rc)
+
+    set sh_lines to run_append_one(sh_lines, "$ " + cmd)
+    define orig_cwd2: String as current directory
+    define moved: Bool as try change directory st.shell_cwd
+    if not moved:
+        define _restored_err: Bool as try change directory orig_cwd2
+        set sh_lines to run_append_one(sh_lines, "[stderr] shell cwd no longer exists: " + st.shell_cwd)
+        return run_with_shell(st, st.shell_cwd, sh_lines, hist, 1)
+    define argv: List<String> as empty List<String>
+    append st.memesh_bin to argv
+    append "-c" to argv
+    append cmd to argv
+    define res_opt: Optional<ProcessResult> as run command argv
+    define _restored2: Bool as try change directory orig_cwd2
+    define rc: Int as 1
+    if res_opt is nothing:
+        set sh_lines to run_append_one(sh_lines, "[error] failed to execute: " + st.memesh_bin)
+        set rc to 1
+    else:
+        define res: ProcessResult as value of res_opt
+        set rc to res.exit_code
+        set sh_lines to run_append_text_lines(sh_lines, res.stdout, "")
+        set sh_lines to run_append_text_lines(sh_lines, res.stderr, "[stderr] ")
+        if rc != 0 or (length of string res.stdout == 0 and length of string res.stderr == 0):
+            set sh_lines to run_append_one(sh_lines, "[exit " + text of rc + "]")
+
+    return run_with_shell(st, st.shell_cwd, sh_lines, hist, rc)

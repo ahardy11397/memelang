@@ -1,0 +1,5 @@
+*_bin
+tests/tmp/
+tests/meme/*.meme.lock
+build.lock
+data/
