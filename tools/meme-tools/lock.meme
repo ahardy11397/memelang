@@ -1,0 +1,240 @@
+# lock.meme - Native lockfile writer for Memelang source files
+#
+# Writes a single-entry `.meme.lock` document byte-identical to the Python
+# reference writer (LockfileManager._save_doc: model_dump_json(indent=2) + "\n")
+# for entries that carry no cached IR ("ir": null). The entry attests source
+# identity (exact SHA-256), provider, canonical form, and module digests;
+# the Python reader treats a null-IR entry as a cache miss by construction
+# (get_cached_program returns None), so a native-written lock carries no
+# execution authority and cannot smuggle a fabricated IR.
+#
+# Scope (documented in README.md): the native writer refuses to modify an
+# existing lockfile (no read-modify-write merge) and refuses sources whose
+# module_files keys cannot be derived relative to the source dir or cwd.
+
+# Control chars 0x01..0x1f that escape as \u00XX (0x08 \b, 0x09 \t, 0x0a \n,
+# 0x0b, 0x0c \f, 0x0d \r use short forms and are handled before this lookup).
+function ctrl_index(c: String) -> Int:
+    define ref: String as "\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f"
+    define n: Int as length of string ref
+    for i from 0 to n - 1:
+        if char at i of ref == c:
+            return i + 1
+    return 0
+
+function json_escape(s: String) -> String:
+    # Matches pydantic-core JSON string escaping: \" \\ \b \f \n \r \t short
+    # forms, other chars < 0x20 as lowercase \u00XX, 0x7f and non-ASCII raw.
+    define parts: List<String> as empty List<String>
+    define n: Int as length of string s
+    for i from 0 to n - 1:
+        define c: String as char at i of s
+        if c == "\"":
+            append "\\\"" to parts
+        else if c == "\\":
+            append "\\\\" to parts
+        else if c == "\n":
+            append "\\n" to parts
+        else if c == "\r":
+            append "\\r" to parts
+        else if c == "\t":
+            append "\\t" to parts
+        else if c == "\b":
+            append "\\b" to parts
+        else if c == "\f":
+            append "\\f" to parts
+        else if c < " ":
+            define code: Int as ctrl_index(c)
+            define hi: Int as 0
+            if code >= 16:
+                set hi to 1
+            define lo: Int as code - (hi * 16)
+            append "\\u00" + (char at hi of "0123456789abcdef") + (char at lo of "0123456789abcdef") to parts
+        else:
+            append c to parts
+    return join parts with ""
+
+# Assemble the full single-entry lockfile document (no trailing newline; the
+# writer appends "\n" exactly like the Python reference). mod_keys and
+# mod_hashes are parallel lists; empty lists serialize as "module_files": {}.
+function build_lock_document(source_key: String, source_sha: String, canonical: String, mod_keys: List<String>, mod_hashes: List<String>) -> String:
+    return build_lock_document_with_ir(source_key, source_sha, canonical, "[]", "null", mod_keys, mod_hashes)
+
+function indent_json_block(raw: String, pad: String) -> String:
+    define lines: List<String> as split raw by "\n"
+    define n: Int as length of lines
+    if n <= 1:
+        return raw
+    define out: List<String> as empty List<String>
+    append lines[0] to out
+    for i from 1 to n - 1:
+        append pad + lines[i] to out
+    return join out with "\n"
+
+# Assemble a complete single-entry lockfile document WITH compiled IR,
+# byte-identical to Python LockFileDocument.model_dump_json(indent=2).
+# draft_items_json and ir_json are 0-indented valid JSON text (multi-line
+# with 2-space indent); this function indents continuation lines by 6 spaces.
+function build_lock_document_with_ir(source_key: String, source_sha: String, canonical: String, draft_items_json: String, ir_json: String, mod_keys: List<String>, mod_hashes: List<String>) -> String:
+    define parts: List<String> as empty List<String>
+    append "{\n  \"lockfile_version\": 1,\n  \"entries\": {\n    \"" + json_escape(source_key) + "\": {\n" to parts
+    append "      \"source_sha256\": \"" + json_escape(source_sha) + "\",\n" to parts
+    append "      \"provider\": \"heuristic\",\n" to parts
+    append "      \"resolutions\": {},\n" to parts
+    append "      \"pending_ambiguities\": [],\n" to parts
+    append "      \"draft_items\": " + indent_json_block(draft_items_json, "      ") + ",\n" to parts
+    append "      \"canonical_meme\": \"" + json_escape(canonical) + "\",\n" to parts
+    append "      \"ir\": " + indent_json_block(ir_json, "      ") + ",\n" to parts
+    define count: Int as length of mod_keys
+    if length of mod_hashes < count:
+        set count to length of mod_hashes
+    define seen_keys: Set<String> as empty set of String
+    define mod_lines: List<String> as empty List<String>
+    for i from 0 to count - 1:
+        define mk: String as mod_keys[i]
+        if seen_keys contains mk:
+            continue
+        add mk to seen_keys
+        append "        \"" + json_escape(mk) + "\": \"" + json_escape(mod_hashes[i]) + "\"" to mod_lines
+    if length of mod_lines == 0:
+        append "      \"module_files\": {}\n" to parts
+    else:
+        append "      \"module_files\": {\n" to parts
+        append (join mod_lines with ",\n") + "\n" to parts
+        append "      }\n" to parts
+    append "    }\n  }\n}" to parts
+    return join parts with ""
+
+function normalize_path_str(path: String) -> String:
+    define is_abs: Bool as path starts with "/"
+    define parts: List<String> as split path by "/"
+    define stack: List<String> as ["__ROOT__"]
+    for each p in parts:
+        if p == "" or p == ".":
+            continue
+        if p == "..":
+            define s_len: Int as length of stack
+            if s_len > 1 and stack[s_len - 1] != "..":
+                remove last item from stack
+            else if not is_abs:
+                append p to stack
+        else:
+            append p to stack
+    define out_parts: List<String> as empty List<String>
+    for each item in stack:
+        if item != "__ROOT__":
+            append item to out_parts
+    define joined: String as join out_parts with "/"
+    if is_abs:
+        return "/" + joined
+    if length of string joined == 0:
+        return "."
+    return joined
+
+# Derive the lock entry key mirroring src/memelang/cli.py _compute_source_key.
+function compute_source_key(in_path: String) -> String:
+    define abs_cwd: String as normalize_path_str(current directory)
+    define abs_in: String as ""
+    if in_path starts with "/":
+        set abs_in to normalize_path_str(in_path)
+    else:
+        set abs_in to normalize_path_str(abs_cwd + "/" + in_path)
+    if abs_cwd != "/" and abs_cwd != "":
+        define prefix: String as abs_cwd + "/"
+        if abs_in starts with prefix:
+            return slice abs_in from length of string prefix to length of string abs_in
+    define p: String as in_path
+    while p starts with "./":
+        set p to slice p from 2 to length of string p
+    return p
+
+# Extract the module specifier from a top-level `use <spec>` line
+# (spec = ("../")*name, optional trailing whitespace or a trailing comment).
+# Returns nothing for any other line.
+function use_spec_from_line(line: String) -> Optional<String>:
+    define n: Int as length of string line
+    if n < 5:
+        return nothing
+    if not (line starts with "use"):
+        return nothing
+    define c3: String as char at 3 of line
+    if c3 != " " and c3 != "\t":
+        return nothing
+    define idx: Int as 4
+    while idx < n:
+        define ch: String as char at idx of line
+        if ch == " " or ch == "\t":
+            set idx to idx + 1
+        else:
+            break
+    if idx >= n or char at idx of line == "#":
+        return nothing
+    define spec: String as ""
+    # Consume leading "../" strictly in 3-char chunks (capped at 16 levels)
+    define up_depth: Int as 0
+    while idx + 2 < n:
+        if (char at idx of line) == "." and (char at (idx + 1) of line) == "." and (char at (idx + 2) of line) == "/":
+            if up_depth >= 16:
+                return nothing
+            set spec to spec + "../"
+            set idx to idx + 3
+            set up_depth to up_depth + 1
+        else:
+            break
+    # Module name must match [A-Za-z_][A-Za-z0-9_]*
+    if idx >= n:
+        return nothing
+    define first: String as char at idx of line
+    define first_ok: Bool as false
+    if first >= "a" and first <= "z":
+        set first_ok to true
+    else if first >= "A" and first <= "Z":
+        set first_ok to true
+    else if first == "_":
+        set first_ok to true
+    if not first_ok:
+        return nothing
+    set spec to spec + first
+    set idx to idx + 1
+    while idx < n:
+        define ch2: String as char at idx of line
+        if ch2 >= "a" and ch2 <= "z":
+            set spec to spec + ch2
+            set idx to idx + 1
+            continue
+        if ch2 >= "A" and ch2 <= "Z":
+            set spec to spec + ch2
+            set idx to idx + 1
+            continue
+        if ch2 >= "0" and ch2 <= "9":
+            set spec to spec + ch2
+            set idx to idx + 1
+            continue
+        if ch2 == "_":
+            set spec to spec + ch2
+            set idx to idx + 1
+            continue
+        break
+    # trailing whitespace only, or a trailing comment
+    while idx < n:
+        define ch3: String as char at idx of line
+        if ch3 == " " or ch3 == "\t" or ch3 == "\r":
+            set idx to idx + 1
+            continue
+        if ch3 == "#":
+            set idx to n
+            continue
+        return nothing
+    return optional spec
+
+function parent_dir(path: String) -> String:
+    define n: Int as length of string path
+    define last_slash: Int as -1
+    for i from 0 to n - 1:
+        if char at i of path == "/":
+            set last_slash to i
+    if last_slash == -1:
+        return "."
+    if last_slash == 0:
+        return "/"
+    return slice path from 0 to last_slash

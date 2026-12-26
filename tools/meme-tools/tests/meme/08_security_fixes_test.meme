@@ -1,0 +1,75 @@
+use ../../ast
+use ../../stmt
+use ../../hasher
+use ../../checker
+use ../../verifier
+
+test tools_security_regressions_test:
+    create directory "tests/tmp/tools_sec"
+    create directory "tests/tmp/tools_sec/pkg_a"
+
+    # 1. AmbiguityStub accepts real integer statement_id
+    define code: String as "define x: Int as 1\n"
+    define h: String as compute_source_hash(code)
+    define f_amb: String as "tests/tmp/tools_sec/amb.meme"
+    define l_amb: String as "tests/tmp/tools_sec/amb.meme.lock"
+    write file f_amb with code
+    define amb_map: Map<String, LockEntryFull> as empty Map<String, LockEntryFull>
+    set amb_map[f_amb] to LockEntryFull(source_sha256=h, provider="heuristic", canonical_meme=optional code, pending_ambiguities=optional [AmbiguityStub(statement_id=1)], ir=optional IRStub(module_files=nothing), module_files=nothing)
+    write LockFileFull(lockfile_version=1, entries=amb_map) as json to file l_amb
+    define r_amb: CheckResult as check_file(f_amb)
+    assert r_amb.verdict == "PENDING AMBIGUITIES"
+    assert r_amb.is_fresh == false
+
+    # 2. Shared build.lock does not spoof pkg_a/main.meme for unlocked main.meme
+    define f_pkg: String as "tests/tmp/tools_sec/pkg_a/main.meme"
+    define f_root: String as "tests/tmp/tools_sec/main.meme"
+    define l_shared: String as "tests/tmp/tools_sec/build.lock"
+    write file f_pkg with code
+    write file f_root with "define x: Int as 2\n"
+    define s_map: Map<String, LockEntryFull> as empty Map<String, LockEntryFull>
+    set s_map["pkg_a/main.meme"] to LockEntryFull(source_sha256=h, provider="heuristic", canonical_meme=optional code, pending_ambiguities=nothing, ir=optional IRStub(module_files=nothing), module_files=nothing)
+    write LockFileFull(lockfile_version=1, entries=s_map) as json to file l_shared
+    define r_spoof: CheckResult as check_file(f_root)
+    assert r_spoof.verdict == "NO ENTRY"
+    assert r_spoof.is_fresh == false
+
+    # 3. Duplicate test block hashing does not collide
+    define t1: String as "test a:\n    print 1\n"
+    define t2: String as "test a:\n    print 2\n"
+    assert compute_source_hash(t1) != compute_source_hash(t2)
+
+    # 4. Parser bare call does not OOB and deep expressions cap safely
+    define bc_opt: Optional<Node> as parse_source("call\n")
+    assert bc_opt is not nothing
+    assert (value of bc_opt).children[0].kind == "opaque"
+
+    # 5. Deep nesting (parens, unary not, nested if blocks) caps safely and verifier rejects
+    define deep_parens: String as "1"
+    for pi from 0 to 150:
+        set deep_parens to "(" + deep_parens + ")"
+    define dp_src: String as "print " + deep_parens + "\n"
+    define dp_vr: VerifyResult as verify_source(dp_src, "tests/tmp/dp.meme")
+    assert length of dp_vr.errors > 0
+
+    define deep_not: String as "true"
+    for ni from 0 to 150:
+        set deep_not to "not " + deep_not
+    define dn_src: String as "print " + deep_not + "\n"
+    define dn_vr: VerifyResult as verify_source(dn_src, "tests/tmp/dn.meme")
+    assert length of dn_vr.errors > 0
+
+    define deep_if: String as ""
+    define indent_s: String as ""
+    for ii from 0 to 150:
+        set deep_if to deep_if + indent_s + "if true:\n"
+        set indent_s to indent_s + "    "
+    set deep_if to deep_if + indent_s + "print 1\n"
+    define di_vr: VerifyResult as verify_source(deep_if, "tests/tmp/di.meme")
+    assert length of di_vr.errors > 0
+
+    delete file f_amb
+    delete file l_amb
+    delete file f_pkg
+    delete file f_root
+    delete file l_shared
