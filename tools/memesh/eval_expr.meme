@@ -1,0 +1,1071 @@
+# eval_expr.meme - Pure Value-level expression, collection, and builtin evaluators for memesh
+use value
+use checker
+use json_rt
+
+record PureEvalResult:
+    ok: Bool
+    val: Value
+    err_msg: String
+
+function pure_ok(v: Value) -> PureEvalResult:
+    return PureEvalResult(ok=true, val=v, err_msg="")
+
+function pure_err(msg: String) -> PureEvalResult:
+    return PureEvalResult(ok=false, val=make_void(), err_msg=msg)
+
+function val_as_float(v: Value) -> Optional<Float>:
+    if v.kind == "Float":
+        return optional v.float_val
+    if v.kind == "Int":
+        return optional (float of v.int_val)
+    return nothing
+
+function checked_add_i64(a: Int, b: Int) -> PureEvalResult:
+    define i64_max: Int as 9223372036854775807
+    define i64_min: Int as -9223372036854775807 - 1
+    if b > 0 and a > i64_max - b:
+        return pure_err("Error: integer overflow")
+    if b < 0 and a < i64_min - b:
+        return pure_err("Error: integer overflow")
+    return pure_ok(make_int(a + b))
+
+function checked_sub_i64(a: Int, b: Int) -> PureEvalResult:
+    define i64_max: Int as 9223372036854775807
+    define i64_min: Int as -9223372036854775807 - 1
+    if b < 0 and a > i64_max + b:
+        return pure_err("Error: integer overflow")
+    if b > 0 and a < i64_min + b:
+        return pure_err("Error: integer overflow")
+    return pure_ok(make_int(a - b))
+
+function checked_mul_i64(a: Int, b: Int) -> PureEvalResult:
+    define i64_max: Int as 9223372036854775807
+    define i64_min: Int as -9223372036854775807 - 1
+    if a == 0 or b == 0:
+        return pure_ok(make_int(0))
+    if a > 0 and b > 0:
+        if a > i64_max / b:
+            return pure_err("Error: integer overflow")
+        return pure_ok(make_int(a * b))
+    if a < 0 and b < 0:
+        if a == i64_min or b == i64_min:
+            return pure_err("Error: integer overflow")
+        if (-a) > i64_max / (-b):
+            return pure_err("Error: integer overflow")
+        return pure_ok(make_int(a * b))
+    define pos_v: Int as a
+    define neg_v: Int as b
+    if a < 0:
+        set pos_v to b
+        set neg_v to a
+    if neg_v == i64_min:
+        if pos_v > 1:
+            return pure_err("Error: integer overflow")
+        return pure_ok(make_int(a * b))
+    define mag_neg: Int as -neg_v
+    if mag_neg - 1 > ((i64_max - pos_v) + 1) / pos_v:
+        return pure_err("Error: integer overflow")
+    return pure_ok(make_int(a * b))
+
+function eval_int_literal(raw: String) -> PureEvalResult:
+    define iv_opt: Optional<Int> as parse_int64_opt(raw)
+    if iv_opt is nothing:
+        return pure_err("Error parsing integer: " + raw)
+    return pure_ok(make_int(value of iv_opt))
+
+function parse_float_string(raw: String, strict_literal: Bool) -> PureEvalResult:
+    define s: String as trim_ascii_ws(raw)
+    define n: Int as length of string s
+    if n == 0:
+        if strict_literal:
+            return pure_err("Error parsing float: " + raw)
+        return pure_ok(make_float(0.0))
+    define i: Int as 0
+    define neg: Bool as false
+    if char at i of s == "-" or char at i of s == "+":
+        if char at i of s == "-":
+            set neg to true
+        set i to i + 1
+    define int_start: Int as i
+    while i < n and is_ascii_digit(char at i of s):
+        set i to i + 1
+    define int_digits: String as ""
+    if i > int_start:
+        set int_digits to slice s from int_start to i
+    define frac_digits: String as ""
+    if i < n and char at i of s == ".":
+        set i to i + 1
+        define frac_start: Int as i
+        while i < n and is_ascii_digit(char at i of s):
+            set i to i + 1
+        if i > frac_start:
+            set frac_digits to slice s from frac_start to i
+    if length of string int_digits == 0 and length of string frac_digits == 0:
+        if strict_literal:
+            return pure_err("Error parsing float: " + raw)
+        return pure_ok(make_float(0.0))
+    define exp_neg: Bool as false
+    define exp_digits: String as ""
+    if i < n and (char at i of s == "e" or char at i of s == "E"):
+        define save_i: Int as i
+        set i to i + 1
+        if i < n and (char at i of s == "-" or char at i of s == "+"):
+            if char at i of s == "-":
+                set exp_neg to true
+            set i to i + 1
+        define exp_start: Int as i
+        while i < n and is_ascii_digit(char at i of s):
+            set i to i + 1
+        if i == exp_start:
+            if strict_literal:
+                return pure_err("Error parsing float: " + raw)
+            set i to save_i
+            set exp_neg to false
+        else:
+            set exp_digits to slice s from exp_start to i
+    if strict_literal and i < n:
+        return pure_err("Error parsing float: " + raw)
+    define f_opt: Optional<Float> as json_parts_to_float(neg, int_digits, frac_digits, exp_neg, exp_digits)
+    if f_opt is nothing:
+        if strict_literal:
+            return pure_err("Float literal out of range: " + raw)
+        define inf_val: Float as pow10_pos(308) * 10.0
+        if neg:
+            return pure_ok(make_float(-inf_val))
+        return pure_ok(make_float(inf_val))
+    return pure_ok(make_float(value of f_opt))
+
+function eval_float_literal(raw: String) -> PureEvalResult:
+    return parse_float_string(raw, true)
+
+function eval_string_literal(raw: String) -> PureEvalResult:
+    return pure_ok(make_str(unescape_meme_str_token(raw)))
+
+function eval_empty_collection_val(type_str: String) -> PureEvalResult:
+    define empty_vals: List<Value> as empty List<Value>
+    if type_str starts with "List<" and type_str ends with ">":
+        return pure_ok(make_list(empty_vals, type_str))
+    if type_str starts with "Set<" and type_str ends with ">":
+        return pure_ok(make_set(empty_vals, type_str))
+    if type_str starts with "Map<" and type_str ends with ">":
+        return pure_ok(make_map(empty_vals, empty_vals, type_str))
+    return pure_err("invalid empty collection type: " + type_str)
+
+function coerce_value_type_tag(v: Value, target_type: String, depth: Int) -> Value:
+    define out: Value as v
+    if depth > 256 or target_type == "" or target_type == "unknown":
+        return out
+    if target_type starts with "Optional<" and target_type ends with ">":
+        if out.kind == "Nothing":
+            return make_opt(nothing, target_type)
+        if out.kind == "Optional":
+            if out.opt_inner is not nothing:
+                define inner_t: String as element_type_of(target_type)
+                if inner_t != "" and inner_t != "unknown":
+                    set out.opt_inner to optional coerce_value_type_tag(value of out.opt_inner, inner_t, depth + 1)
+            set out.type_name to target_type
+            return out
+    if (out.kind == "List" or out.kind == "Set" or out.kind == "Map") and (target_type starts with "List<" or target_type starts with "Set<" or target_type starts with "Map<"):
+        set out.type_name to target_type
+    return out
+
+function coerce_value_for_type(v: Value, target_type: String) -> Value:
+    return coerce_value_type_tag(deep_copy_value(v), target_type, 0)
+
+function infer_list_elem_type(items: List<Value>, depth: Int) -> String:
+    if depth > 256 or length of items == 0:
+        return "unknown"
+    define elem_t: String as infer_val_type_name_depth(items[0], depth + 1)
+    define i: Int as 1
+    while i < length of items:
+        define cand_t: String as infer_val_type_name_depth(items[i], depth + 1)
+        if (elem_t == "List<unknown>" or elem_t == "Optional<Void>") and cand_t != "List<unknown>" and cand_t != "Optional<Void>" and cand_t != "unknown":
+            set elem_t to cand_t
+        set i to i + 1
+    return elem_t
+
+function infer_map_pair_type(keys: List<Value>, vals: List<Value>, depth: Int) -> String:
+    if depth > 256:
+        return "Map<unknown, unknown>"
+    define n: Int as length of keys
+    if length of vals < n:
+        set n to length of vals
+    if n == 0:
+        return "Map<unknown, unknown>"
+    define k_t: String as infer_val_type_name_depth(keys[0], depth + 1)
+    define v_t: String as infer_val_type_name_depth(vals[0], depth + 1)
+    define i: Int as 1
+    while i < n:
+        define nk: String as infer_val_type_name_depth(keys[i], depth + 1)
+        define nv: String as infer_val_type_name_depth(vals[i], depth + 1)
+        if (k_t == "List<unknown>" or k_t == "Optional<Void>") and nk != "List<unknown>" and nk != "Optional<Void>" and nk != "unknown":
+            set k_t to nk
+        if (v_t == "List<unknown>" or v_t == "Optional<Void>") and nv != "List<unknown>" and nv != "Optional<Void>" and nv != "unknown":
+            set v_t to nv
+        set i to i + 1
+    return "Map<" + k_t + ", " + v_t + ">"
+
+function infer_val_type_name_depth(v: Value, depth: Int) -> String:
+    if depth > 256:
+        return "unknown"
+    if v.type_name != "" and v.type_name != "nothing":
+        return v.type_name
+    if v.kind == "Nothing":
+        return "Optional<Void>"
+    if v.kind == "Record":
+        return v.rec_name
+    if v.kind == "Optional":
+        if v.opt_inner is nothing:
+            return "Optional<Void>"
+        return "Optional<" + infer_val_type_name_depth(value of v.opt_inner, depth + 1) + ">"
+    if v.kind == "List":
+        return "List<" + infer_list_elem_type(v.list_val, depth) + ">"
+    if v.kind == "Set":
+        return "Set<" + infer_list_elem_type(v.list_val, depth) + ">"
+    if v.kind == "Map":
+        return infer_map_pair_type(v.map_keys, v.map_vals, depth)
+    return v.kind
+
+function infer_val_type_name(v: Value) -> String:
+    return infer_val_type_name_depth(v, 0)
+
+function eval_unary_op_val(op: String, v: Value) -> PureEvalResult:
+    if op == "not":
+        if v.kind != "Bool":
+            return pure_err("not requires Bool operand, got " + v.kind)
+        return pure_ok(make_bool(not v.bool_val))
+    if op == "-":
+        if v.kind == "Int":
+            if v.int_val == (-9223372036854775807 - 1):
+                return pure_err("Error: integer negation overflow")
+            return pure_ok(make_int(-v.int_val))
+        if v.kind == "Float":
+            return pure_ok(make_float(-v.float_val))
+        return pure_err("unary - requires numeric operand, got " + v.kind)
+    return pure_err("unknown unary operator: " + op)
+
+function eval_optional_val(v: Value) -> PureEvalResult:
+    define inner_t: String as infer_val_type_name(v)
+    return pure_ok(make_opt(optional deep_copy_value(v), "Optional<" + inner_t + ">"))
+
+function eval_value_of_val(v: Value) -> PureEvalResult:
+    if v.kind == "Nothing":
+        return pure_err("Unwrap failed: Optional value is nothing")
+    if v.kind == "Optional":
+        if v.opt_inner is nothing:
+            return pure_err("Unwrap failed: Optional value is nothing")
+        return pure_ok(deep_copy_value(value of v.opt_inner))
+    return pure_err("value of requires Optional operand, got " + v.kind)
+
+function eval_is_nothing_val(op: String, v: Value) -> PureEvalResult:
+    define is_abs: Bool as false
+    if v.kind == "Nothing":
+        set is_abs to true
+    else if v.kind == "Optional" and v.opt_inner is nothing:
+        set is_abs to true
+    if op == "is nothing":
+        return pure_ok(make_bool(is_abs))
+    if op == "is not nothing":
+        return pure_ok(make_bool(not is_abs))
+    return pure_err("unknown comparison: " + op)
+
+function eval_text_of_val(v: Value) -> PureEvalResult:
+    return pure_ok(make_str(format_value(v)))
+
+function eval_char_pred_val(pred: String, v: Value) -> PureEvalResult:
+    if v.kind != "String":
+        return pure_err(pred + " requires String operand, got " + v.kind)
+    if pred == "is_digit":
+        return pure_ok(make_bool(is digit v.str_val))
+    if pred == "is_letter":
+        return pure_ok(make_bool(is letter v.str_val))
+    if pred == "is_upper":
+        return pure_ok(make_bool(is upper v.str_val))
+    if pred == "is_lower":
+        return pure_ok(make_bool(is lower v.str_val))
+    return pure_err("unknown char predicate: " + pred)
+
+function eval_binary_arith_vals(op: String, a: Value, b: Value) -> PureEvalResult:
+    if op == "+" and a.kind == "String" and b.kind == "String":
+        return pure_ok(make_str(a.str_val + b.str_val))
+    if op == "%":
+        if a.kind == "Int" and b.kind == "Int":
+            if b.int_val == 0:
+                return pure_err("Error: modulo by zero")
+            if a.int_val == (-9223372036854775807 - 1) and b.int_val == -1:
+                return pure_ok(make_int(0))
+            return pure_ok(make_int(a.int_val % b.int_val))
+        return pure_err("% requires Int operands, got " + a.kind + " and " + b.kind)
+    if a.kind == "Int" and b.kind == "Int":
+        if op == "+":
+            return checked_add_i64(a.int_val, b.int_val)
+        if op == "-":
+            return checked_sub_i64(a.int_val, b.int_val)
+        if op == "*":
+            return checked_mul_i64(a.int_val, b.int_val)
+        if b.int_val == 0:
+            return pure_err("Error: division by zero")
+        if a.int_val == (-9223372036854775807 - 1) and b.int_val == -1:
+            return pure_err("Error: integer division overflow")
+        return pure_ok(make_int(a.int_val / b.int_val))
+    define af: Optional<Float> as val_as_float(a)
+    define bf: Optional<Float> as val_as_float(b)
+    if af is not nothing and bf is not nothing:
+        define x: Float as value of af
+        define y: Float as value of bf
+        if op == "+":
+            return pure_ok(make_float(x + y))
+        if op == "-":
+            return pure_ok(make_float(x - y))
+        if op == "*":
+            return pure_ok(make_float(x * y))
+        return pure_ok(make_float(x / y))
+    return pure_err("incompatible operand types for " + op + ": " + a.kind + " and " + b.kind)
+
+function eval_binary_cmp_vals(op: String, a: Value, b: Value) -> PureEvalResult:
+    if op == "==":
+        return pure_ok(make_bool(values_equal(a, b)))
+    if op == "!=":
+        return pure_ok(make_bool(not values_equal(a, b)))
+    if op == "<" or op == "<=" or op == ">" or op == ">=":
+        define ok_cmp: Bool as false
+        if a.kind == "String" and b.kind == "String":
+            set ok_cmp to true
+        else if (a.kind == "Int" or a.kind == "Float") and (b.kind == "Int" or b.kind == "Float"):
+            if (a.kind == "Float" and a.float_val != a.float_val) or (b.kind == "Float" and b.float_val != b.float_val):
+                return pure_ok(make_bool(false))
+            set ok_cmp to true
+        if not ok_cmp:
+            return pure_err("incompatible comparison " + op + " between " + a.kind + " and " + b.kind)
+        define c: Int as compare_values(a, b)
+        if op == "<":
+            return pure_ok(make_bool(c < 0))
+        if op == "<=":
+            return pure_ok(make_bool(c <= 0))
+        if op == ">":
+            return pure_ok(make_bool(c > 0))
+        return pure_ok(make_bool(c >= 0))
+    if op == "starts with":
+        if a.kind != "String" or b.kind != "String":
+            return pure_err("starts with requires String operands")
+        return pure_ok(make_bool(a.str_val starts with b.str_val))
+    if op == "ends with":
+        if a.kind != "String" or b.kind != "String":
+            return pure_err("ends with requires String operands")
+        return pure_ok(make_bool(a.str_val ends with b.str_val))
+    if op == "has key":
+        if a.kind != "Map":
+            return pure_err("has key requires Map target, got " + a.kind)
+        return pure_ok(make_bool(map_find_key(a.map_keys, b) >= 0))
+    if op == "contains":
+        if a.kind == "String":
+            if b.kind != "String":
+                return pure_err("String contains requires String operand, got " + b.kind)
+            return pure_ok(make_bool(a.str_val contains b.str_val))
+        if a.kind == "Set":
+            for each el in a.list_val:
+                if values_equal(el, b):
+                    return pure_ok(make_bool(true))
+            return pure_ok(make_bool(false))
+        if a.kind == "Map":
+            return pure_ok(make_bool(map_find_key(a.map_keys, b) >= 0))
+        return pure_err("contains requires String, Set, or Map, got " + a.kind)
+    return pure_err("unsupported binary operator: " + op)
+
+function eval_binary_op_vals(op: String, a: Value, b: Value) -> PureEvalResult:
+    if op == "+" or op == "-" or op == "*" or op == "/" or op == "%":
+        return eval_binary_arith_vals(op, a, b)
+    return eval_binary_cmp_vals(op, a, b)
+
+function eval_index_val(target: Value, idx: Value) -> PureEvalResult:
+    if target.kind == "List":
+        if idx.kind != "Int":
+            return pure_err("list index must be Int, got " + idx.kind)
+        define n: Int as length of target.list_val
+        if idx.int_val < 0 or idx.int_val >= n:
+            return pure_err("Error: list index out of range")
+        return pure_ok(deep_copy_value(target.list_val[idx.int_val]))
+    if target.kind == "Map":
+        define pos: Int as map_find_key(target.map_keys, idx)
+        if pos < 0:
+            return pure_err("Error: key not found in map")
+        return pure_ok(deep_copy_value(target.map_vals[pos]))
+    if target.kind == "String":
+        if idx.kind != "Int":
+            return pure_err("string index must be Int, got " + idx.kind)
+        define slen: Int as length of string target.str_val
+        if idx.int_val < 0 or idx.int_val >= slen:
+            return pure_err("Error: string index " + text of idx.int_val + " out of range")
+        return pure_ok(make_str(char at idx.int_val of target.str_val))
+    return pure_err("cannot index into type " + target.kind)
+
+function eval_map_get_default_val(target: Value, key: Value, dflt: Value) -> PureEvalResult:
+    if target.kind != "Map":
+        return pure_err("map default lookup requires Map target, got " + target.kind)
+    define pos: Int as map_find_key(target.map_keys, key)
+    if pos >= 0:
+        return pure_ok(deep_copy_value(target.map_vals[pos]))
+    return pure_ok(deep_copy_value(dflt))
+
+function eval_field_access_val(target: Value, fname: String) -> PureEvalResult:
+    if target.kind != "Record":
+        return pure_err("field access " + fname + " on non-record type " + target.kind)
+    define n: Int as length of target.rec_fields
+    if length of target.rec_vals < n:
+        set n to length of target.rec_vals
+    define i: Int as 0
+    while i < n:
+        if target.rec_fields[i] == fname:
+            return pure_ok(deep_copy_value(target.rec_vals[i]))
+        set i to i + 1
+    return pure_err("record " + target.rec_name + " has no field " + fname)
+
+function build_record_val(rdef: RecordDef, arg_names: List<String>, arg_vals: List<Value>) -> PureEvalResult:
+    define n_args: Int as length of arg_names
+    if length of arg_vals != n_args:
+        return pure_err("internal record init mismatch")
+    define seen: List<String> as empty List<String>
+    for each aname in arg_names:
+        for each s in seen:
+            if s == aname:
+                return pure_err("duplicate field " + aname + " in instantiation of " + rdef.name)
+        append aname to seen
+        define found_f: Optional<String> as find_field(rdef, aname)
+        if found_f is nothing:
+            return pure_err("record " + rdef.name + " has no field " + aname)
+    define fnames: List<String> as empty List<String>
+    define fvals: List<Value> as empty List<Value>
+    for each fd in rdef.fields:
+        define matched_idx: Int as -1
+        define i: Int as 0
+        while i < n_args:
+            if arg_names[i] == fd.name:
+                set matched_idx to i
+                break
+            set i to i + 1
+        if matched_idx == -1:
+            return pure_err("missing field " + fd.name + " for record " + rdef.name)
+        append fd.name to fnames
+        append coerce_value_for_type(arg_vals[matched_idx], fd.field_type) to fvals
+    return pure_ok(make_record(rdef.name, fnames, fvals))
+
+function run_test_flag(flag: String, path: String) -> Optional<Bool>:
+    define tbin: String as find_exe_pair("/usr/bin/test", "/bin/test")
+    if tbin == "":
+        return nothing
+    define res_opt: Optional<ProcessResult> as run command [tbin, flag, path]
+    if res_opt is nothing:
+        return nothing
+    return optional ((value of res_opt).exit_code == 0)
+
+function safe_is_dir(path: String) -> Bool:
+    define d_opt: Optional<Bool> as run_test_flag("-d", path)
+    if d_opt is not nothing:
+        return value of d_opt
+    return false
+
+function safe_is_reg_file(path: String) -> Bool:
+    define f_opt: Optional<Bool> as run_test_flag("-f", path)
+    if f_opt is not nothing:
+        return value of f_opt
+    return false
+
+function resolve_runtime_path(raw_path: String) -> String:
+    define p: String as trim_ascii_ws(raw_path)
+    if p == "" or p starts with "/":
+        return p
+    if safe_is_reg_file(p) or safe_is_dir(p):
+        return p
+    define sd: String as trim_ascii_ws(environment variable "MEME_SOURCE_DIR" or else "")
+    if sd != "":
+        define cand: String as sd + "/" + p
+        if sd == "/":
+            set cand to "/" + p
+        if safe_is_reg_file(cand) or safe_is_dir(cand):
+            return cand
+    return p
+
+function safe_is_dir_with_perm(path: String, perm_flag: String) -> Bool:
+    if not safe_is_dir(path):
+        return false
+    define p_opt: Optional<Bool> as run_test_flag(perm_flag, path)
+    if p_opt is nothing or not (value of p_opt):
+        return false
+    define x_opt: Optional<Bool> as run_test_flag("-x", path)
+    if x_opt is nothing or not (value of x_opt):
+        return false
+    return true
+
+function safe_is_readable_dir(path: String) -> Bool:
+    return safe_is_dir_with_perm(path, "-r")
+
+function safe_is_writable_dir(path: String) -> Bool:
+    return safe_is_dir_with_perm(path, "-w")
+
+function safe_is_symlink(path: String) -> Bool:
+    define l_opt: Optional<Bool> as run_test_flag("-L", path)
+    if l_opt is not nothing:
+        return value of l_opt
+    return true
+
+function safe_is_sym(p: String) -> Bool:
+    return is_symlink_path(p) or safe_is_symlink(p)
+
+function safe_has_bad_write_target(p: String, check_writable: Bool) -> Bool:
+    if safe_is_sym(p) or safe_is_dir(p):
+        return true
+    define e_opt: Optional<Bool> as run_test_flag("-e", p)
+    if e_opt is nothing:
+        return true
+    if value of e_opt:
+        if not safe_is_reg_file(p):
+            return true
+        if check_writable:
+            define w_opt: Optional<Bool> as run_test_flag("-w", p)
+            if w_opt is nothing or not (value of w_opt):
+                return true
+    return false
+
+function safe_check_write_target(raw_path: String, err_prefix: String, check_writable: Bool) -> String:
+    define p: String as trim_ascii_ws(raw_path)
+    if p == "" or p ends with "/":
+        return err_prefix + raw_path
+    if safe_has_bad_write_target(p, check_writable):
+        return err_prefix + raw_path
+    define parent: String as get_parent_dir(p)
+    if not safe_is_writable_dir(parent):
+        return err_prefix + raw_path
+    return ""
+
+function safe_has_existing_reg_source(p: String) -> Bool:
+    if p == "" or p ends with "/" or safe_is_sym(p):
+        return false
+    return safe_is_reg_file(p)
+
+function safe_write_file(raw_path: String, content: String) -> String:
+    define p: String as trim_ascii_ws(raw_path)
+    define err: String as safe_check_write_target(p, "Error writing file: ", false)
+    if err != "":
+        return "Error writing file: " + raw_path
+    write file p with content
+    return ""
+
+function safe_append_file(raw_path: String, content: String) -> String:
+    define p: String as trim_ascii_ws(raw_path)
+    define err: String as safe_check_write_target(p, "Error writing file: ", true)
+    if err != "":
+        return "Error writing file: " + raw_path
+    append content to file p
+    return ""
+
+function safe_delete_file(raw_path: String) -> String:
+    define p: String as trim_ascii_ws(raw_path)
+    if not safe_has_existing_reg_source(p):
+        return "Error deleting file: " + raw_path
+    define parent: String as get_parent_dir(p)
+    if not safe_is_writable_dir(parent):
+        return "Error deleting file: " + raw_path
+    delete file p
+    return ""
+
+function safe_copy_file(src: String, dst: String) -> String:
+    define psrc: String as trim_ascii_ws(src)
+    if psrc == "" or psrc ends with "/" or safe_is_sym(psrc):
+        return "Error copying file: " + src
+    define rsrc: String as resolve_runtime_path(psrc)
+    if not safe_has_existing_reg_source(rsrc):
+        return "Error copying file: " + src
+    define r_opt: Optional<Bool> as run_test_flag("-r", rsrc)
+    if r_opt is nothing or not (value of r_opt):
+        return "Error copying file: " + src
+    define rdst: String as trim_ascii_ws(dst)
+    define err: String as safe_check_write_target(rdst, "Error copying file: ", false)
+    if err != "":
+        return "Error copying file: " + src
+    copy file rsrc to rdst
+    return ""
+
+function safe_move_file(src: String, dst: String) -> String:
+    define rsrc: String as trim_ascii_ws(src)
+    if not safe_has_existing_reg_source(rsrc):
+        return "Error moving file: " + src
+    if not safe_is_writable_dir(get_parent_dir(rsrc)):
+        return "Error moving file: " + src
+    define rdst: String as trim_ascii_ws(dst)
+    define err: String as safe_check_write_target(rdst, "Error moving file: ", false)
+    if err != "":
+        return "Error moving file: " + src
+    move file rsrc to rdst
+    return ""
+
+function safe_rename_file(raw_path: String, new_name: String) -> String:
+    define p: String as trim_ascii_ws(raw_path)
+    if not safe_has_existing_reg_source(p):
+        return "Error renaming file: " + raw_path
+    define nn: String as trim_ascii_ws(new_name)
+    if nn == "" or nn == "." or nn == ".." or nn contains "/" or nn contains "\\":
+        return "Error renaming file: " + raw_path
+    define parent: String as get_parent_dir(p)
+    define target: String as nn
+    if parent != ".":
+        if parent == "/":
+            set target to "/" + nn
+        else:
+            set target to parent + "/" + nn
+    define err: String as safe_check_write_target(target, "Error renaming file: ", false)
+    if err != "":
+        return "Error renaming file: " + raw_path
+    rename file p to nn
+    return ""
+
+function safe_has_unsafe_dir_prefix(anchored: String) -> Bool:
+    define parts: List<String> as split anchored by "/"
+    define stack: List<String> as empty List<String>
+    for each part in parts:
+        if part == "" or part == ".":
+            continue
+        if part == "..":
+            if length of stack > 0:
+                define cur_dir: String as "/" + (join stack with "/")
+                define e_cur: Optional<Bool> as run_test_flag("-e", cur_dir)
+                if e_cur is nothing:
+                    return true
+                if value of e_cur:
+                    if not safe_is_dir(cur_dir):
+                        return true
+                    define x_cur: Optional<Bool> as run_test_flag("-x", cur_dir)
+                    if x_cur is nothing or not (value of x_cur):
+                        return true
+                remove last item from stack
+            continue
+        append part to stack
+        define cur_path: String as "/" + (join stack with "/")
+        if safe_is_symlink(cur_path):
+            return true
+    return false
+
+function safe_create_dir(raw_path: String) -> String:
+    define p: String as trim_ascii_ws(raw_path)
+    if p == "":
+        return ""
+    if safe_is_sym(p):
+        return "Error creating directory: " + raw_path
+    define anchored: String as p
+    if not (p starts with "/"):
+        define cwd_now: String as current directory
+        if cwd_now == "/":
+            set anchored to "/" + p
+        else:
+            set anchored to cwd_now + "/" + p
+    if safe_has_unsafe_dir_prefix(anchored):
+        return "Error creating directory: " + raw_path
+    define norm_p: String as normalize_file_path(anchored)
+    if safe_is_sym(norm_p):
+        return "Error creating directory: " + raw_path
+    define e_opt: Optional<Bool> as run_test_flag("-e", norm_p)
+    if e_opt is nothing:
+        return "Error creating directory: " + raw_path
+    if value of e_opt and not safe_is_dir(norm_p):
+        return "Error creating directory: " + raw_path
+    define cur: String as norm_p
+    define found_existing: Bool as false
+    while cur != "" and cur != "." and cur != "/":
+        define ce_opt: Optional<Bool> as run_test_flag("-e", cur)
+        if ce_opt is nothing:
+            return "Error creating directory: " + raw_path
+        if value of ce_opt:
+            if not safe_is_dir(cur) or safe_is_symlink(cur):
+                return "Error creating directory: " + raw_path
+            if not safe_is_writable_dir(cur) and cur != norm_p:
+                return "Error creating directory: " + raw_path
+            set found_existing to true
+            break
+        set cur to get_parent_dir(cur)
+    if not found_existing:
+        define base_p: String as cur
+        if base_p == "":
+            set base_p to "."
+        if base_p != norm_p and not safe_is_writable_dir(base_p):
+            return "Error creating directory: " + raw_path
+    create directory norm_p
+    return ""
+
+function eval_read_input(target_type: String, prompt: String) -> PureEvalResult:
+    define q_raw: String as trim_ascii_ws(environment variable "MEME_QUIET_PROMPTS" or else "")
+    define q_lo: String as lower q_raw
+    define quiet: Bool as (q_lo == "1" or q_lo == "true" or q_lo == "yes")
+    if prompt != "" and not quiet:
+        define pbin: String as find_exe_pair("/usr/bin/printf", "/bin/printf")
+        if pbin != "":
+            define _ign: Optional<Int> as run interactive [pbin, "%s", prompt]
+    define line: String as read line or else ""
+    if target_type == "String":
+        return pure_ok(make_str(line))
+    if target_type == "Int":
+        define iv_opt: Optional<Int> as parse_int64_opt(line)
+        if iv_opt is nothing:
+            return pure_err("Error parsing integer: " + line)
+        return pure_ok(make_int(value of iv_opt))
+    if target_type == "Float":
+        return parse_float_string(line, false)
+    if target_type == "Bool":
+        define tl: String as lower trim_ascii_ws(line)
+        return pure_ok(make_bool(tl == "true" or tl == "1" or tl == "yes"))
+    return pure_err("unsupported read type: " + target_type)
+
+function eval_read_json_opt(bname: String, path: String, records: List<RecordDef>) -> Optional<Value>:
+    define raw_opt: Optional<String> as read string from file path or else nothing
+    if raw_opt is nothing:
+        return nothing
+    define raw: String as value of raw_opt
+    if bname starts with "read_json_record: ":
+        define rname: String as slice bname from 18 to length of string bname
+        return decode_json_record_str(raw, rname, records)
+    if bname starts with "read_json_records: ":
+        define rname: String as slice bname from 19 to length of string bname
+        return decode_json_records_str(raw, rname, records)
+    if bname starts with "read_json_file: ":
+        define tname: String as slice bname from 16 to length of string bname
+        define el_t: String as element_type_of(tname)
+        return decode_json_list_str(raw, el_t)
+    return nothing
+
+function format_float_small_dec(fv: Float, dec: Int) -> String:
+    if dec == 0:
+        return format fv with 0 decimals
+    if dec == 1:
+        return format fv with 1 decimals
+    if dec == 2:
+        return format fv with 2 decimals
+    if dec == 3:
+        return format fv with 3 decimals
+    if dec == 4:
+        return format fv with 4 decimals
+    if dec == 5:
+        return format fv with 5 decimals
+    if dec == 6:
+        return format fv with 6 decimals
+    if dec == 7:
+        return format fv with 7 decimals
+    if dec == 8:
+        return format fv with 8 decimals
+    if dec == 9:
+        return format fv with 9 decimals
+    return format fv with 10 decimals
+
+function format_float_decimals_val(fv: Float, dec: Int) -> PureEvalResult:
+    if dec < 0 or dec > 18:
+        return pure_err("Error: format decimals out of range")
+    if fv != fv or fv * 0.0 != 0.0:
+        return pure_ok(make_str(format_value(make_float(fv))))
+    define neg: Bool as fv < 0.0
+    define mag: Float as fv
+    if neg:
+        set mag to -fv
+    define scaled: Float as mag * pow10_pos(dec)
+    if scaled > 9007199254740992.0:
+        return pure_err("Error: formatted float out of range")
+    if dec <= 10:
+        return pure_ok(make_str(format_float_small_dec(fv, dec)))
+    define digits: String as format scaled with 0 decimals
+    while length of string digits <= dec:
+        set digits to "0" + digits
+    define dlen: Int as length of string digits
+    define split_at: Int as dlen - dec
+    define int_part: String as slice digits from 0 to split_at
+    define frac_part: String as slice digits from split_at to dlen
+    define is_zero: Bool as (int_part == "0")
+    if is_zero:
+        define fi: Int as 0
+        while fi < length of string frac_part:
+            if char at fi of frac_part != "0":
+                set is_zero to false
+                break
+            set fi to fi + 1
+    if neg and not is_zero:
+        return pure_ok(make_str("-" + int_part + "." + frac_part))
+    return pure_ok(make_str(int_part + "." + frac_part))
+
+function eval_builtin_str_math(bname: String, args: List<Value>) -> PureEvalResult:
+    define n: Int as length of args
+    if bname == "length":
+        if n < 1:
+            return pure_err("length missing operand")
+        define v: Value as args[0]
+        if v.kind == "String":
+            return pure_ok(make_int(length of string v.str_val))
+        if v.kind == "List" or v.kind == "Set":
+            return pure_ok(make_int(length of v.list_val))
+        if v.kind == "Map":
+            return pure_ok(make_int(length of v.map_keys))
+        return pure_err("length of requires String or collection, got " + v.kind)
+    if bname == "sha256":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("sha256 requires String operand")
+        return pure_ok(make_str(sha256 of args[0].str_val))
+    if bname == "char_at":
+        if n < 2 or args[0].kind != "Int" or args[1].kind != "String":
+            return pure_err("char_at requires (Int, String)")
+        define idx: Int as args[0].int_val
+        define s: String as args[1].str_val
+        if idx < 0 or idx >= length of string s:
+            return pure_err("Error: string index " + text of idx + " out of range")
+        return pure_ok(make_str(char at idx of s))
+    if bname == "slice":
+        if n < 3 or args[0].kind != "String" or args[1].kind != "Int" or args[2].kind != "Int":
+            return pure_err("slice requires (String, Int, Int)")
+        return pure_ok(make_str(slice args[0].str_val from args[1].int_val to args[2].int_val))
+    if bname == "index_of":
+        if n < 2 or args[0].kind != "String" or args[1].kind != "String":
+            return pure_err("index_of requires (String, String)")
+        return pure_ok(make_int(index of args[0].str_val in args[1].str_val))
+    if bname == "trim":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("trim requires String operand")
+        return pure_ok(make_str(trim args[0].str_val))
+    if bname == "upper":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("upper requires String operand")
+        return pure_ok(make_str(upper args[0].str_val))
+    if bname == "lower":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("lower requires String operand")
+        return pure_ok(make_str(lower args[0].str_val))
+    if bname == "replace":
+        if n < 3 or args[0].kind != "String" or args[1].kind != "String" or args[2].kind != "String":
+            return pure_err("replace requires (String, String, String)")
+        return pure_ok(make_str(replace args[1].str_val with args[2].str_val in args[0].str_val))
+    if bname == "number_of":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("number of requires String operand")
+        if args[0].str_val == "":
+            return pure_err("Error: empty string in number of")
+        return pure_ok(make_int(number of args[0].str_val))
+    if bname == "character_of":
+        if n < 1 or args[0].kind != "Int":
+            return pure_err("character of requires Int operand")
+        define cp: Int as args[0].int_val
+        if cp < 0 or cp > 1114111 or (cp >= 55296 and cp <= 57343):
+            return pure_err("Error: invalid codepoint " + text of cp)
+        return pure_ok(make_str(character of cp))
+    if bname == "parse_int":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("integer value of requires String operand")
+        define iv_opt: Optional<Int> as parse_int64_opt(args[0].str_val)
+        if iv_opt is nothing:
+            return pure_err("Error parsing integer: " + args[0].str_val)
+        return pure_ok(make_int(value of iv_opt))
+    if bname == "float_of":
+        if n < 1 or args[0].kind != "Int":
+            return pure_err("float of requires Int operand")
+        return pure_ok(make_float(float of args[0].int_val))
+    if bname == "split":
+        if n < 2 or args[0].kind != "String" or args[1].kind != "String":
+            return pure_err("split requires (String, String)")
+        if args[1].str_val == "":
+            return pure_err("Error: empty separator in split")
+        define parts: List<String> as split args[0].str_val by args[1].str_val
+        define out_vals: List<Value> as empty List<Value>
+        for each p in parts:
+            append make_str(p) to out_vals
+        return pure_ok(make_list(out_vals, "List<String>"))
+    if bname == "join":
+        if n < 2 or args[0].kind != "List" or args[1].kind != "String":
+            return pure_err("join requires (List<String>, String)")
+        define strs: List<String> as empty List<String>
+        for each el in args[0].list_val:
+            if el.kind != "String":
+                return pure_err("join items must be String")
+            append el.str_val to strs
+        return pure_ok(make_str(join strs with args[1].str_val))
+    if bname == "format_decimals":
+        if n < 2 or (args[0].kind != "Float" and args[0].kind != "Int") or args[1].kind != "Int":
+            return pure_err("format requires (Float, Int)")
+        define fv: Float as 0.0
+        if args[0].kind == "Float":
+            set fv to args[0].float_val
+        else:
+            set fv to float of args[0].int_val
+        return format_float_decimals_val(fv, args[1].int_val)
+    return pure_err("unsupported builtin: " + bname)
+
+function eval_builtin_sys_io(bname: String, args: List<Value>) -> PureEvalResult:
+    define n: Int as length of args
+    if bname == "file_exists":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("file exists requires String path")
+        return pure_ok(make_bool(file exists args[0].str_val))
+    if bname == "read_file":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("read string from file requires String path")
+        define c_opt: Optional<String> as read string from file args[0].str_val or else nothing
+        if c_opt is nothing:
+            return pure_err("Error reading file: " + args[0].str_val)
+        return pure_ok(make_str(value of c_opt))
+    if bname == "read_file_lines":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("read lines from file requires String path")
+        define ls_opt: Optional<List<String>> as read lines from file args[0].str_val or else nothing
+        if ls_opt is nothing:
+            return pure_err("Error reading file: " + args[0].str_val)
+        define out_vals: List<Value> as empty List<Value>
+        for each l in value of ls_opt:
+            append make_str(l) to out_vals
+        return pure_ok(make_list(out_vals, "List<String>"))
+    if bname == "list_files":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("list files in requires String path")
+        define rp: String as resolve_runtime_path(args[0].str_val)
+        if not safe_is_readable_dir(rp):
+            return pure_err("Error listing directory: " + args[0].str_val)
+        define names: List<String> as list files in rp
+        define out_vals: List<Value> as empty List<Value>
+        for each nm in names:
+            append make_str(nm) to out_vals
+        return pure_ok(make_list(out_vals, "List<String>"))
+    if bname == "env_var":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("environment variable requires String name")
+        define ev_opt: Optional<String> as environment variable args[0].str_val or else nothing
+        if ev_opt is nothing:
+            return pure_ok(make_opt(nothing, "Optional<String>"))
+        return pure_ok(make_opt(optional make_str(value of ev_opt), "Optional<String>"))
+    if bname == "current_epoch":
+        return pure_ok(make_int(current epoch seconds))
+    if bname == "current_dir":
+        return pure_ok(make_str(current directory))
+    if bname == "read_line_opt":
+        define rl_opt: Optional<String> as read line or else nothing
+        if rl_opt is nothing:
+            return pure_ok(make_opt(nothing, "Optional<String>"))
+        return pure_ok(make_opt(optional make_str(value of rl_opt), "Optional<String>"))
+    if bname == "try_change_dir":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("try change directory requires String path")
+        return pure_ok(make_bool(try change directory args[0].str_val))
+    if bname == "run_command":
+        if n < 1 or args[0].kind != "List":
+            return pure_err("run command requires List<String> argv")
+        define argv: List<String> as empty List<String>
+        for each el in args[0].list_val:
+            if el.kind != "String":
+                return pure_err("run command argv elements must be String")
+            append el.str_val to argv
+        define pr_opt: Optional<ProcessResult> as run command argv
+        if pr_opt is nothing:
+            return pure_ok(make_opt(nothing, "Optional<ProcessResult>"))
+        define pr: ProcessResult as value of pr_opt
+        define rec_v: Value as make_record("ProcessResult", ["exit_code", "stdout", "stderr"], [make_int(pr.exit_code), make_str(pr.stdout), make_str(pr.stderr)])
+        return pure_ok(make_opt(optional rec_v, "Optional<ProcessResult>"))
+    if bname == "run_interactive":
+        if n < 1 or args[0].kind != "List":
+            return pure_err("run interactive requires List<String> argv")
+        define argv: List<String> as empty List<String>
+        for each el in args[0].list_val:
+            if el.kind != "String":
+                return pure_err("run interactive argv elements must be String")
+            append el.str_val to argv
+        define rc_opt: Optional<Int> as run interactive argv
+        if rc_opt is nothing:
+            return pure_ok(make_opt(nothing, "Optional<Int>"))
+        return pure_ok(make_opt(optional make_int(value of rc_opt), "Optional<Int>"))
+    return pure_err("unsupported builtin: " + bname)
+
+function eval_builtin_vals(bname: String, args: List<Value>) -> PureEvalResult:
+    if bname == "length" or bname == "sha256" or bname == "char_at" or bname == "slice" or bname == "index_of" or bname == "trim" or bname == "upper" or bname == "lower" or bname == "replace" or bname == "number_of" or bname == "character_of" or bname == "parse_int" or bname == "float_of" or bname == "split" or bname == "join" or bname == "format_decimals":
+        return eval_builtin_str_math(bname, args)
+    return eval_builtin_sys_io(bname, args)
+
+function sort_value_list(v: Value, descending: Bool) -> PureEvalResult:
+    if v.kind != "List":
+        return pure_err("sort requires a List variable, got " + v.kind)
+    define n: Int as length of v.list_val
+    if n <= 1:
+        return pure_ok(deep_copy_value(v))
+    define sorted_items: List<Value> as merge_sort_values(v.list_val, descending)
+    return pure_ok(make_list(sorted_items, v.type_name))
+
+function eval_add_to_target_val(target: Value, val: Value, raw_is_set: Bool) -> PureEvalResult:
+    if target.kind == "List":
+        define xs: List<Value> as empty List<Value>
+        for each el in target.list_val:
+            append deep_copy_value(el) to xs
+        append deep_copy_value(val) to xs
+        return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=xs, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list()))
+    if target.kind == "Set" or raw_is_set:
+        if target.kind != "Set":
+            return pure_err("Set add requires Set target, got " + target.kind)
+        define new_items: List<Value> as set_insert_sorted(target.list_val, val)
+        return pure_ok(Value(kind="Set", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=new_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list()))
+    if target.kind == "Int":
+        if val.kind != "Int":
+            return pure_err("compound add requires Int, got " + val.kind)
+        return checked_add_i64(target.int_val, val.int_val)
+    if target.kind == "Float":
+        define vf: Optional<Float> as val_as_float(val)
+        if vf is nothing:
+            return pure_err("compound add requires numeric operand, got " + val.kind)
+        return pure_ok(make_float(target.float_val + (value of vf)))
+    return pure_err("add target must be List, Set, or numeric, got " + target.kind)
+
+function eval_compound_num_val(op: String, target: Value, val: Value) -> PureEvalResult:
+    if target.kind == "Int":
+        if val.kind != "Int":
+            return pure_err("compound " + op + " requires Int, got " + val.kind)
+        if op == "subtract":
+            return checked_sub_i64(target.int_val, val.int_val)
+        if op == "multiply":
+            return checked_mul_i64(target.int_val, val.int_val)
+        if op == "divide":
+            if val.int_val == 0:
+                return pure_err("Error: division by zero")
+            if target.int_val == (-9223372036854775807 - 1) and val.int_val == -1:
+                return pure_err("Error: integer division overflow")
+            return pure_ok(make_int(target.int_val / val.int_val))
+    if target.kind == "Float":
+        define vf: Optional<Float> as val_as_float(val)
+        if vf is nothing:
+            return pure_err("compound " + op + " requires numeric, got " + val.kind)
+        if op == "subtract":
+            return pure_ok(make_float(target.float_val - (value of vf)))
+        if op == "multiply":
+            return pure_ok(make_float(target.float_val * (value of vf)))
+        if op == "divide":
+            return pure_ok(make_float(target.float_val / (value of vf)))
+    return pure_err("compound " + op + " requires numeric variable, got " + target.kind)
+
+function eval_remove_from_target_val(target: Value, arg: Optional<Value>, raw_is_set: Bool) -> PureEvalResult:
+    if target.kind == "Set" or raw_is_set:
+        if target.kind != "Set" or arg is nothing:
+            return pure_err("Set remove requires Set variable and element")
+        define elem: Value as value of arg
+        define out_items: List<Value> as empty List<Value>
+        for each el in target.list_val:
+            if not values_equal(el, elem):
+                append deep_copy_value(el) to out_items
+        return pure_ok(Value(kind="Set", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list()))
+    if target.kind == "List":
+        define n: Int as length of target.list_val
+        if arg is nothing:
+            if n <= 0:
+                return pure_err("Error: list index out of range")
+            define out_items: List<Value> as empty List<Value>
+            define i: Int as 0
+            while i < n - 1:
+                append deep_copy_value(target.list_val[i]) to out_items
+                set i to i + 1
+            return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list()))
+        define idx_v: Value as value of arg
+        if idx_v.kind != "Int":
+            return pure_err("list remove index must be Int, got " + idx_v.kind)
+        if idx_v.int_val < 0 or idx_v.int_val >= n:
+            return pure_err("Error: list index out of range")
+        define out_items: List<Value> as empty List<Value>
+        define i: Int as 0
+        while i < n:
+            if i != idx_v.int_val:
+                append deep_copy_value(target.list_val[i]) to out_items
+            set i to i + 1
+        return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list()))
+    return pure_err("remove requires a List or Set variable, got " + target.kind)

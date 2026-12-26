@@ -1,0 +1,380 @@
+# router.meme - Hybrid line router, multi-line accumulator, and shebang helper
+use keywords
+use lexer
+use value
+
+record RouteDecision:
+    kind: String
+    payload: String
+    arg: String
+
+record BlockAccState:
+    active: Bool
+    buffer: String
+
+record BlockStepResult:
+    state: BlockAccState
+    ready: Bool
+    completed_block: String
+    reprocess_current: Bool
+
+function router_is_all_digits(s: String) -> Bool:
+    define n: Int as length of string s
+    if n == 0:
+        return false
+    define i: Int as 0
+    while i < n:
+        if not is_ascii_digit(char at i of s):
+            return false
+        set i to i + 1
+    return true
+
+function router_split_ws(s: String) -> List<String>:
+    define words: List<String> as empty List<String>
+    define n: Int as length of string s
+    define i: Int as 0
+    while i < n:
+        while i < n and is_ascii_ws_ch(char at i of s):
+            set i to i + 1
+        if i >= n:
+            break
+        define start: Int as i
+        while i < n and not is_ascii_ws_ch(char at i of s):
+            set i to i + 1
+        append (slice s from start to i) to words
+    return words
+
+function router_tail_after_first_word(t: String) -> String:
+    define n: Int as length of string t
+    define i: Int as 0
+    while i < n and not is_ascii_ws_ch(char at i of t):
+        set i to i + 1
+    if i >= n:
+        return ""
+    return trim_ascii_ws(slice t from i to n)
+
+function router_code_tokens(s: String) -> Optional<List<Token>>:
+    define toks: List<Token> as tokenize(s)
+    if token_has_error(toks):
+        return nothing
+    define out: List<Token> as empty List<Token>
+    for each tok in toks:
+        if tok.kind != "comment":
+            append tok to out
+    return optional out
+
+function router_is_builtin(word: String) -> Bool:
+    return word == "cd" or word == "pwd" or word == "export" or word == "unset" or word == "history" or word == "vars" or word == "funcs" or word == "reset" or word == "help" or word == "exit" or word == "quit"
+
+function router_has_unquoted_shell_op(s: String) -> Bool:
+    define n: Int as length of string s
+    define in_sq: Bool as false
+    define in_dq: Bool as false
+    define escaped: Bool as false
+    define i: Int as 0
+    while i < n:
+        define ch: String as char at i of s
+        if escaped:
+            set escaped to false
+        else if in_sq:
+            if ch == "'":
+                set in_sq to false
+        else if in_dq:
+            if ch == "\\":
+                set escaped to true
+            else if ch == "\"":
+                set in_dq to false
+        else:
+            if ch == "\\":
+                set escaped to true
+            else if ch == "'":
+                set in_sq to true
+            else if ch == "\"":
+                set in_dq to true
+            else if ch == "|" or ch == ">" or ch == "<" or ch == ";" or ch == "&":
+                return true
+        set i to i + 1
+    return false
+
+function router_is_single_starter(word: String) -> Bool:
+    if word == "define" or word == "set" or word == "print" or word == "if" or word == "while" or word == "for":
+        return true
+    if word == "match" or word == "function" or word == "record" or word == "use" or word == "append" or word == "add":
+        return true
+    if word == "subtract" or word == "multiply" or word == "divide" or word == "remove" or word == "write":
+        return true
+    if word == "fail" or word == "return" or word == "assert":
+        return true
+    return false
+
+function router_is_multiword_starter(words: List<String>) -> Bool:
+    if length of words < 2:
+        return false
+    define w0: String as words[0]
+    define w1: String as words[1]
+    if (w0 == "copy" or w0 == "move" or w0 == "rename" or w0 == "delete") and w1 == "file":
+        return true
+    if (w0 == "create" or w0 == "change") and w1 == "directory":
+        return true
+    if w0 == "read":
+        return w1 == "String" or w1 == "Int" or w1 == "Float" or w1 == "Bool" or w1 == "line" or w1 == "string" or w1 == "lines" or w1 == "json"
+    return false
+
+function router_is_exit_with_code(words: List<String>) -> Bool:
+    return length of words >= 3 and words[0] == "exit" and words[1] == "with" and words[2] == "code"
+
+function router_matching_paren_end(code_toks: List<Token>, open_idx: Int) -> Int:
+    define n: Int as length of code_toks
+    define depth: Int as 0
+    define i: Int as open_idx
+    while i < n:
+        define tv: String as code_toks[i].value
+        if code_toks[i].kind != "string":
+            if tv == "(":
+                set depth to depth + 1
+            else if tv == ")":
+                set depth to depth - 1
+                if depth == 0:
+                    return i
+        set i to i + 1
+    return -1
+
+function router_is_memelang_sort(t: String, forced: Bool) -> Bool:
+    if forced:
+        return true
+    define toks_opt: Optional<List<Token>> as router_code_tokens(t)
+    if toks_opt is nothing:
+        return false
+    define code_toks: List<Token> as value of toks_opt
+    define n: Int as length of code_toks
+    if n == 2:
+        return code_toks[0].value == "sort" and code_toks[1].kind == "identifier"
+    if n == 3:
+        return code_toks[0].value == "sort" and code_toks[1].kind == "identifier" and (code_toks[2].value == "ascending" or code_toks[2].value == "descending")
+    return false
+
+function router_is_memelang_call(t: String, forced: Bool) -> Bool:
+    if forced:
+        return true
+    if not (t contains "("):
+        return false
+    define toks_opt: Optional<List<Token>> as router_code_tokens(t)
+    if toks_opt is nothing:
+        return false
+    define code_toks: List<Token> as value of toks_opt
+    define n: Int as length of code_toks
+    if n < 4:
+        return false
+    if code_toks[0].value != "call" or code_toks[1].kind != "identifier" or code_toks[2].value != "(":
+        return false
+    return router_matching_paren_end(code_toks, 2) == n - 1
+
+function router_is_memelang_filter(t: String, forced: Bool) -> Bool:
+    if forced:
+        return true
+    if not (t contains "where"):
+        return false
+    define toks_opt: Optional<List<Token>> as router_code_tokens(t)
+    if toks_opt is nothing:
+        return false
+    define code_toks: List<Token> as value of toks_opt
+    define n: Int as length of code_toks
+    if n < 4:
+        return false
+    return code_toks[0].value == "filter" and code_toks[1].kind == "identifier" and code_toks[2].kind != "string" and code_toks[2].value == "where"
+
+function router_is_memelang_stmt_words(t: String, words: List<String>, forced: Bool) -> Bool:
+    if length of words == 0:
+        return false
+    define w0: String as words[0]
+    if w0 == "exit":
+        return router_is_exit_with_code(words)
+    if w0 == "sort":
+        return router_is_memelang_sort(t, forced)
+    if w0 == "call":
+        return router_is_memelang_call(t, forced)
+    if w0 == "filter":
+        return router_is_memelang_filter(t, forced)
+    if router_is_single_starter(w0):
+        return true
+    if router_is_multiword_starter(words):
+        return true
+    return false
+
+function router_is_memelang_stmt(t: String, forced: Bool) -> Bool:
+    define trimmed: String as trim_ascii_ws(t)
+    if trimmed == "":
+        return false
+    define c0: String as char at 0 of trimmed
+    if not (is letter c0 or c0 == "_"):
+        return false
+    return router_is_memelang_stmt_words(trimmed, router_split_ws(trimmed), forced)
+
+function router_is_session_call(t: String, session_funcs: List<String>) -> Bool:
+    if length of session_funcs == 0:
+        return false
+    if not (t contains "("):
+        return false
+    define tn: Int as length of string t
+    if tn == 0:
+        return false
+    define c0: String as char at 0 of t
+    if not (is letter c0 or c0 == "_"):
+        return false
+    define id_end: Int as 0
+    while id_end < tn:
+        define ch: String as char at id_end of t
+        if is_ascii_ws_ch(ch) or ch == "(":
+            break
+        set id_end to id_end + 1
+    if id_end == 0 or not has_str(session_funcs, slice t from 0 to id_end):
+        return false
+    define toks_opt: Optional<List<Token>> as router_code_tokens(t)
+    if toks_opt is nothing:
+        return false
+    define code_toks: List<Token> as value of toks_opt
+    define n: Int as length of code_toks
+    if n < 3:
+        return false
+    define fn_tok: Token as code_toks[0]
+    if fn_tok.kind != "identifier" and fn_tok.kind != "keyword":
+        return false
+    if code_toks[1].value != "(":
+        return false
+    if not has_str(session_funcs, fn_tok.value):
+        return false
+    return router_matching_paren_end(code_toks, 1) == n - 1
+
+function line_needs_block(memelang_line: String) -> Bool:
+    define n: Int as length of string memelang_line
+    define in_string: Bool as false
+    define escaped: Bool as false
+    define last_non_ws: String as ""
+    define i: Int as 0
+    while i < n:
+        define ch: String as char at i of memelang_line
+        if in_string:
+            set last_non_ws to "\""
+            if escaped:
+                set escaped to false
+            else if ch == "\\":
+                set escaped to true
+            else if ch == "\"":
+                set in_string to false
+        else:
+            if ch == "#":
+                break
+            if ch == "\"":
+                set in_string to true
+                set last_non_ws to ch
+            else if not is_ascii_ws_ch(ch):
+                set last_non_ws to ch
+        set i to i + 1
+    return (not in_string) and last_non_ws == ":"
+
+function is_continuation_header(line: String) -> Bool:
+    define n: Int as length of string line
+    if n == 0:
+        return false
+    define c0: String as char at 0 of line
+    if c0 == " " or c0 == "\t":
+        return false
+    if not line_needs_block(line):
+        return false
+    define toks_opt: Optional<List<Token>> as router_code_tokens(line)
+    if toks_opt is nothing:
+        return false
+    define code_toks: List<Token> as value of toks_opt
+    define nt: Int as length of code_toks
+    if nt < 2:
+        return false
+    if code_toks[nt - 1].value != ":":
+        return false
+    define w0: String as code_toks[0].value
+    if w0 == "else":
+        if nt == 2:
+            return true
+        if nt >= 4 and code_toks[1].value == "if":
+            return true
+        return false
+    if w0 == "when" and nt >= 3:
+        return true
+    if w0 == "otherwise" and nt == 2:
+        return true
+    return false
+
+function feed_block_line(state: BlockAccState, line: String, interactive: Bool) -> BlockStepResult:
+    if not state.active:
+        define init_state: BlockAccState as BlockAccState(active=true, buffer=line)
+        return BlockStepResult(state=init_state, ready=false, completed_block="", reprocess_current=false)
+    define trimmed: String as trim_ascii_ws(line)
+    if interactive:
+        if trimmed == "":
+            define done_state: BlockAccState as BlockAccState(active=false, buffer="")
+            return BlockStepResult(state=done_state, ready=true, completed_block=state.buffer, reprocess_current=false)
+    else if trimmed != "":
+        define c0: String as char at 0 of line
+        if c0 != " " and c0 != "\t" and not is_continuation_header(line):
+            define flush_state: BlockAccState as BlockAccState(active=false, buffer="")
+            return BlockStepResult(state=flush_state, ready=true, completed_block=state.buffer, reprocess_current=true)
+    define next_buf: String as state.buffer + "\n" + line
+    if state.buffer == "":
+        set next_buf to line
+    define cont_state: BlockAccState as BlockAccState(active=true, buffer=next_buf)
+    return BlockStepResult(state=cont_state, ready=false, completed_block="", reprocess_current=false)
+
+function strip_shebang_preserve_lines(source: String) -> String:
+    if not (source starts with "#!"):
+        return source
+    define n: Int as length of string source
+    define i: Int as 0
+    while i < n:
+        if char at i of source == "\n":
+            return "#" + (slice source from i to n)
+        set i to i + 1
+    return "#"
+
+function classify_line(line: String, session_funcs: List<String>) -> RouteDecision:
+    define t: String as trim_ascii_ws(line)
+    if t == "" or t starts with "#":
+        return RouteDecision(kind="empty", payload="", arg="")
+    define n: Int as length of string t
+    if t starts with "!":
+        if n == 1:
+            return RouteDecision(kind="empty", payload="", arg="")
+        if t == "!!":
+            return RouteDecision(kind="history_ref", payload="!!", arg="")
+        define c1: String as char at 1 of t
+        if c1 == " " or c1 == "\t":
+            define posix_rest: String as trim_ascii_ws(slice t from 1 to n)
+            if posix_rest == "":
+                return RouteDecision(kind="empty", payload="", arg="")
+            return RouteDecision(kind="posix", payload=posix_rest, arg="")
+        define suffix: String as slice t from 1 to n
+        if router_is_all_digits(suffix):
+            return RouteDecision(kind="history_ref", payload=t, arg="")
+        return RouteDecision(kind="error", payload="Invalid history expansion: " + t, arg="")
+    if t starts with ":":
+        define meme_rest: String as trim_ascii_ws(slice t from 1 to n)
+        if meme_rest == "":
+            return RouteDecision(kind="empty", payload="", arg="")
+        if line_needs_block(meme_rest) or router_is_memelang_stmt(meme_rest, true):
+            return RouteDecision(kind="memelang", payload=meme_rest, arg="")
+        return RouteDecision(kind="expr_eval", payload=meme_rest, arg="")
+    define c0: String as char at 0 of t
+    if c0 == "/" or c0 == "$" or not (is letter c0 or c0 == "_"):
+        return RouteDecision(kind="posix", payload=t, arg="")
+    define words: List<String> as router_split_ws(t)
+    define w0: String as words[0]
+    if w0 == "exit" and router_is_exit_with_code(words):
+        return RouteDecision(kind="memelang", payload=t, arg="")
+    if router_is_builtin(w0):
+        define b_arg: String as router_tail_after_first_word(t)
+        if w0 == "pwd" and b_arg != "" and router_has_unquoted_shell_op(b_arg):
+            return RouteDecision(kind="posix", payload=t, arg="")
+        return RouteDecision(kind="builtin", payload=w0, arg=b_arg)
+    if router_is_memelang_stmt_words(t, words, false):
+        return RouteDecision(kind="memelang", payload=t, arg="")
+    if router_is_session_call(t, session_funcs):
+        return RouteDecision(kind="memelang", payload=t, arg="")
+    return RouteDecision(kind="posix", payload=t, arg="")

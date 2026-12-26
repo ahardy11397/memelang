@@ -1,0 +1,663 @@
+# json_rt.meme - Schema-validated runtime JSON engine for memesh
+use value
+use checker
+
+record JsonTok:
+    kind: String
+    str_val: String
+    int_val: Int
+    float_val: Float
+    is_int: Bool
+    bool_val: Bool
+
+record JsonLexResult:
+    ok: Bool
+    tokens: List<JsonTok>
+
+record JsonStrStep:
+    ok: Bool
+    str_val: String
+    next_pos: Int
+
+record JsonNumStep:
+    ok: Bool
+    tok: JsonTok
+    next_pos: Int
+
+record JsonParseStep:
+    ok: Bool
+    val: Value
+    next_pos: Int
+
+function json_make_tok(kind: String, str_val: String, int_val: Int, float_val: Float, is_int: Bool, bool_val: Bool) -> JsonTok:
+    return JsonTok(kind=kind, str_val=str_val, int_val=int_val, float_val=float_val, is_int=is_int, bool_val=bool_val)
+
+function json_is_ws(ch: String) -> Bool:
+    return ch == " " or ch == "\t" or ch == "\r"
+
+function json_parse_hex4(s: String, start_i: Int) -> Int:
+    if start_i < 0 or start_i + 4 > length of string s:
+        return -1
+    define acc: Int as 0
+    define k: Int as 0
+    while k < 4:
+        define d: Int as hex_digit_val(char at (start_i + k) of s)
+        if d < 0:
+            return -1
+        set acc to acc * 16 + d
+        set k to k + 1
+    return acc
+
+function json_try_parse_int64(s: String) -> Optional<Int>:
+    define n: Int as length of string s
+    if n == 0:
+        return nothing
+    define start: Int as 0
+    if char at 0 of s == "-":
+        set start to 1
+    if start >= n:
+        return nothing
+    define i: Int as start
+    while i < n:
+        if not is_ascii_digit(char at i of s):
+            return nothing
+        set i to i + 1
+    return parse_int64_opt(s)
+
+function json_float_to_exact_int64(v: Float) -> Optional<Int>:
+    if v != v or v * 0.0 != 0.0:
+        return nothing
+    if v >= -9223372036854775808.0 and v < 9223372036854775808.0:
+        define cand: String as format v with 0 decimals
+        define iv_opt: Optional<Int> as json_try_parse_int64(cand)
+        if iv_opt is not nothing:
+            define iv: Int as value of iv_opt
+            if float of iv == v:
+                return optional iv
+    return nothing
+
+function json_parts_to_float(neg: Bool, int_digits: String, frac_digits: String, exp_neg: Bool, exp_digits: String) -> Optional<Float>:
+    define exp_mag: Int as 0
+    define exp_overflow: Bool as false
+    define exp_len: Int as length of string exp_digits
+    define ei: Int as 0
+    while ei < exp_len:
+        define d: Int as (number of (char at ei of exp_digits)) - 48
+        if exp_mag > 1000000:
+            set exp_overflow to true
+        else:
+            set exp_mag to exp_mag * 10 + d
+        set ei to ei + 1
+    define exp_val: Int as exp_mag
+    if exp_neg:
+        set exp_val to -exp_mag
+
+    define all_digits: String as int_digits + frac_digits
+    define all_len: Int as length of string all_digits
+    define nz: Int as 0
+    while nz < all_len and char at nz of all_digits == "0":
+        set nz to nz + 1
+    if nz == all_len:
+        if neg:
+            return optional (-0.0)
+        return optional 0.0
+
+    if exp_overflow:
+        if exp_neg:
+            if neg:
+                return optional (-0.0)
+            return optional 0.0
+        return nothing
+
+    define sig_digits: String as slice all_digits from nz to all_len
+    define sig_len: Int as length of string sig_digits
+    define dec_exp: Int as exp_val - (length of string frac_digits)
+    define eff_exp: Int as dec_exp + sig_len - 1
+    if eff_exp > 308:
+        return nothing
+    if eff_exp < -324:
+        if neg:
+            return optional (-0.0)
+        return optional 0.0
+
+    define k: Int as 17
+    if sig_len < k:
+        set k to sig_len
+    define mant_int: Int as 0
+    define mi: Int as 0
+    while mi < k:
+        set mant_int to mant_int * 10 + ((number of (char at mi of sig_digits)) - 48)
+        set mi to mi + 1
+    if sig_len > k:
+        define next_d: Int as (number of (char at k of sig_digits)) - 48
+        if next_d >= 5:
+            set mant_int to mant_int + 1
+
+    define scale_exp: Int as dec_exp + (sig_len - k)
+    define res: Float as float of mant_int
+    if scale_exp > 0:
+        set res to res * pow10_pos(scale_exp)
+    else if scale_exp < 0:
+        define neg_e: Int as -scale_exp
+        if neg_e > 308:
+            set res to res / pow10_pos(100)
+            set res to res / pow10_pos(neg_e - 100)
+        else:
+            set res to res / pow10_pos(neg_e)
+
+    if res != res or res * 0.0 != 0.0:
+        return nothing
+    if neg:
+        set res to -res
+    return optional res
+
+function json_lex_string(line: String, start_pos: Int, line_len: Int) -> JsonStrStep:
+    define i: Int as start_pos + 1
+    define out: String as ""
+    define seg_start: Int as i
+    define closed: Bool as false
+    while i < line_len:
+        define c: String as char at i of line
+        if c == "\"":
+            if i > seg_start:
+                set out to out + (slice line from seg_start to i)
+            set i to i + 1
+            set closed to true
+            break
+        if number of c < 32:
+            return JsonStrStep(ok=false, str_val="", next_pos=i)
+        if c == "\\":
+            if i > seg_start:
+                set out to out + (slice line from seg_start to i)
+            if i + 1 >= line_len:
+                return JsonStrStep(ok=false, str_val="", next_pos=i)
+            define esc: String as char at (i + 1) of line
+            if esc == "\"":
+                set out to out + "\""
+                set i to i + 2
+            else if esc == "\\":
+                set out to out + "\\"
+                set i to i + 2
+            else if esc == "/":
+                set out to out + "/"
+                set i to i + 2
+            else if esc == "b":
+                set out to out + (character of 8)
+                set i to i + 2
+            else if esc == "f":
+                set out to out + (character of 12)
+                set i to i + 2
+            else if esc == "n":
+                set out to out + "\n"
+                set i to i + 2
+            else if esc == "r":
+                set out to out + "\r"
+                set i to i + 2
+            else if esc == "t":
+                set out to out + "\t"
+                set i to i + 2
+            else if esc == "u":
+                define cp: Int as json_parse_hex4(line, i + 2)
+                if cp < 0:
+                    return JsonStrStep(ok=false, str_val="", next_pos=i)
+                set i to i + 6
+                if cp >= 55296 and cp <= 56319:
+                    if i + 6 > line_len:
+                        return JsonStrStep(ok=false, str_val="", next_pos=i)
+                    if char at i of line != "\\" or char at (i + 1) of line != "u":
+                        return JsonStrStep(ok=false, str_val="", next_pos=i)
+                    define cp2: Int as json_parse_hex4(line, i + 2)
+                    if cp2 < 56320 or cp2 > 57343:
+                        return JsonStrStep(ok=false, str_val="", next_pos=i)
+                    define full_cp: Int as 65536 + (cp - 55296) * 1024 + (cp2 - 56320)
+                    set out to out + (character of full_cp)
+                    set i to i + 6
+                else if cp == 0 or (cp >= 56320 and cp <= 57343):
+                    return JsonStrStep(ok=false, str_val="", next_pos=i)
+                else:
+                    set out to out + (character of cp)
+            else:
+                return JsonStrStep(ok=false, str_val="", next_pos=i)
+            set seg_start to i
+        else:
+            set i to i + 1
+    if not closed:
+        return JsonStrStep(ok=false, str_val="", next_pos=i)
+    return JsonStrStep(ok=true, str_val=out, next_pos=i)
+
+function json_lex_number(line: String, start_pos: Int, line_len: Int) -> JsonNumStep:
+    define bad_tok: JsonTok as json_make_tok("num", "", 0, 0.0, false, false)
+    define i: Int as start_pos
+    define neg: Bool as false
+    if i < line_len and char at i of line == "-":
+        set neg to true
+        set i to i + 1
+    if i >= line_len or not is_ascii_digit(char at i of line):
+        return JsonNumStep(ok=false, tok=bad_tok, next_pos=i)
+
+    define int_digits: String as ""
+    if char at i of line == "0":
+        set int_digits to "0"
+        set i to i + 1
+        if i < line_len and is_ascii_digit(char at i of line):
+            return JsonNumStep(ok=false, tok=bad_tok, next_pos=i)
+    else:
+        define d_start: Int as i
+        while i < line_len and is_ascii_digit(char at i of line):
+            set i to i + 1
+        set int_digits to slice line from d_start to i
+
+    define has_dot_or_exp: Bool as false
+    define frac_digits: String as ""
+    if i < line_len and char at i of line == ".":
+        set has_dot_or_exp to true
+        set i to i + 1
+        define f_start: Int as i
+        while i < line_len and is_ascii_digit(char at i of line):
+            set i to i + 1
+        if i == f_start:
+            return JsonNumStep(ok=false, tok=bad_tok, next_pos=i)
+        set frac_digits to slice line from f_start to i
+
+    define exp_neg: Bool as false
+    define exp_digits: String as ""
+    if i < line_len and (char at i of line == "e" or char at i of line == "E"):
+        set has_dot_or_exp to true
+        set i to i + 1
+        if i < line_len and (char at i of line == "+" or char at i of line == "-"):
+            if char at i of line == "-":
+                set exp_neg to true
+            set i to i + 1
+        define e_start: Int as i
+        while i < line_len and is_ascii_digit(char at i of line):
+            set i to i + 1
+        if i == e_start:
+            return JsonNumStep(ok=false, tok=bad_tok, next_pos=i)
+        set exp_digits to slice line from e_start to i
+
+    define f_opt: Optional<Float> as json_parts_to_float(neg, int_digits, frac_digits, exp_neg, exp_digits)
+    if f_opt is nothing:
+        return JsonNumStep(ok=false, tok=bad_tok, next_pos=i)
+    define fval: Float as value of f_opt
+
+    define is_int: Bool as false
+    define ival: Int as 0
+    if not has_dot_or_exp:
+        define raw_int: String as int_digits
+        if neg:
+            set raw_int to "-" + int_digits
+        define i_opt: Optional<Int> as json_try_parse_int64(raw_int)
+        if i_opt is not nothing:
+            set is_int to true
+            set ival to value of i_opt
+    else:
+        define fi_opt: Optional<Int> as json_float_to_exact_int64(fval)
+        if fi_opt is not nothing:
+            set is_int to true
+            set ival to value of fi_opt
+
+    define tok: JsonTok as json_make_tok("num", "", ival, fval, is_int, false)
+    return JsonNumStep(ok=true, tok=tok, next_pos=i)
+
+function json_tokenize(raw: String) -> JsonLexResult:
+    define tokens: List<JsonTok> as empty List<JsonTok>
+    define lines: List<String> as split raw by "\n"
+    for each line in lines:
+        define line_len: Int as length of string line
+        define i: Int as 0
+        while i < line_len:
+            define ch: String as char at i of line
+            if json_is_ws(ch):
+                set i to i + 1
+            else if ch == "{":
+                append json_make_tok("lbrace", "", 0, 0.0, false, false) to tokens
+                set i to i + 1
+            else if ch == "}":
+                append json_make_tok("rbrace", "", 0, 0.0, false, false) to tokens
+                set i to i + 1
+            else if ch == "[":
+                append json_make_tok("lbrack", "", 0, 0.0, false, false) to tokens
+                set i to i + 1
+            else if ch == "]":
+                append json_make_tok("rbrack", "", 0, 0.0, false, false) to tokens
+                set i to i + 1
+            else if ch == ":":
+                append json_make_tok("colon", "", 0, 0.0, false, false) to tokens
+                set i to i + 1
+            else if ch == ",":
+                append json_make_tok("comma", "", 0, 0.0, false, false) to tokens
+                set i to i + 1
+            else if ch == "\"":
+                define s_step: JsonStrStep as json_lex_string(line, i, line_len)
+                if not s_step.ok:
+                    return JsonLexResult(ok=false, tokens=tokens)
+                append json_make_tok("str", s_step.str_val, 0, 0.0, false, false) to tokens
+                set i to s_step.next_pos
+            else if ch == "-" or is_ascii_digit(ch):
+                define n_step: JsonNumStep as json_lex_number(line, i, line_len)
+                if not n_step.ok:
+                    return JsonLexResult(ok=false, tokens=tokens)
+                append n_step.tok to tokens
+                set i to n_step.next_pos
+            else if ch == "t" and i + 4 <= line_len and (slice line from i to i + 4) == "true":
+                append json_make_tok("bool", "", 0, 0.0, false, true) to tokens
+                set i to i + 4
+            else if ch == "f" and i + 5 <= line_len and (slice line from i to i + 5) == "false":
+                append json_make_tok("bool", "", 0, 0.0, false, false) to tokens
+                set i to i + 5
+            else if ch == "n" and i + 4 <= line_len and (slice line from i to i + 4) == "null":
+                append json_make_tok("null", "", 0, 0.0, false, false) to tokens
+                set i to i + 4
+            else:
+                return JsonLexResult(ok=false, tokens=tokens)
+    return JsonLexResult(ok=true, tokens=tokens)
+
+function json_parse_array(tokens: List<JsonTok>, pos: Int, depth: Int) -> JsonParseStep:
+    if depth >= 128:
+        return JsonParseStep(ok=false, val=make_nothing(), next_pos=pos)
+    define n: Int as length of tokens
+    define cur: Int as pos + 1
+    define items: List<Value> as empty List<Value>
+    if cur < n and tokens[cur].kind == "rbrack":
+        return JsonParseStep(ok=true, val=make_list(items, "JsonArray"), next_pos=cur + 1)
+    while cur < n:
+        define elem_step: JsonParseStep as json_parse_val(tokens, cur, depth + 1)
+        if not elem_step.ok:
+            return JsonParseStep(ok=false, val=make_nothing(), next_pos=cur)
+        append elem_step.val to items
+        set cur to elem_step.next_pos
+        if cur >= n:
+            return JsonParseStep(ok=false, val=make_nothing(), next_pos=cur)
+        if tokens[cur].kind == "comma":
+            set cur to cur + 1
+            continue
+        if tokens[cur].kind == "rbrack":
+            return JsonParseStep(ok=true, val=make_list(items, "JsonArray"), next_pos=cur + 1)
+        return JsonParseStep(ok=false, val=make_nothing(), next_pos=cur)
+    return JsonParseStep(ok=false, val=make_nothing(), next_pos=cur)
+
+function json_parse_object(tokens: List<JsonTok>, pos: Int, depth: Int) -> JsonParseStep:
+    if depth >= 128:
+        return JsonParseStep(ok=false, val=make_nothing(), next_pos=pos)
+    define n: Int as length of tokens
+    define cur: Int as pos + 1
+    define keys: List<Value> as empty List<Value>
+    define vals: List<Value> as empty List<Value>
+    if cur < n and tokens[cur].kind == "rbrace":
+        return JsonParseStep(ok=true, val=make_map(keys, vals, "JsonObject"), next_pos=cur + 1)
+    while cur < n:
+        if tokens[cur].kind != "str":
+            return JsonParseStep(ok=false, val=make_nothing(), next_pos=cur)
+        define k_str: String as tokens[cur].str_val
+        set cur to cur + 1
+        if cur >= n or tokens[cur].kind != "colon":
+            return JsonParseStep(ok=false, val=make_nothing(), next_pos=cur)
+        set cur to cur + 1
+        define val_step: JsonParseStep as json_parse_val(tokens, cur, depth + 1)
+        if not val_step.ok:
+            return JsonParseStep(ok=false, val=make_nothing(), next_pos=cur)
+        append make_str(k_str) to keys
+        append val_step.val to vals
+        set cur to val_step.next_pos
+        if cur >= n:
+            return JsonParseStep(ok=false, val=make_nothing(), next_pos=cur)
+        if tokens[cur].kind == "comma":
+            set cur to cur + 1
+            continue
+        if tokens[cur].kind == "rbrace":
+            return JsonParseStep(ok=true, val=make_map(keys, vals, "JsonObject"), next_pos=cur + 1)
+        return JsonParseStep(ok=false, val=make_nothing(), next_pos=cur)
+    return JsonParseStep(ok=false, val=make_nothing(), next_pos=cur)
+
+function json_parse_val(tokens: List<JsonTok>, pos: Int, depth: Int) -> JsonParseStep:
+    if depth > 128 or pos >= length of tokens:
+        return JsonParseStep(ok=false, val=make_nothing(), next_pos=pos)
+    define tok: JsonTok as tokens[pos]
+    if tok.kind == "null":
+        return JsonParseStep(ok=true, val=make_nothing(), next_pos=pos + 1)
+    if tok.kind == "bool":
+        return JsonParseStep(ok=true, val=make_bool(tok.bool_val), next_pos=pos + 1)
+    if tok.kind == "str":
+        return JsonParseStep(ok=true, val=make_str(tok.str_val), next_pos=pos + 1)
+    if tok.kind == "num":
+        if tok.is_int:
+            return JsonParseStep(ok=true, val=make_int(tok.int_val), next_pos=pos + 1)
+        return JsonParseStep(ok=true, val=make_float(tok.float_val), next_pos=pos + 1)
+    if tok.kind == "lbrack":
+        return json_parse_array(tokens, pos, depth)
+    if tok.kind == "lbrace":
+        return json_parse_object(tokens, pos, depth)
+    return JsonParseStep(ok=false, val=make_nothing(), next_pos=pos)
+
+function json_parse_str_doc(raw: String) -> Optional<Value>:
+    define lex_res: JsonLexResult as json_tokenize(raw)
+    if not lex_res.ok or length of lex_res.tokens == 0:
+        return nothing
+    define step: JsonParseStep as json_parse_val(lex_res.tokens, 0, 0)
+    if not step.ok or step.next_pos != length of lex_res.tokens:
+        return nothing
+    return optional step.val
+
+function json_resolve_record(rec_name: String, records: List<RecordDef>) -> Optional<RecordDef>:
+    define r_opt: Optional<RecordDef> as find_record(records, rec_name)
+    if r_opt is not nothing:
+        return r_opt
+    return find_record(builtin_record_defs(), rec_name)
+
+function json_decode_val(jv: Value, ftype: String, records: List<RecordDef>, depth: Int) -> Optional<Value>:
+    if depth > 128:
+        return nothing
+    if ftype == "Int":
+        if jv.kind == "Int":
+            return optional make_int(jv.int_val)
+        return nothing
+    if ftype == "Float":
+        if jv.kind == "Float":
+            return optional make_float(jv.float_val)
+        if jv.kind == "Int":
+            return optional make_float(float of jv.int_val)
+        return nothing
+    if ftype == "String":
+        if jv.kind == "String":
+            return optional make_str(jv.str_val)
+        return nothing
+    if ftype == "Bool":
+        if jv.kind == "Bool":
+            return optional make_bool(jv.bool_val)
+        return nothing
+    if ftype starts with "Optional<" and ftype ends with ">":
+        define inner: String as element_type_of(ftype)
+        if length of string inner == 0 or inner starts with "Optional<":
+            return nothing
+        if jv.kind == "Nothing":
+            return optional make_opt(nothing, ftype)
+        define dec_opt: Optional<Value> as json_decode_val(jv, inner, records, depth)
+        if dec_opt is nothing:
+            return nothing
+        return optional make_opt(dec_opt, ftype)
+    if (ftype starts with "List<" or ftype starts with "Set<") and ftype ends with ">":
+        define el_t: String as element_type_of(ftype)
+        if length of string el_t == 0 or jv.kind != "List":
+            return nothing
+        define items: List<Value> as empty List<Value>
+        for each el in jv.list_val:
+            define dec_el: Optional<Value> as json_decode_val(el, el_t, records, depth + 1)
+            if dec_el is nothing:
+                return nothing
+            append value of dec_el to items
+        if ftype starts with "Set<":
+            return optional make_set(items, ftype)
+        return optional make_list(items, ftype)
+    if ftype starts with "Map<" and ftype ends with ">":
+        define kt: String as map_key_type_of(ftype)
+        define vt: String as map_val_type_of(ftype)
+        if (kt != "String" and kt != "Int") or length of string vt == 0 or jv.kind != "Map":
+            return nothing
+        define out_keys: List<Value> as empty List<Value>
+        define out_vals: List<Value> as empty List<Value>
+        define n: Int as length of jv.map_keys
+        if length of jv.map_vals < n:
+            set n to length of jv.map_vals
+        define i: Int as 0
+        while i < n:
+            define k_str: String as jv.map_keys[i].str_val
+            define k_val: Value as make_str(k_str)
+            if kt == "Int":
+                define k_opt: Optional<Int> as json_try_parse_int64(k_str)
+                if k_opt is nothing:
+                    return nothing
+                set k_val to make_int(value of k_opt)
+            define v_opt: Optional<Value> as json_decode_val(jv.map_vals[i], vt, records, depth + 1)
+            if v_opt is nothing:
+                return nothing
+            append k_val to out_keys
+            append value of v_opt to out_vals
+            set i to i + 1
+        return optional make_map(out_keys, out_vals, ftype)
+
+    define rec_opt: Optional<RecordDef> as json_resolve_record(ftype, records)
+    if rec_opt is not nothing:
+        if jv.kind != "Map":
+            return nothing
+        define rdef: RecordDef as value of rec_opt
+        define rf: List<String> as empty List<String>
+        define rv: List<Value> as empty List<Value>
+        for each fd in rdef.fields:
+            define idx: Int as map_find_key(jv.map_keys, make_str(fd.name))
+            if idx == -1:
+                if fd.field_type starts with "Optional<" and fd.field_type ends with ">":
+                    append fd.name to rf
+                    append make_opt(nothing, fd.field_type) to rv
+                else:
+                    return nothing
+            else:
+                define fv_opt: Optional<Value> as json_decode_val(jv.map_vals[idx], fd.field_type, records, depth + 1)
+                if fv_opt is nothing:
+                    return nothing
+                append fd.name to rf
+                append value of fv_opt to rv
+        return optional make_record(rdef.name, rf, rv)
+    return nothing
+
+function decode_json_list_str(raw: String, elem_type: String) -> Optional<Value>:
+    if elem_type != "Int" and elem_type != "Float" and elem_type != "String" and elem_type != "Bool":
+        return nothing
+    define jv_opt: Optional<Value> as json_parse_str_doc(raw)
+    if jv_opt is nothing:
+        return nothing
+    define empty_recs: List<RecordDef> as empty List<RecordDef>
+    return json_decode_val(value of jv_opt, "List<" + elem_type + ">", empty_recs, 0)
+
+function decode_json_record_str(raw: String, rec_name: String, records: List<RecordDef>) -> Optional<Value>:
+    if json_resolve_record(rec_name, records) is nothing:
+        return nothing
+    define jv_opt: Optional<Value> as json_parse_str_doc(raw)
+    if jv_opt is nothing:
+        return nothing
+    return json_decode_val(value of jv_opt, rec_name, records, 0)
+
+function decode_json_records_str(raw: String, rec_name: String, records: List<RecordDef>) -> Optional<Value>:
+    if json_resolve_record(rec_name, records) is nothing:
+        return nothing
+    define jv_opt: Optional<Value> as json_parse_str_doc(raw)
+    if jv_opt is nothing:
+        return nothing
+    return json_decode_val(value of jv_opt, "List<" + rec_name + ">", records, 0)
+
+function json_escape_string(s: String) -> String:
+    define hex_chars: String as "0123456789abcdef"
+    define n: Int as length of string s
+    define out: String as ""
+    define seg_start: Int as 0
+    define i: Int as 0
+    while i < n:
+        define ch: String as char at i of s
+        define code: Int as number of ch
+        if ch == "\"" or ch == "\\" or ch == "\n" or ch == "\r" or ch == "\t" or code < 32:
+            if i > seg_start:
+                set out to out + (slice s from seg_start to i)
+            if ch == "\"":
+                set out to out + "\\\""
+            else if ch == "\\":
+                set out to out + "\\\\"
+            else if ch == "\n":
+                set out to out + "\\n"
+            else if ch == "\r":
+                set out to out + "\\r"
+            else if ch == "\t":
+                set out to out + "\\t"
+            else:
+                define hi: Int as code / 16
+                define lo: Int as code % 16
+                set out to out + "\\u00" + (char at hi of hex_chars) + (char at lo of hex_chars)
+            set seg_start to i + 1
+        set i to i + 1
+    if n > seg_start:
+        set out to out + (slice s from seg_start to n)
+    return "\"" + out + "\""
+
+function json_format_float(v: Float) -> String:
+    if v != v or v * 0.0 != 0.0:
+        return "null"
+    if v >= -9000000000.0 and v <= 9000000000.0:
+        define s: String as format v with 6 decimals
+        if s contains ".":
+            set s to strip_trailing_zeros(s)
+            if s ends with ".":
+                set s to s + "0"
+        return s
+    return format_float_val(v)
+
+function encode_json_value(v: Value, depth: Int) -> String:
+    if depth > 128:
+        return "null"
+    if v.kind == "Int":
+        return text of v.int_val
+    if v.kind == "Float":
+        return json_format_float(v.float_val)
+    if v.kind == "String":
+        return json_escape_string(v.str_val)
+    if v.kind == "Bool":
+        if v.bool_val:
+            return "true"
+        return "false"
+    if v.kind == "Nothing" or v.kind == "Void":
+        return "null"
+    if v.kind == "Optional":
+        if v.opt_inner is nothing:
+            return "null"
+        return encode_json_value(value of v.opt_inner, depth + 1)
+    if v.kind == "List" or v.kind == "Set":
+        define parts: List<String> as empty List<String>
+        for each el in v.list_val:
+            append encode_json_value(el, depth + 1) to parts
+        return "[" + (join parts with ",") + "]"
+    if v.kind == "Map":
+        define parts: List<String> as empty List<String>
+        define n: Int as length of v.map_keys
+        if length of v.map_vals < n:
+            set n to length of v.map_vals
+        define i: Int as 0
+        while i < n:
+            define k_val: Value as v.map_keys[i]
+            define k_str: String as ""
+            if k_val.kind == "Int":
+                set k_str to json_escape_string(text of k_val.int_val)
+            else if k_val.kind == "String":
+                set k_str to json_escape_string(k_val.str_val)
+            else:
+                set k_str to json_escape_string(format_value(k_val))
+            append k_str + ":" + encode_json_value(v.map_vals[i], depth + 1) to parts
+            set i to i + 1
+        return "{" + (join parts with ",") + "}"
+    if v.kind == "Record":
+        define parts: List<String> as empty List<String>
+        define n: Int as length of v.rec_fields
+        if length of v.rec_vals < n:
+            set n to length of v.rec_vals
+        define i: Int as 0
+        while i < n:
+            append json_escape_string(v.rec_fields[i]) + ":" + encode_json_value(v.rec_vals[i], depth + 1) to parts
+            set i to i + 1
+        return "{" + (join parts with ",") + "}"
+    return "null"

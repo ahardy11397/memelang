@@ -1,0 +1,873 @@
+# 03_eval_and_bridge_test.meme - Unit tests for POSIX bridge, builtins, history, and evaluator
+use ../../value
+use ../../posix
+use ../../ast
+use ../../stmt
+use ../../eval_expr
+use ../../eval_stmt
+
+function test_find_session_var(sess: Session, name: String) -> Optional<Value>:
+    if length of sess.frames == 0:
+        return nothing
+    define entries: List<ScopeEntry> as sess.frames[0].entries
+    define i: Int as length of entries - 1
+    while i >= 0:
+        if entries[i].name == name:
+            return optional entries[i].val
+        set i to i - 1
+    return nothing
+
+function test_find_session_type(sess: Session, name: String) -> String:
+    if length of sess.frames == 0:
+        return ""
+    define entries: List<ScopeEntry> as sess.frames[0].entries
+    define i: Int as length of entries - 1
+    while i >= 0:
+        if entries[i].name == name:
+            return entries[i].var_type
+        set i to i - 1
+    return ""
+
+function test_find_export_item(items: List<ShellEnvItem>, name: String) -> Optional<ShellEnvItem>:
+    for each it in items:
+        if it.name == name:
+            return optional it
+    return nothing
+
+test posix_bridge_and_builtins_test:
+    # 1. POSIX identifier and denylist filtering
+    assert is_valid_posix_ident("foo_1")
+    assert is_valid_posix_ident("TARGET")
+    assert is_valid_posix_ident("_priv")
+    assert is_valid_posix_ident("A")
+    assert not is_valid_posix_ident("")
+    assert not is_valid_posix_ident("1abc")
+    assert not is_valid_posix_ident("bad-name")
+    assert not is_valid_posix_ident("foo bar")
+    assert not is_valid_posix_ident("a=b")
+    assert not is_valid_posix_ident("foo.bar")
+
+    assert is_bridge_allowed_name("foo_1")
+    assert is_bridge_allowed_name("TARGET")
+    assert is_bridge_allowed_name("PATH_EXTRA")
+    assert is_bridge_allowed_name("ld_preload")
+    assert not is_bridge_allowed_name("LD_PRELOAD")
+    assert not is_bridge_allowed_name("LD_LIBRARY_PATH")
+    assert not is_bridge_allowed_name("DYLD_INSERT_LIBRARIES")
+    assert not is_bridge_allowed_name("IFS")
+    assert not is_bridge_allowed_name("ENV")
+    assert not is_bridge_allowed_name("BASH_ENV")
+    assert not is_bridge_allowed_name("CDPATH")
+    assert not is_bridge_allowed_name("PATH")
+    assert not is_bridge_allowed_name("HOME")
+    assert not is_bridge_allowed_name("SHELL")
+    assert not is_bridge_allowed_name("USER")
+    assert not is_bridge_allowed_name("MEMESH_HISTORY_FILE")
+    assert not is_bridge_allowed_name("MEMESH_TEST")
+    assert not is_bridge_allowed_name("MEME_SOURCE_DIR")
+    assert not is_bridge_allowed_name("MEME_QUIET_PROMPTS")
+    assert not is_bridge_allowed_name("SHELLOPTS")
+    assert not is_bridge_allowed_name("BASHOPTS")
+    assert not is_bridge_allowed_name("PS4")
+    assert not is_bridge_allowed_name("PROMPT_COMMAND")
+    assert not is_bridge_allowed_name("GCONV_PATH")
+    assert not is_bridge_allowed_name("PYTHONPATH")
+    assert not is_bridge_allowed_name("NODE_OPTIONS")
+    assert not is_bridge_allowed_name("TMPDIR")
+    assert not is_bridge_allowed_name("SSLKEYLOGFILE")
+    assert not is_bridge_allowed_name("GIT_SSH_COMMAND")
+    assert not is_bridge_allowed_name("bad-name")
+    assert not is_bridge_allowed_name("1abc")
+    assert not is_bridge_allowed_name("")
+
+    # 2. build_posix_argv filtering (scalars + denylist + -- end-of-options)
+    define mixed_env: List<ShellEnvItem> as empty List<ShellEnvItem>
+    append ShellEnvItem(name="OK_STR", val=make_str("hello"), type_name="String") to mixed_env
+    append ShellEnvItem(name="OK_INT", val=make_int(42), type_name="Int") to mixed_env
+    append ShellEnvItem(name="OK_FLT", val=make_float(2.5), type_name="Float") to mixed_env
+    append ShellEnvItem(name="OK_BOOL", val=make_bool(true), type_name="Bool") to mixed_env
+    append ShellEnvItem(name="LD_PRELOAD", val=make_str("/tmp/evil.so"), type_name="String") to mixed_env
+    append ShellEnvItem(name="PATH", val=make_str("/bad"), type_name="String") to mixed_env
+    append ShellEnvItem(name="MEMESH_HISTORY_FILE", val=make_str("/tmp/x"), type_name="String") to mixed_env
+    append ShellEnvItem(name="MEME_SOURCE_DIR", val=make_str("/tmp/m"), type_name="String") to mixed_env
+    append ShellEnvItem(name="PYTHONPATH", val=make_str("/tmp/p"), type_name="String") to mixed_env
+    append ShellEnvItem(name="bad-name", val=make_str("x"), type_name="String") to mixed_env
+    append ShellEnvItem(name="NON_SCALAR_LIST", val=make_list([make_int(1)], "List<Int>"), type_name="List<Int>") to mixed_env
+    append ShellEnvItem(name="NON_SCALAR_OPT", val=make_opt(optional make_int(1), "Optional<Int>"), type_name="Optional<Int>") to mixed_env
+
+    define argv1: List<String> as build_posix_argv("echo hi", mixed_env)
+    define n1: Int as length of argv1
+    assert n1 >= 9
+    assert argv1[0] == "/usr/bin/env" or argv1[0] == "/bin/env"
+    assert has_str(argv1, "OK_STR=hello")
+    assert has_str(argv1, "OK_INT=42")
+    assert has_str(argv1, "OK_FLT=2.5")
+    assert has_str(argv1, "OK_BOOL=true")
+    assert not has_str(argv1, "LD_PRELOAD=/tmp/evil.so")
+    assert not has_str(argv1, "PATH=/bad")
+    assert not has_str(argv1, "MEMESH_HISTORY_FILE=/tmp/x")
+    assert not has_str(argv1, "MEME_SOURCE_DIR=/tmp/m")
+    assert not has_str(argv1, "PYTHONPATH=/tmp/p")
+    assert not has_str(argv1, "bad-name=x")
+    assert argv1[n1 - 5] == "/bin/sh"
+    assert argv1[n1 - 4] == "-c"
+    assert argv1[n1 - 3] == "--"
+    assert argv1[n1 - 2] == "echo hi"
+    assert argv1[n1 - 1] == "memesh"
+
+    define denied_only: List<ShellEnvItem> as empty List<ShellEnvItem>
+    append ShellEnvItem(name="LD_PRELOAD", val=make_str("/tmp/evil.so"), type_name="String") to denied_only
+    append ShellEnvItem(name="HOME", val=make_str("/tmp/fake"), type_name="String") to denied_only
+    define argv2: List<String> as build_posix_argv("echo plain", denied_only)
+    assert length of argv2 == 5
+    assert argv2[0] == "/bin/sh"
+    assert argv2[1] == "-c"
+    assert argv2[2] == "--"
+    assert argv2[3] == "echo plain"
+    assert argv2[4] == "memesh"
+
+    define argv_dash: List<String> as build_posix_argv("-x", denied_only)
+    assert length of argv_dash == 5
+    assert argv_dash[2] == "--"
+    assert argv_dash[3] == "-x"
+    define argv_plus: List<String> as build_posix_argv("+e", denied_only)
+    assert length of argv_plus == 5
+    assert argv_plus[2] == "--"
+    assert argv_plus[3] == "+e"
+
+    # 2b. build_posix_argv size caps (16384 per value, 262144 total)
+    define chunk16: String as "0123456789abcdef"
+    define ci: Int as 0
+    while ci < 10:
+        set chunk16 to chunk16 + chunk16
+        set ci to ci + 1
+    assert length of string chunk16 == 16384
+    define over_16k: String as chunk16 + "X"
+    define cap_items: List<ShellEnvItem> as empty List<ShellEnvItem>
+    append ShellEnvItem(name="TOO_BIG", val=make_str(over_16k), type_name="String") to cap_items
+    append ShellEnvItem(name="EXACT_16K", val=make_str(chunk16), type_name="String") to cap_items
+    append ShellEnvItem(name="OK_TAIL", val=make_str("kept"), type_name="String") to cap_items
+    define argv_cap1: List<String> as build_posix_argv("echo cap1", cap_items)
+    assert not has_str(argv_cap1, "TOO_BIG=" + over_16k)
+    assert has_str(argv_cap1, "EXACT_16K=" + chunk16)
+    assert has_str(argv_cap1, "OK_TAIL=kept")
+
+    define tot_items: List<ShellEnvItem> as empty List<ShellEnvItem>
+    define ti: Int as 0
+    while ti < 18:
+        append ShellEnvItem(name="BIG_" + text of ti, val=make_str(chunk16), type_name="String") to tot_items
+        set ti to ti + 1
+    define argv_cap2: List<String> as build_posix_argv("echo cap2", tot_items)
+    assert has_str(argv_cap2, "BIG_0=" + chunk16)
+    assert not has_str(argv_cap2, "BIG_17=" + chunk16)
+
+    # Setup temp directory inside tests/tmp
+    define tmp_base: String as "tests_tmp"
+    define src_dir: String as environment variable "MEME_SOURCE_DIR" or else ""
+    if src_dir != "":
+        if src_dir ends with "/tests/meme":
+            set tmp_base to (slice src_dir from 0 to (length of string src_dir - 5)) + "/tmp"
+        else:
+            set tmp_base to src_dir + "/tmp"
+    else:
+        define cwd_now: String as current directory
+        if file exists "projects/memesh/posix.meme":
+            set tmp_base to cwd_now + "/projects/memesh/tests/tmp"
+        else if file exists "posix.meme":
+            set tmp_base to cwd_now + "/tests/tmp"
+        else:
+            set tmp_base to cwd_now + "/tests_tmp"
+    create directory tmp_base
+
+    # 3. Review Focus #1: metacharacter safety & run_posix_command
+    define out_file: String as tmp_base + "/bridge_meta.txt"
+    if file exists out_file:
+        delete file out_file
+    define meta_payload: String as "$(echo INJECT); echo safe"
+    define bridge_vars: List<ShellEnvItem> as empty List<ShellEnvItem>
+    append ShellEnvItem(name="P", val=make_str(meta_payload), type_name="String") to bridge_vars
+    append ShellEnvItem(name="OUT", val=make_str(out_file), type_name="String") to bridge_vars
+    append ShellEnvItem(name="MEMESH_TEST_BLOCKED", val=make_str("leaked"), type_name="String") to bridge_vars
+
+    define rc_meta: Int as run_posix_command("printf '%s' \"$P\" > \"$OUT\"", bridge_vars)
+    assert rc_meta == 0
+    assert file exists out_file
+    define got_meta: String as read string from file out_file
+    assert got_meta == meta_payload
+    delete file out_file
+
+    define blocked_file: String as tmp_base + "/bridge_blocked.txt"
+    if file exists blocked_file:
+        delete file blocked_file
+    define bridge_vars2: List<ShellEnvItem> as empty List<ShellEnvItem>
+    append ShellEnvItem(name="OUT", val=make_str(blocked_file), type_name="String") to bridge_vars2
+    append ShellEnvItem(name="MEMESH_TEST_BLOCKED", val=make_str("leaked"), type_name="String") to bridge_vars2
+    define rc_blk: Int as run_posix_command("printf '%s' \"${MEMESH_TEST_BLOCKED:-unset}\" > \"$OUT\"", bridge_vars2)
+    assert rc_blk == 0
+    assert (read string from file blocked_file) == "unset"
+    delete file blocked_file
+
+    define empty_env: List<ShellEnvItem> as empty List<ShellEnvItem>
+    assert run_posix_command("exit 7", empty_env) == 7
+    assert run_posix_command("-n", empty_env) == 127
+    assert run_posix_command("+e", empty_env) == 127
+
+    # 4. Review Focus #5: builtin_cd failure survival & PWD/OLDPWD tracking
+    define orig_cwd: String as current directory
+    define orig_pwd: String as environment variable "PWD" or else ""
+    define orig_oldpwd: String as environment variable "OLDPWD" or else ""
+
+    assert builtin_cd("/nonexistent_memesh_dir_xyz") == 1
+    assert current directory == orig_cwd
+
+    define cd_sub: String as tmp_base + "/cd_sub_dir"
+    create directory cd_sub
+    assert builtin_cd("  " + cd_sub + "  ") == 0
+    define after_cd: String as current directory
+    assert after_cd ends with "/cd_sub_dir"
+    assert (environment variable "PWD" or else "") == after_cd
+    assert (environment variable "OLDPWD" or else "") == orig_cwd
+
+    assert builtin_cd("-") == 0
+    assert current directory == orig_cwd
+    assert (environment variable "PWD" or else "") == orig_cwd
+    assert (environment variable "OLDPWD" or else "") == after_cd
+
+    set environment variable "OLDPWD" to ""
+    assert builtin_cd("-") == 1
+    assert current directory == orig_cwd
+
+    assert builtin_cd("\"\"") == 1
+    assert current directory == orig_cwd
+    assert builtin_cd("''") == 1
+    assert current directory == orig_cwd
+    assert builtin_cd("\"/tmp\"") == 0
+    assert current directory == "/tmp"
+    assert builtin_cd("-") == 0
+    assert current directory == orig_cwd
+
+    set environment variable "PWD" to orig_pwd
+    set environment variable "OLDPWD" to orig_oldpwd
+
+    # 5. builtin_export
+    define exp_scalars: List<ShellEnvItem> as empty List<ShellEnvItem>
+    append ShellEnvItem(name="EXP_NUM", val=make_int(123), type_name="Int") to exp_scalars
+    append ShellEnvItem(name="EXP_LIST", val=make_list([make_int(1)], "List<Int>"), type_name="List<Int>") to exp_scalars
+
+    assert builtin_export("EXP_A=hello world", exp_scalars) == 0
+    assert (environment variable "EXP_A" or else "") == "hello world"
+    assert builtin_export("EXP_Q1=\"quoted val\"", exp_scalars) == 0
+    assert (environment variable "EXP_Q1" or else "") == "quoted val"
+    assert builtin_export("EXP_Q2='single quoted'", exp_scalars) == 0
+    assert (environment variable "EXP_Q2" or else "") == "single quoted"
+    assert builtin_export("EXP_Q3=\"'nested'\"", exp_scalars) == 0
+    assert (environment variable "EXP_Q3" or else "") == "'nested'"
+    assert builtin_export("EXP_NUM", exp_scalars) == 0
+    assert (environment variable "EXP_NUM" or else "") == "123"
+
+    assert builtin_export("MISSING_VAR", exp_scalars) == 1
+    assert builtin_export("EXP_LIST", exp_scalars) == 1
+    assert builtin_export("1BAD=val", exp_scalars) == 1
+    assert builtin_export("BAD-NAME=val", exp_scalars) == 1
+    assert builtin_export("=val", exp_scalars) == 1
+    assert builtin_export("", exp_scalars) == 1
+
+    # 6. History helpers: deduplication, cap at 1000, load/save
+    define hist: List<String> as empty List<String>
+    set hist to record_history_entry(hist, "")
+    set hist to record_history_entry(hist, "   \t ")
+    assert length of hist == 0
+
+    set hist to record_history_entry(hist, "ls")
+    set hist to record_history_entry(hist, "ls")
+    set hist to record_history_entry(hist, "pwd")
+    set hist to record_history_entry(hist, "ls")
+    assert length of hist == 3
+    assert hist[0] == "ls"
+    assert hist[1] == "pwd"
+    assert hist[2] == "ls"
+
+    define big_hist: List<String> as empty List<String>
+    define k: Int as 0
+    while k < 1005:
+        set big_hist to record_history_entry(big_hist, "cmd_" + text of k)
+        set k to k + 1
+    assert length of big_hist == 1000
+    assert big_hist[0] == "cmd_5"
+    assert big_hist[999] == "cmd_1004"
+
+    define orig_hist_env: String as environment variable "MEMESH_HISTORY_FILE" or else ""
+    define orig_home_env: String as environment variable "HOME" or else ""
+
+    define hist_file: String as tmp_base + "/test_memesh_history.txt"
+    if file exists hist_file:
+        delete file hist_file
+    set environment variable "MEMESH_HISTORY_FILE" to hist_file
+    assert history_file_path() == hist_file
+    assert length of load_history() == 0
+
+    call save_history(["first", "second", "third"])
+    assert file exists hist_file
+    define loaded_hist: List<String> as load_history()
+    assert length of loaded_hist == 3
+    assert loaded_hist[0] == "first"
+    assert loaded_hist[1] == "second"
+    assert loaded_hist[2] == "third"
+    delete file hist_file
+
+    define ctrl_hist: String as tmp_base + "/test_ctrl_history.txt"
+    define ctrl_body: String as "first\r\n" + "c0_" + (character of 27) + "[31m\n" + "keep\ttab\n" + "mid\rcr\n" + "del_" + (character of 127) + "\n" + "c1_" + (character of 133) + "\n" + "last\r\n"
+    write file ctrl_hist with ctrl_body
+    define filtered_hist: List<String> as load_history_from(ctrl_hist)
+    assert length of filtered_hist == 3
+    assert filtered_hist[0] == "first"
+    assert filtered_hist[1] == "keep\ttab"
+    assert filtered_hist[2] == "last"
+    delete file ctrl_hist
+
+    set environment variable "MEMESH_HISTORY_FILE" to ""
+    set environment variable "HOME" to tmp_base
+    assert history_file_path() == tmp_base + "/.memesh_history"
+
+    set environment variable "HOME" to ""
+    assert history_file_path() == ""
+    assert length of load_history() == 0
+    call save_history(["should_not_write"])
+
+    set environment variable "MEMESH_HISTORY_FILE" to orig_hist_env
+    set environment variable "HOME" to orig_home_env
+
+    # Clean up cd_sub_dir
+    define rm_vars: List<ShellEnvItem> as empty List<ShellEnvItem>
+    append ShellEnvItem(name="RMDIR", val=make_str(cd_sub), type_name="String") to rm_vars
+    define rc_rm: Int as run_posix_command("rmdir \"$RMDIR\" 2>/dev/null || true", rm_vars)
+    assert rc_rm == 0
+
+test evaluator_and_session_test:
+    # 1. Pure expression helpers (eval_expr.meme)
+    define p_int: PureEvalResult as eval_int_literal("42")
+    assert p_int.ok and p_int.val.kind == "Int" and p_int.val.int_val == 42
+    define p_int_bad: PureEvalResult as eval_int_literal("99999999999999999999999")
+    assert not p_int_bad.ok
+
+    define p_flt: PureEvalResult as eval_float_literal("3.25")
+    assert p_flt.ok and p_flt.val.kind == "Float" and format_value(p_flt.val) == "3.25"
+
+    define p_div0: PureEvalResult as eval_binary_op_vals("/", make_int(10), make_int(0))
+    assert not p_div0.ok
+    define p_mod0: PureEvalResult as eval_binary_op_vals("%", make_int(10), make_int(0))
+    assert not p_mod0.ok
+
+    define p_split0: PureEvalResult as eval_builtin_vals("split", [make_str("a,b"), make_str("")])
+    assert not p_split0.ok
+    define p_char_bad: PureEvalResult as eval_builtin_vals("char_at", [make_int(9), make_str("abc")])
+    assert not p_char_bad.ok
+
+    # 1b. Signed 64-bit integer overflow, NaN comparison, float format bounds
+    define i64_max: Int as 9223372036854775807
+    define i64_min: Int as -9223372036854775807 - 1
+    assert not eval_binary_op_vals("+", make_int(i64_max), make_int(1)).ok
+    assert not eval_binary_op_vals("+", make_int(i64_min), make_int(-1)).ok
+    assert eval_binary_op_vals("+", make_int(i64_max), make_int(0)).ok
+    assert not eval_binary_op_vals("-", make_int(i64_min), make_int(1)).ok
+    assert not eval_binary_op_vals("-", make_int(0), make_int(i64_min)).ok
+    assert eval_binary_op_vals("-", make_int(-1), make_int(i64_min)).val.int_val == i64_max
+    assert not eval_binary_op_vals("*", make_int(i64_max), make_int(2)).ok
+    assert not eval_binary_op_vals("*", make_int(i64_min), make_int(-1)).ok
+    assert not eval_binary_op_vals("*", make_int(-4611686018427387905), make_int(2)).ok
+    define ok_mul_min: PureEvalResult as eval_binary_op_vals("*", make_int(-4611686018427387904), make_int(2))
+    assert ok_mul_min.ok and ok_mul_min.val.int_val == i64_min
+    assert not eval_add_to_target_val(make_int(i64_max), make_int(1), false).ok
+    assert not eval_compound_num_val("subtract", make_int(i64_min), make_int(1)).ok
+    assert not eval_compound_num_val("multiply", make_int(i64_max), make_int(2)).ok
+
+    define zero_f: Float as 0.0
+    define nan_v: Value as make_float(zero_f / zero_f)
+    assert not eval_binary_op_vals("<", nan_v, make_float(1.0)).val.bool_val
+    assert not eval_binary_op_vals("<=", nan_v, make_float(1.0)).val.bool_val
+    assert not eval_binary_op_vals(">", nan_v, make_float(1.0)).val.bool_val
+    assert not eval_binary_op_vals(">=", nan_v, make_float(1.0)).val.bool_val
+    assert not eval_binary_op_vals("<=", nan_v, nan_v).val.bool_val
+    assert not eval_binary_op_vals("==", nan_v, nan_v).val.bool_val
+    assert eval_binary_op_vals("!=", nan_v, nan_v).val.bool_val
+
+    assert not format_float_decimals_val(pow10_pos(20), 2).ok
+    assert format_float_decimals_val(1.25, 2).ok
+
+    # 2. Session creation, cli_args, and scoping isolation
+    define sess: Session as new_session(["memesh_prog", "alpha", "beta"])
+    assert sess.last_status == 0
+    assert sess.call_depth == 0
+    assert length of sess.cli_args == 3
+
+    define r1: EvalStmtResult as eval_repl_block("define secret: Int as 77", sess)
+    assert r1.signal == ""
+    set sess to r1.sess
+    assert sess.last_status == 0
+    define v_secret: Optional<Value> as test_find_session_var(sess, "secret")
+    assert v_secret is not nothing and (value of v_secret).int_val == 77
+
+    # Function cannot capture top-level REPL variable secret
+    define r_leak: EvalStmtResult as eval_repl_block("function bad_reader() -> Int:\n    return secret", sess)
+    assert r_leak.signal == "error"
+    set sess to r_leak.sess
+    assert sess.last_status == 1
+
+    # Function CAN access Session.records and Session.functions
+    define r_rec: EvalStmtResult as eval_repl_block("record Box:\n    v: Int\nfunction helper(x: Int) -> Int:\n    return x + 1\nfunction make_box(x: Int) -> Box:\n    return Box(v=helper(x))", sess)
+    assert r_rec.signal == ""
+    set sess to r_rec.sess
+    assert sess.last_status == 0
+
+    define r_box: EvalStmtResult as eval_repl_block("define bx: Box as make_box(10)", sess)
+    assert r_box.signal == ""
+    set sess to r_box.sess
+    define v_bx: Optional<Value> as test_find_session_var(sess, "bx")
+    assert v_bx is not nothing and format_value(value of v_bx) == "Box(v=11)"
+
+    # 3. Value semantics across set b to a, append, record field mutation, and function call args
+    define r_valsem: EvalStmtResult as eval_repl_block("define a: List<Int> as [1, 2]\ndefine b: List<Int> as [9]\nset b to a\nappend 3 to b\nrecord Pt:\n    x: Int\n    xs: List<Int>\ndefine p1: Pt as Pt(x=1, xs=[10])\ndefine p2: Pt as p1\nset p2.x to 99\ndefine p2_xs: List<Int> as p2.xs\nappend 20 to p2_xs\nset p2.xs to p2_xs\nfunction mut_args(arr: List<Int>, pt: Pt) -> Int:\n    append 999 to arr\n    set pt.x to 888\n    return length of arr + pt.x\ndefine mut_res: Int as mut_args(a, p1)", sess)
+    assert r_valsem.signal == ""
+    set sess to r_valsem.sess
+    assert format_value(value of test_find_session_var(sess, "a")) == "[1, 2]"
+    assert format_value(value of test_find_session_var(sess, "b")) == "[1, 2, 3]"
+    assert format_value(value of test_find_session_var(sess, "p1")) == "Pt(x=1, xs=[10])"
+    assert format_value(value of test_find_session_var(sess, "p2")) == "Pt(x=99, xs=[10, 20])"
+    assert (value of test_find_session_var(sess, "mut_res")).int_val == 891
+
+    # 4. Recursion depth cap (256)
+    define r_rec_fn: EvalStmtResult as eval_repl_block("function inf_rec(n: Int) -> Int:\n    return inf_rec(n + 1)\nfunction sum_rec(n: Int) -> Int:\n    if n <= 0:\n        return 0\n    return n + sum_rec(n - 1)", sess)
+    assert r_rec_fn.signal == ""
+    set sess to r_rec_fn.sess
+
+    define r_ok_rec: EvalStmtResult as eval_repl_block("define s50: Int as sum_rec(50)", sess)
+    assert r_ok_rec.signal == ""
+    set sess to r_ok_rec.sess
+    assert (value of test_find_session_var(sess, "s50")).int_val == 1275
+
+    # Max non-failing recursion depth (255 -> call_depth 0..255 = 256 active frames)
+    define r_deep_rec: EvalStmtResult as eval_repl_block("define s255: Int as sum_rec(255)", sess)
+    assert r_deep_rec.signal == ""
+    set sess to r_deep_rec.sess
+    assert (value of test_find_session_var(sess, "s255")).int_val == 32640
+
+    define r_inf: EvalStmtResult as eval_repl_block("define boom_r: Int as inf_rec(0)", sess)
+    assert r_inf.signal == "error"
+    set sess to r_inf.sess
+    assert sess.last_status == 1
+    assert test_find_session_var(sess, "boom_r") is nothing
+
+    # 5. REPL turn rollback, static type mismatch, opaque rejection, last_status sync
+    define r_k: EvalStmtResult as eval_repl_block("define k: Int as 9", sess)
+    assert r_k.signal == ""
+    set sess to r_k.sess
+    assert sess.last_status == 0
+    assert (value of test_find_session_var(sess, "k")).int_val == 9
+    assert (value of test_find_session_var(sess, "last_status")).int_val == 0
+
+    define r_rb: EvalStmtResult as eval_repl_block("set k to 99\nfail with \"boom\"", sess)
+    assert r_rb.signal == "error"
+    assert r_rb.err_msg == "boom"
+    set sess to r_rb.sess
+    assert sess.last_status == 1
+    assert (value of test_find_session_var(sess, "last_status")).int_val == 1
+    assert (value of test_find_session_var(sess, "k")).int_val == 9
+
+    define r_bad_t: EvalStmtResult as eval_repl_block("define n: Int as \"bad\"", sess)
+    assert r_bad_t.signal == "error"
+    set sess to r_bad_t.sess
+    assert sess.last_status == 1
+    assert test_find_session_var(sess, "n") is nothing
+    assert (value of test_find_session_var(sess, "k")).int_val == 9
+
+    define r_opq: EvalStmtResult as eval_repl_block("this is invalid opaque syntax", sess)
+    assert r_opq.signal == "error"
+    set sess to r_opq.sess
+    assert sess.last_status == 1
+    assert (value of test_find_session_var(sess, "k")).int_val == 9
+
+    # 6. REPL expression fallback & eval_repl_expr & short-circuiting
+    define r_fn_noop: EvalStmtResult as eval_repl_block("function log_noop(s: String) -> Void:\n    define tmp_l: Int as length of string s\nfunction boom_side() -> Bool:\n    fail with \"should_not_run\"\n    return true", sess)
+    assert r_fn_noop.signal == ""
+    set sess to r_fn_noop.sess
+
+    # Bare call routed as memelang falls back to eval_repl_expr cleanly
+    define r_bare: EvalStmtResult as eval_repl_block("helper(41)", sess)
+    assert r_bare.signal == ""
+    assert r_bare.ret_val.kind == "Int" and r_bare.ret_val.int_val == 42
+    set sess to r_bare.sess
+    assert sess.last_status == 0
+
+    define r_noop: EvalStmtResult as eval_repl_block("log_noop(\"abc\")", sess)
+    assert r_noop.signal == ""
+    assert r_noop.ret_val.kind == "Void"
+    set sess to r_noop.sess
+
+    define e_arith: EvalExprResult as eval_repl_expr("2 + 3 * 4", sess)
+    assert e_arith.ok and e_arith.val.int_val == 14
+    set sess to e_arith.sess
+    assert sess.last_status == 0
+
+    define e_sc1: EvalExprResult as eval_repl_expr("false and boom_side()", sess)
+    assert e_sc1.ok and not e_sc1.val.bool_val
+    define e_sc2: EvalExprResult as eval_repl_expr("true or boom_side()", sess)
+    assert e_sc2.ok and e_sc2.val.bool_val
+
+    define r_opt: EvalStmtResult as eval_repl_block("define opt_ok: Optional<Int> as optional 42\ndefine opt_none: Optional<Int> as nothing", sess)
+    assert r_opt.signal == ""
+    set sess to r_opt.sess
+    define e_orelse1: EvalExprResult as eval_repl_expr("value of opt_ok or else (10 / 0)", sess)
+    assert e_orelse1.ok and e_orelse1.val.int_val == 42
+    define e_orelse2: EvalExprResult as eval_repl_expr("value of opt_none or else 55", sess)
+    assert e_orelse2.ok and e_orelse2.val.int_val == 55
+    define e_unwrap_fail: EvalExprResult as eval_repl_expr("value of opt_none", sess)
+    assert not e_unwrap_fail.ok
+    set sess to e_unwrap_fail.sess
+    assert sess.last_status == 1
+
+    # Direct eval_expr and eval_stmt entry points
+    define direct_ex_root_opt: Optional<Node> as parse_source("define direct_e: Int as k + 33\n")
+    assert direct_ex_root_opt is not nothing
+    define direct_ex_node_opt: Optional<Node> as (value of direct_ex_root_opt).children[0].child
+    assert direct_ex_node_opt is not nothing
+    define direct_er: EvalExprResult as eval_expr(value of direct_ex_node_opt, sess)
+    assert direct_er.ok and direct_er.val.int_val == 42
+
+    define direct_st_opt: Optional<Node> as parse_source("define direct_v: Int as k + 1\n")
+    assert direct_st_opt is not nothing
+    define direct_sr: EvalStmtResult as eval_stmt((value of direct_st_opt).children[0], sess)
+    assert direct_sr.signal == ""
+    define v_dv: Optional<Value> as test_find_session_var(direct_sr.sess, "direct_v")
+    assert v_dv is not nothing and (value of v_dv).int_val == 10
+
+    # Untyped define preserves parameterized collection/optional types across REPL turns
+    define r_ut1: EvalStmtResult as eval_repl_block("define xs as [1, 2]\ndefine u_map as {\"a\": 10}\ndefine opt_ls as optional [\"x\", \"y\"]\ndefine opt_v as nothing", sess)
+    assert r_ut1.signal == ""
+    set sess to r_ut1.sess
+    assert test_find_session_type(sess, "xs") == "List<Int>"
+    assert test_find_session_type(sess, "u_map") == "Map<String, Int>"
+    assert test_find_session_type(sess, "opt_ls") == "Optional<List<String>>"
+    assert (value of test_find_session_var(sess, "opt_ls")).type_name == "Optional<List<String>>"
+    assert test_find_session_type(sess, "opt_v") == "Optional<Void>"
+
+    define r_ut2: EvalStmtResult as eval_repl_block("append 3 to xs", sess)
+    assert r_ut2.signal == ""
+    set sess to r_ut2.sess
+    define e_xs2: EvalExprResult as eval_repl_expr("xs[2]", sess)
+    assert e_xs2.ok and e_xs2.val.int_val == 3
+    define e_umap: EvalExprResult as eval_repl_expr("u_map[\"a\"]", sess)
+    assert e_umap.ok and e_umap.val.int_val == 10
+
+    # eval_stmt preserves caller Session frames and call_depth on callee error
+    define r_failer_fn: EvalStmtResult as eval_repl_block("function inner_failer(p_in: Int) -> Int:\n    fail with \"inner_fail\"", sess)
+    assert r_failer_fn.signal == ""
+    set sess to r_failer_fn.sess
+    define fail_call_opt: Optional<Node> as parse_source("define bad_call_res: Int as inner_failer(42)\n")
+    assert fail_call_opt is not nothing
+    define fail_sr: EvalStmtResult as eval_stmt((value of fail_call_opt).children[0], sess)
+    assert fail_sr.signal == "error" and fail_sr.err_msg == "inner_fail"
+    assert fail_sr.sess.call_depth == 0
+    assert (value of test_find_session_var(fail_sr.sess, "k")).int_val == 9
+    assert test_find_session_var(fail_sr.sess, "p_in") is nothing
+
+    # session_export_scalars & export NAME=VALUE session frame sync
+    define r_exp_var: EvalStmtResult as eval_repl_block("define MY_VAR: String as \"val_1\"\ndefine MY_INT: Int as 10\ndefine MY_LIST: List<Int> as [1, 2]", sess)
+    assert r_exp_var.signal == ""
+    set sess to r_exp_var.sess
+    define exports: List<ShellEnvItem> as session_export_scalars(sess)
+    define ex_mv: Optional<ShellEnvItem> as test_find_export_item(exports, "MY_VAR")
+    assert ex_mv is not nothing and (value of ex_mv).val.str_val == "val_1"
+    assert test_find_export_item(exports, "MY_LIST") is nothing
+
+    define synced_sess: Session as session_sync_exported_var(sess, "MY_VAR", "val_2")
+    assert (value of test_find_session_var(synced_sess, "MY_VAR")).str_val == "val_2"
+    set synced_sess to session_sync_exported_var(synced_sess, "MY_INT", "99")
+    assert test_find_session_var(synced_sess, "MY_INT") is nothing
+    set synced_sess to session_sync_exported_var(synced_sess, "UNDECLARED_ENV", "abc")
+    assert test_find_session_var(synced_sess, "UNDECLARED_ENV") is nothing
+    define synced_argv: List<String> as build_posix_argv("echo $MY_VAR", session_export_scalars(synced_sess))
+    assert has_str(synced_argv, "MY_VAR=val_2")
+    assert not has_str(synced_argv, "MY_INT=10")
+
+    # INT64_MAX for-range terminates without signed overflow or infinite loop
+    define r_max_for: EvalStmtResult as eval_repl_block("define cnt: Int as 0\nfor i from 9223372036854775806 to 9223372036854775807:\n    add 1 to cnt\n    continue", sess)
+    assert r_max_for.signal == ""
+    assert (value of test_find_session_var(r_max_for.sess, "cnt")).int_val == 2
+
+    # Deep Value recursion bound and evaluator AST expression/block depth bounds (> 256)
+    define deep_v: Value as make_int(1)
+    define dv_i: Int as 0
+    while dv_i < 270:
+        set deep_v to Value(kind="List", type_name="List<Int>", int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=[deep_v], map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+        set dv_i to dv_i + 1
+    assert format_value(deep_v) contains "<max-depth>"
+    assert deep_copy_value(deep_v).kind == "List"
+
+    define deep_ast_expr: Node as Node(kind="int", value="1", line=1, child=nothing, children=empty List<Node>)
+    define da_i: Int as 0
+    while da_i < 270:
+        set deep_ast_expr to Node(kind="unary_op", value="-", line=1, child=optional deep_ast_expr, children=empty List<Node>)
+        set da_i to da_i + 1
+    define deep_er: EvalExprResult as eval_expr(deep_ast_expr, sess)
+    assert not deep_er.ok
+
+    define deep_block_node: Node as Node(kind="print", value="", line=1, child=nothing, children=[Node(kind="int", value="1", line=1, child=nothing, children=empty List<Node>)])
+    define db_i: Int as 0
+    while db_i < 270:
+        define br_node: Node as Node(kind="branch", value="if", line=1, child=optional Node(kind="identifier", value="true", line=1, child=nothing, children=empty List<Node>), children=[deep_block_node])
+        set deep_block_node to Node(kind="if", value="", line=1, child=nothing, children=[br_node])
+        set db_i to db_i + 1
+    define deep_sr: EvalStmtResult as eval_stmt(deep_block_node, sess)
+    assert deep_sr.signal == "error"
+
+    define deep_opq: Node as Node(kind="opaque", value="bad", line=1, child=nothing, children=empty List<Node>)
+    define do_i: Int as 0
+    while do_i < 270:
+        set deep_opq to Node(kind="unary_op", value="-", line=1, child=optional deep_opq, children=empty List<Node>)
+        set do_i to do_i + 1
+    assert find_first_opaque(deep_opq) is nothing
+    assert find_first_opaque_depth(deep_opq, 0) is nothing
+
+    define stray_ret_prog: Node as Node(kind="program", value="", line=1, child=nothing, children=[Node(kind="if", value="", line=1, child=nothing, children=[Node(kind="branch", value="if", line=1, child=optional Node(kind="identifier", value="true", line=1, child=nothing, children=empty List<Node>), children=[Node(kind="return", value="", line=2, child=nothing, children=empty List<Node>)])])])
+    define stray_ret_res: EvalStmtResult as eval_verified_program_ast(stray_ret_prog, "stray.meme", sess)
+    assert stray_ret_res.signal == "error" and stray_ret_res.err_msg contains "outside valid context"
+
+    # 7. eval_program_ast: use sibling modules, match, sort/filter, for-each List/Set/Map, run command + ProcessResult
+    define tmp_base: String as "tests_tmp"
+    define src_dir: String as environment variable "MEME_SOURCE_DIR" or else ""
+    if src_dir != "":
+        if src_dir ends with "/tests/meme":
+            set tmp_base to (slice src_dir from 0 to (length of string src_dir - 5)) + "/tmp"
+        else:
+            set tmp_base to src_dir + "/tmp"
+    else:
+        define cwd_now: String as current directory
+        if file exists "projects/memesh/posix.meme":
+            set tmp_base to cwd_now + "/projects/memesh/tests/tmp"
+        else if file exists "posix.meme":
+            set tmp_base to cwd_now + "/tests/tmp"
+        else:
+            set tmp_base to cwd_now + "/tests_tmp"
+    create directory tmp_base
+
+    define eval_dir: String as tmp_base + "/eval_prog_test"
+    create directory eval_dir
+
+    define mod_base_path: String as eval_dir + "/mod_base.meme"
+    define mod_math_path: String as eval_dir + "/mod_math.meme"
+    define main_prog_path: String as eval_dir + "/prog_main.meme"
+    define prog_out_path: String as eval_dir + "/prog_out.txt"
+    define prog_json_path: String as eval_dir + "/prog_rec.json"
+
+    write file mod_base_path with "function base_inc(n: Int) -> Int:\n    return n + 10\n"
+    write file mod_math_path with "use mod_base\nrecord StatRec:\n    label: String\n    score: Int\nfunction boosted(n: Int) -> Int:\n    return base_inc(n) * 2\n"
+
+    define prog_src: String as "use mod_math\n"
+    set prog_src to prog_src + "define nums: List<Int> as [5, 1, 8, 3, 2]\n"
+    set prog_src to prog_src + "sort nums descending\n"
+    set prog_src to prog_src + "filter nums where x >= 3\n"
+    set prog_src to prog_src + "define s_set: Set<String> as empty set of String\n"
+    set prog_src to prog_src + "add \"banana\" to set s_set\n"
+    set prog_src to prog_src + "add \"apple\" to set s_set\n"
+    set prog_src to prog_src + "add \"apple\" to set s_set\n"
+    set prog_src to prog_src + "define m_map: Map<String, Int> as {\"z\": 26, \"a\": 1}\n"
+    set prog_src to prog_src + "define set_joined: String as \"\"\n"
+    set prog_src to prog_src + "for each si, sv in s_set:\n"
+    set prog_src to prog_src + "    set set_joined to set_joined + text of si + \":\" + sv + \";\"\n"
+    set prog_src to prog_src + "define map_joined: String as \"\"\n"
+    set prog_src to prog_src + "for each mk in m_map:\n"
+    set prog_src to prog_src + "    set map_joined to map_joined + mk + \"=\" + text of m_map[mk] + \";\"\n"
+    set prog_src to prog_src + "define m_lbl: String as \"\"\n"
+    set prog_src to prog_src + "match boosted(5):\n"
+    set prog_src to prog_src + "    when 30:\n"
+    set prog_src to prog_src + "        set m_lbl to \"thirty\"\n"
+    set prog_src to prog_src + "    otherwise:\n"
+    set prog_src to prog_src + "        set m_lbl to \"other\"\n"
+    set prog_src to prog_src + "define cmd_opt: Optional<ProcessResult> as run command [\"/bin/sh\", \"-c\", \"printf hello_s1\"]\n"
+    set prog_src to prog_src + "define cmd_out: String as \"missing\"\n"
+    set prog_src to prog_src + "if cmd_opt is not nothing:\n"
+    set prog_src to prog_src + "    define pr: ProcessResult as value of cmd_opt\n"
+    set prog_src to prog_src + "    set cmd_out to text of pr.exit_code + \":\" + pr.stdout\n"
+    set prog_src to prog_src + "define sr: StatRec as StatRec(label=m_lbl, score=nums[0])\n"
+    set prog_src to prog_src + "write sr as json to file \"" + prog_json_path + "\"\n"
+    set prog_src to prog_src + "define sr_back: Optional<StatRec> as read json record StatRec from file \"" + prog_json_path + "\" or else nothing\n"
+    set prog_src to prog_src + "define sr_txt: String as \"bad\"\n"
+    set prog_src to prog_src + "if sr_back is not nothing:\n"
+    set prog_src to prog_src + "    define sb: StatRec as value of sr_back\n"
+    set prog_src to prog_src + "    set sr_txt to sb.label + \"=\" + text of sb.score\n"
+    set prog_src to prog_src + "define summary: String as text of argument count + \"|\" + argument 1 + \"|\" + text of (length of nums) + \"|\" + text of nums[0] + \"|\" + set_joined + \"|\" + map_joined + \"|\" + cmd_out + \"|\" + sr_txt\n"
+    set prog_src to prog_src + "write file \"" + prog_out_path + "\" with summary\n"
+
+    define prog_root_opt: Optional<Node> as parse_source(prog_src)
+    assert prog_root_opt is not nothing
+    define prog_sess: Session as new_session([main_prog_path, "cli_one"])
+    define prog_res: EvalStmtResult as eval_program_ast(value of prog_root_opt, main_prog_path, prog_sess)
+    assert prog_res.signal == ""
+    assert file exists prog_out_path
+    define got_summary: String as read string from file prog_out_path
+    assert got_summary == "2|cli_one|3|8|0:apple;1:banana;|a=1;z=26;|0:hello_s1|thirty=8"
+
+    # exit with code wrapping from inside function preserves caller call_depth
+    define exit_root_opt: Optional<Node> as parse_source("function bail() -> Int:\n    exit with code -1\ndefine z: Int as bail()\n")
+    assert exit_root_opt is not nothing
+    define exit_res: EvalStmtResult as eval_program_ast(value of exit_root_opt, main_prog_path, new_session([main_prog_path]))
+    assert exit_res.signal == "exit" and exit_res.exit_code == 255
+    assert exit_res.sess.call_depth == 0
+
+    # eval_program_ast preserves caller variables and call_depth on callee fail
+    define inner_boom_opt: Optional<Node> as parse_source("define outer_v: Int as 123\nfunction inner_boom(arg_v: Int) -> Int:\n    fail with \"inner_fail\"\ndefine bad_r: Int as inner_boom(7)\n")
+    assert inner_boom_opt is not nothing
+    define inner_boom_res: EvalStmtResult as eval_program_ast(value of inner_boom_opt, main_prog_path, new_session([main_prog_path]))
+    assert inner_boom_res.signal == "error" and inner_boom_res.err_msg == "inner_fail"
+    assert inner_boom_res.sess.call_depth == 0
+    assert (value of test_find_session_var(inner_boom_res.sess, "outer_v")).int_val == 123
+    assert test_find_session_var(inner_boom_res.sess, "arg_v") is nothing
+
+    # safe_copy_file rejects symlinked source cleanly, and trimmed path fs helpers match checked paths
+    define copy_real_src: String as eval_dir + "/copy_real_src.txt"
+    define copy_sym_src: String as eval_dir + "/copy_sym_src.txt"
+    define copy_sym_dst: String as eval_dir + "/copy_sym_dst.txt"
+    define copy_ok_dst: String as eval_dir + "/copy_ok_dst.txt"
+    define wf_pad: String as safe_write_file("  " + copy_real_src + "  ", "hello_copy")
+    assert wf_pad == ""
+    assert file exists copy_real_src
+    define rc_cp_ln: Optional<ProcessResult> as run command ["/bin/ln", "-sf", copy_real_src, copy_sym_src]
+    if rc_cp_ln is not nothing and (value of rc_cp_ln).exit_code == 0:
+        define cp_sym_err: String as safe_copy_file(copy_sym_src, copy_sym_dst)
+        assert cp_sym_err != ""
+        assert not file exists copy_sym_dst
+        define r_cp_sym: EvalStmtResult as eval_repl_block("copy file \"" + copy_sym_src + "\" to \"" + copy_sym_dst + "\"", sess)
+        assert r_cp_sym.signal == "error"
+        assert not file exists copy_sym_dst
+    define cp_pad_err: String as safe_copy_file("  " + copy_real_src + "  ", "  " + copy_ok_dst + "  ")
+    assert cp_pad_err == ""
+    assert file exists copy_ok_dst and (read string from file copy_ok_dst) == "hello_copy"
+    define lf_pad_res: PureEvalResult as eval_builtin_vals("list_files", [make_str("  " + eval_dir + "  ")])
+    assert lf_pad_res.ok and lf_pad_res.val.kind == "List"
+    define trim_sub_dir: String as eval_dir + "/trim_sub_dir"
+    define cd_pad_err: String as safe_create_dir("  " + trim_sub_dir + "  ")
+    assert cd_pad_err == "" and safe_is_dir(trim_sub_dir)
+    define prev_mk_cwd: String as current directory
+    if try change directory eval_dir:
+        define rel_dir_err: String as safe_create_dir("rel_top_dir")
+        define restored_mk_cwd: Bool as try change directory prev_mk_cwd
+        assert restored_mk_cwd
+        assert rel_dir_err == "" and safe_is_dir(eval_dir + "/rel_top_dir")
+
+    # Symlink module rejection in eval_program_ast and eval_repl_block
+    define sym_mod_path: String as eval_dir + "/mod_sym.meme"
+    define rc_ln: Optional<ProcessResult> as run command ["/bin/ln", "-sf", mod_base_path, sym_mod_path]
+    if rc_ln is not nothing and (value of rc_ln).exit_code == 0:
+        define sym_root_opt: Optional<Node> as parse_source("use mod_sym\n")
+        assert sym_root_opt is not nothing
+        define sym_res: EvalStmtResult as eval_program_ast(value of sym_root_opt, main_prog_path, new_session([main_prog_path]))
+        assert sym_res.signal == "error"
+
+    # Standalone read ... fallback in eval_repl_block
+    define r_read_fallback: EvalStmtResult as eval_repl_block("read string from file \"" + prog_out_path + "\"", sess)
+    assert r_read_fallback.signal == ""
+    assert r_read_fallback.ret_val.kind == "String" and r_read_fallback.ret_val.str_val == got_summary
+    set sess to r_read_fallback.sess
+    assert sess.last_status == 0
+
+    # Symlink module rejection and module cache hit in eval_repl_block
+    if rc_ln is not nothing and (value of rc_ln).exit_code == 0:
+        define prev_cwd: String as current directory
+        if try change directory eval_dir:
+            define repl_sym_sess: Session as new_session([main_prog_path])
+            define repl_sym_res: EvalStmtResult as eval_repl_block("use mod_sym", repl_sym_sess)
+            assert repl_sym_res.signal == "error"
+            assert repl_sym_res.sess.last_status == 1
+
+            define repl_mod_sess: Session as new_session([main_prog_path])
+            define rm1: EvalStmtResult as eval_repl_block("use mod_math\nuse mod_base\ndefine mres: Int as boosted(2) + base_inc(1)", repl_mod_sess)
+            assert rm1.signal == ""
+            assert (value of test_find_session_var(rm1.sess, "mres")).int_val == 35
+            define rm2: EvalStmtResult as eval_repl_block("use mod_base\ndefine mres2: Int as base_inc(5)", rm1.sess)
+            assert rm2.signal == ""
+            assert (value of test_find_session_var(rm2.sess, "mres2")).int_val == 15
+            define restored_cwd: Bool as try change directory prev_cwd
+            assert restored_cwd
+
+    # Non-fatal permission & $MEME_SOURCE_DIR CWD pre-checks in REPL evaluators
+    define ro_file: String as eval_dir + "/ro_0444.txt"
+    define un_file: String as eval_dir + "/un_0000.txt"
+    define cp_0000_dst: String as eval_dir + "/cp_0000_dst.txt"
+    assert safe_write_file(ro_file, "init") == ""
+    assert safe_write_file(un_file, "secret") == ""
+    define chmod_vars: List<ShellEnvItem> as empty List<ShellEnvItem>
+    append ShellEnvItem(name="RO", val=make_str(ro_file), type_name="String") to chmod_vars
+    append ShellEnvItem(name="UN", val=make_str(un_file), type_name="String") to chmod_vars
+    assert run_posix_command("chmod 0444 \"$RO\" && chmod 0000 \"$UN\"", chmod_vars) == 0
+    define r_ro_append: EvalStmtResult as eval_repl_block("append \"x\" to file \"" + ro_file + "\"", sess)
+    assert r_ro_append.signal == "error" and r_ro_append.sess.last_status == 1
+    assert safe_write_file(ro_file, "overwritten_0444") == ""
+    assert (read string from file ro_file) == "overwritten_0444"
+    define r_un_copy: EvalStmtResult as eval_repl_block("copy file \"" + un_file + "\" to \"" + cp_0000_dst + "\"", sess)
+    assert r_un_copy.signal == "error" and r_un_copy.sess.last_status == 1 and not file exists cp_0000_dst
+    assert run_posix_command("chmod 0644 \"$RO\" \"$UN\"", chmod_vars) == 0
+
+    # safe_create_dir normalization prevents nonexistent/../ro_dir/sub bypass & partial dir creation; 0600 dir checks -x
+    define ro_dir: String as eval_dir + "/ro_dir_0555"
+    define d0600: String as eval_dir + "/dir_0600"
+    create directory ro_dir
+    create directory d0600
+    define dir_perm_vars: List<ShellEnvItem> as empty List<ShellEnvItem>
+    append ShellEnvItem(name="ROD", val=make_str(ro_dir), type_name="String") to dir_perm_vars
+    append ShellEnvItem(name="D06", val=make_str(d0600), type_name="String") to dir_perm_vars
+    assert run_posix_command("chmod 0555 \"$ROD\" && chmod 0600 \"$D06\"", dir_perm_vars) == 0
+    assert not safe_is_writable_dir(d0600)
+    assert not safe_is_readable_dir(d0600)
+    assert safe_write_file(d0600 + "/no.txt", "x") != ""
+    assert safe_create_dir(d0600 + "/sub") != ""
+    define prev_ro_cwd: String as current directory
+    if try change directory eval_dir:
+        define ro_trav_err: String as safe_create_dir("nonexistent/../ro_dir_0555/sub")
+        define restored_ro_cwd: Bool as try change directory prev_ro_cwd
+        assert restored_ro_cwd
+        assert ro_trav_err != ""
+        assert not safe_is_dir(eval_dir + "/nonexistent")
+        assert not safe_is_dir(ro_dir + "/sub")
+    if rc_ln is not nothing and (value of rc_ln).exit_code == 0:
+        define sym_dir_link: String as eval_dir + "/sym_dir_link"
+        define sym_ln_vars: List<ShellEnvItem> as [ShellEnvItem(name="TGT", val=make_str(eval_dir), type_name="String"), ShellEnvItem(name="LNK", val=make_str(sym_dir_link), type_name="String")]
+        assert run_posix_command("ln -sfn \"$TGT\" \"$LNK\"", sym_ln_vars) == 0
+        define prev_sym_cwd: String as current directory
+        if try change directory eval_dir:
+            define sym_trav_err: String as safe_create_dir("nonexistent/../sym_dir_link/../escaped_sub")
+            define restored_sym_cwd: Bool as try change directory prev_sym_cwd
+            assert restored_sym_cwd
+            assert sym_trav_err != ""
+            assert not safe_is_dir(eval_dir + "/nonexistent")
+            assert not safe_is_dir(eval_dir + "/escaped_sub")
+    assert run_posix_command("chmod 0755 \"$ROD\" \"$D06\"", dir_perm_vars) == 0
+
+    # set environment variable syncs frames[0]
+    define r_env_sync: EvalStmtResult as eval_repl_block("define SYNC_E: String as \"old\"\ndefine SYNC_N: Int as 5\nset environment variable \"SYNC_E\" to \"from_stmt\"\nset environment variable \"SYNC_N\" to \"99\"", sess)
+    assert r_env_sync.signal == ""
+    assert (value of test_find_session_var(r_env_sync.sess, "SYNC_E")).str_val == "from_stmt"
+    assert test_find_session_var(r_env_sync.sess, "SYNC_N") is nothing
+    assert has_str(build_posix_argv("true", session_export_scalars(r_env_sync.sess)), "SYNC_E=from_stmt")
+
+    # eval_repl_block_in_dir resolves sibling use relative to base_dir
+    define sib_sess: Session as new_session([main_prog_path])
+    define sib_res: EvalStmtResult as eval_repl_block_in_dir("use mod_base\ndefine sib_v: Int as base_inc(7)", eval_dir, sib_sess)
+    assert sib_res.signal == ""
+    assert (value of test_find_session_var(sib_res.sess, "sib_v")).int_val == 17
+
+    # Duplicate/shadowing check against transitively imported modules in eval_repl_block
+    define dup_trans_res: EvalStmtResult as eval_repl_block_in_dir("use mod_math\nfunction base_inc(n: Int) -> Int:\n    return n", eval_dir, new_session([main_prog_path]))
+    assert dup_trans_res.signal == "error"
+
+    define orig_sd_env: String as environment variable "MEME_SOURCE_DIR" or else ""
+    set environment variable "MEME_SOURCE_DIR" to eval_dir
+    define missing_cwd_del: String as safe_delete_file("ro_0444.txt")
+    assert missing_cwd_del != "" and file exists ro_file
+    set environment variable "MEME_SOURCE_DIR" to orig_sd_env
+
+    # Cleanup all temp files in tests/tmp and remove empty tmp_base
+    define clean_vars: List<ShellEnvItem> as empty List<ShellEnvItem>
+    append ShellEnvItem(name="CLEAN_DIR", val=make_str(eval_dir), type_name="String") to clean_vars
+    append ShellEnvItem(name="TMP_BASE", val=make_str(tmp_base), type_name="String") to clean_vars
+    define rc_clean: Int as run_posix_command("rm -rf \"$CLEAN_DIR\" && rmdir \"$TMP_BASE\" 2>/dev/null || true", clean_vars)
+    assert rc_clean == 0

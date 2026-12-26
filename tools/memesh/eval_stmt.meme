@@ -1,0 +1,2045 @@
+# eval_stmt.meme - Session state, lexical scoping, AST evaluator, and module/REPL drivers
+use ast
+use lexer
+use expr
+use stmt
+use checker
+use value
+use json_rt
+use posix
+use eval_expr
+
+record ScopeEntry:
+    name: String
+    var_type: String
+    val: Value
+
+record ScopeFrame:
+    entries: List<ScopeEntry>
+
+record FuncEntry:
+    def_info: FnDef
+    body: List<Node>
+
+record ModCacheEntry:
+    mod_path: String
+    direct_records: List<RecordDef>
+    direct_fn_defs: List<FnDef>
+
+record Session:
+    frames: List<ScopeFrame>
+    functions: List<FuncEntry>
+    records: List<RecordDef>
+    imported_files: List<String>
+    mod_cache: List<ModCacheEntry>
+    cli_args: List<String>
+    last_status: Int
+    call_depth: Int
+
+record EvalInnerResult:
+    ok: Bool
+    vals: List<Value>
+    signal: String
+    exit_code: Int
+    err_msg: String
+    err_line: Int
+    sess_box: List<Session>
+
+record EvalExprResult:
+    ok: Bool
+    val: Value
+    signal: String
+    exit_code: Int
+    err_msg: String
+    err_line: Int
+    sess: Session
+
+record EvalStmtResult:
+    signal: String
+    ret_val: Value
+    exit_code: Int
+    err_msg: String
+    err_line: Int
+    sess: Session
+
+record ModLoadRuntimeResult:
+    ok: Bool
+    direct_records: List<RecordDef>
+    direct_fn_defs: List<FnDef>
+    err_msg: String
+    err_line: Int
+    sess: Session
+
+record ReplRecRegResult:
+    ok: Bool
+    vis_recs: List<RecordDef>
+    work: Session
+    err_msg: String
+    err_line: Int
+
+record ReplFnRegResult:
+    ok: Bool
+    vis_fns: List<FnDef>
+    work: Session
+    err_msg: String
+    err_line: Int
+
+function inner_ok(v: Value) -> EvalInnerResult:
+    define no_sess: List<Session> as empty List<Session>
+    return EvalInnerResult(ok=true, vals=[v], signal="", exit_code=0, err_msg="", err_line=0, sess_box=no_sess)
+
+function inner_ok_void() -> EvalInnerResult:
+    define empty_v: List<Value> as empty List<Value>
+    define no_sess: List<Session> as empty List<Session>
+    return EvalInnerResult(ok=true, vals=empty_v, signal="", exit_code=0, err_msg="", err_line=0, sess_box=no_sess)
+
+function inner_stmt_ok(sess: Session) -> EvalInnerResult:
+    define empty_v: List<Value> as empty List<Value>
+    return EvalInnerResult(ok=true, vals=empty_v, signal="", exit_code=0, err_msg="", err_line=0, sess_box=[sess])
+
+function inner_stmt_ok_box(sbox: List<Session>) -> EvalInnerResult:
+    define empty_v: List<Value> as empty List<Value>
+    return EvalInnerResult(ok=true, vals=empty_v, signal="", exit_code=0, err_msg="", err_line=0, sess_box=sbox)
+
+function inner_with_box(r: EvalInnerResult, sbox: List<Session>) -> EvalInnerResult:
+    return EvalInnerResult(ok=r.ok, vals=r.vals, signal=r.signal, exit_code=r.exit_code, err_msg=r.err_msg, err_line=r.err_line, sess_box=sbox)
+
+function inner_ret(v: Value) -> EvalInnerResult:
+    define no_sess: List<Session> as empty List<Session>
+    return EvalInnerResult(ok=true, vals=[v], signal="return", exit_code=0, err_msg="", err_line=0, sess_box=no_sess)
+
+function inner_sig(sig: String, line: Int) -> EvalInnerResult:
+    define empty_v: List<Value> as empty List<Value>
+    define no_sess: List<Session> as empty List<Session>
+    return EvalInnerResult(ok=false, vals=empty_v, signal=sig, exit_code=0, err_msg="", err_line=line, sess_box=no_sess)
+
+function inner_err(msg: String, line: Int) -> EvalInnerResult:
+    define empty_v: List<Value> as empty List<Value>
+    define no_sess: List<Session> as empty List<Session>
+    return EvalInnerResult(ok=false, vals=empty_v, signal="error", exit_code=1, err_msg=msg, err_line=line, sess_box=no_sess)
+
+function inner_err_box(msg: String, line: Int, sbox: List<Session>) -> EvalInnerResult:
+    define empty_v: List<Value> as empty List<Value>
+    return EvalInnerResult(ok=false, vals=empty_v, signal="error", exit_code=1, err_msg=msg, err_line=line, sess_box=sbox)
+
+function inner_exit(code: Int) -> EvalInnerResult:
+    define empty_v: List<Value> as empty List<Value>
+    define no_sess: List<Session> as empty List<Session>
+    return EvalInnerResult(ok=false, vals=empty_v, signal="exit", exit_code=code, err_msg="", err_line=0, sess_box=no_sess)
+
+function inner_val(r: EvalInnerResult) -> Value:
+    if length of r.vals > 0:
+        return r.vals[0]
+    return make_void()
+
+function inner_to_stmt_res(r: EvalInnerResult, sess: Session) -> EvalStmtResult:
+    define rv: Value as make_void()
+    if r.signal == "return":
+        set rv to inner_val(r)
+    return EvalStmtResult(signal=r.signal, ret_val=rv, exit_code=r.exit_code, err_msg=r.err_msg, err_line=r.err_line, sess=sess)
+
+function expr_ok(v: Value, sess: Session) -> EvalExprResult:
+    return EvalExprResult(ok=true, val=v, signal="", exit_code=0, err_msg="", err_line=0, sess=sess)
+
+function expr_err(msg: String, line: Int, sess: Session) -> EvalExprResult:
+    return EvalExprResult(ok=false, val=make_void(), signal="error", exit_code=1, err_msg=msg, err_line=line, sess=sess)
+
+function stmt_ok(sess: Session) -> EvalStmtResult:
+    return EvalStmtResult(signal="", ret_val=make_void(), exit_code=0, err_msg="", err_line=0, sess=sess)
+
+function stmt_err(msg: String, line: Int, sess: Session) -> EvalStmtResult:
+    return EvalStmtResult(signal="error", ret_val=make_void(), exit_code=1, err_msg=msg, err_line=line, sess=sess)
+
+function deep_copy_frame(f: ScopeFrame) -> ScopeFrame:
+    define out: List<ScopeEntry> as empty List<ScopeEntry>
+    for each ent in f.entries:
+        append ScopeEntry(name=ent.name, var_type=ent.var_type, val=deep_copy_value(ent.val)) to out
+    return ScopeFrame(entries=out)
+
+function deep_copy_session(sess: Session) -> Session:
+    define frames_copy: List<ScopeFrame> as empty List<ScopeFrame>
+    for each fr in sess.frames:
+        append deep_copy_frame(fr) to frames_copy
+    define fns_copy: List<FuncEntry> as empty List<FuncEntry>
+    for each fn in sess.functions:
+        append fn to fns_copy
+    define recs_copy: List<RecordDef> as empty List<RecordDef>
+    for each rec in sess.records:
+        append rec to recs_copy
+    define imps_copy: List<String> as empty List<String>
+    for each imp in sess.imported_files:
+        append imp to imps_copy
+    define mc_copy: List<ModCacheEntry> as empty List<ModCacheEntry>
+    for each mc in sess.mod_cache:
+        append mc to mc_copy
+    define args_copy: List<String> as empty List<String>
+    for each arg in sess.cli_args:
+        append arg to args_copy
+    return Session(frames=frames_copy, functions=fns_copy, records=recs_copy, imported_files=imps_copy, mod_cache=mc_copy, cli_args=args_copy, last_status=sess.last_status, call_depth=sess.call_depth)
+
+function sync_last_status(sess: Session, status: Int) -> Session:
+    define out: Session as sess
+    set out.last_status to status
+    define frames: List<ScopeFrame> as out.frames
+    if length of frames == 0:
+        define init_entries: List<ScopeEntry> as empty List<ScopeEntry>
+        append ScopeEntry(name="last_status", var_type="Int", val=make_int(status)) to init_entries
+        append ScopeFrame(entries=init_entries) to frames
+        set out.frames to frames
+        return out
+    define f0: ScopeFrame as frames[0]
+    define ents: List<ScopeEntry> as f0.entries
+    define found: Bool as false
+    define i: Int as 0
+    while i < length of ents:
+        if ents[i].name == "last_status":
+            define e: ScopeEntry as ents[i]
+            set e.var_type to "Int"
+            set e.val to make_int(status)
+            set ents[i] to e
+            set found to true
+            break
+        set i to i + 1
+    if not found:
+        append ScopeEntry(name="last_status", var_type="Int", val=make_int(status)) to ents
+    set f0.entries to ents
+    set frames[0] to f0
+    set out.frames to frames
+    return out
+
+function new_session(cli_args: List<String>) -> Session:
+    define args_copy: List<String> as empty List<String>
+    for each a in cli_args:
+        append a to args_copy
+    define f0_entries: List<ScopeEntry> as empty List<ScopeEntry>
+    append ScopeEntry(name="last_status", var_type="Int", val=make_int(0)) to f0_entries
+    define frames: List<ScopeFrame> as empty List<ScopeFrame>
+    append ScopeFrame(entries=f0_entries) to frames
+    define fns: List<FuncEntry> as empty List<FuncEntry>
+    define recs: List<RecordDef> as builtin_record_defs()
+    define imps: List<String> as empty List<String>
+    define mc: List<ModCacheEntry> as empty List<ModCacheEntry>
+    return Session(frames=frames, functions=fns, records=recs, imported_files=imps, mod_cache=mc, cli_args=args_copy, last_status=0, call_depth=0)
+
+function lookup_var_in_frames(frames: List<ScopeFrame>, name: String) -> Optional<ScopeEntry>:
+    define fi: Int as length of frames - 1
+    while fi >= 0:
+        define ents: List<ScopeEntry> as frames[fi].entries
+        define ei: Int as length of ents - 1
+        while ei >= 0:
+            if ents[ei].name == name:
+                return optional ents[ei]
+            set ei to ei - 1
+        set fi to fi - 1
+    return nothing
+
+function session_bind_var(sess: Session, name: String, var_type: String, val: Value) -> Session:
+    define out: Session as sess
+    define frames: List<ScopeFrame> as out.frames
+    if length of frames == 0:
+        define empty_ents: List<ScopeEntry> as empty List<ScopeEntry>
+        append ScopeFrame(entries=empty_ents) to frames
+    define top_idx: Int as length of frames - 1
+    define top_f: ScopeFrame as frames[top_idx]
+    define ents: List<ScopeEntry> as top_f.entries
+    define updated: Bool as false
+    define i: Int as 0
+    while i < length of ents:
+        if ents[i].name == name:
+            set ents[i] to ScopeEntry(name=name, var_type=var_type, val=deep_copy_value(val))
+            set updated to true
+            break
+        set i to i + 1
+    if not updated:
+        append ScopeEntry(name=name, var_type=var_type, val=deep_copy_value(val)) to ents
+    set top_f.entries to ents
+    set frames[top_idx] to top_f
+    set out.frames to frames
+    return out
+
+function session_assign_var_internal(sess: Session, name: String, new_val: Value, copy_first: Bool) -> Optional<Session>:
+    define out: Session as sess
+    define frames: List<ScopeFrame> as out.frames
+    define fi: Int as length of frames - 1
+    while fi >= 0:
+        define fr: ScopeFrame as frames[fi]
+        define ents: List<ScopeEntry> as fr.entries
+        define ei: Int as length of ents - 1
+        while ei >= 0:
+            if ents[ei].name == name:
+                define ent: ScopeEntry as ents[ei]
+                if copy_first:
+                    set ent.val to coerce_value_for_type(new_val, ent.var_type)
+                else:
+                    set ent.val to coerce_value_type_tag(new_val, ent.var_type, 0)
+                set ents[ei] to ent
+                set fr.entries to ents
+                set frames[fi] to fr
+                set out.frames to frames
+                return optional out
+            set ei to ei - 1
+        set fi to fi - 1
+    return nothing
+
+function session_assign_var(sess: Session, name: String, new_val: Value) -> Optional<Session>:
+    return session_assign_var_internal(sess, name, new_val, true)
+
+function session_assign_owned_var(sess: Session, name: String, owned_val: Value) -> Optional<Session>:
+    return session_assign_var_internal(sess, name, owned_val, false)
+
+function session_sync_exported_var(sess: Session, name: String, val_str: String) -> Session:
+    if length of sess.frames == 0:
+        return sess
+    define out: Session as sess
+    define frames: List<ScopeFrame> as out.frames
+    define f0: ScopeFrame as frames[0]
+    define kept: List<ScopeEntry> as empty List<ScopeEntry>
+    define changed: Bool as false
+    for each ent in f0.entries:
+        if ent.name == name:
+            set changed to true
+            if ent.var_type == "String" or (ent.var_type == "" and ent.val.kind == "String"):
+                append ScopeEntry(name=ent.name, var_type=ent.var_type, val=make_str(val_str)) to kept
+        else:
+            append ent to kept
+    if not changed:
+        return sess
+    set f0.entries to kept
+    set frames[0] to f0
+    set out.frames to frames
+    return out
+
+function session_push_frame(sess: Session) -> Session:
+    define out: Session as sess
+    define frames: List<ScopeFrame> as out.frames
+    define empty_ents: List<ScopeEntry> as empty List<ScopeEntry>
+    append ScopeFrame(entries=empty_ents) to frames
+    set out.frames to frames
+    return out
+
+function session_pop_frame(sess: Session) -> Session:
+    define out: Session as sess
+    define frames: List<ScopeFrame> as out.frames
+    if length of frames > 1:
+        remove last item from frames
+        set out.frames to frames
+    return out
+
+function session_build_var_symbols(sess: Session) -> List<VarSymbol>:
+    define syms: List<VarSymbol> as empty List<VarSymbol>
+    define nf: Int as length of sess.frames
+    define fi: Int as 0
+    while fi < nf:
+        for each ent in sess.frames[fi].entries:
+            append VarSymbol(name=ent.name, var_type=ent.var_type, depth=fi) to syms
+        set fi to fi + 1
+    return syms
+
+function session_fn_defs(sess: Session) -> List<FnDef>:
+    define out: List<FnDef> as empty List<FnDef>
+    for each fe in sess.functions:
+        append fe.def_info to out
+    return out
+
+function find_func_in_list(fns: List<FuncEntry>, name: String) -> Optional<FuncEntry>:
+    for each fe in fns:
+        if fe.def_info.name == name:
+            return optional fe
+    return nothing
+
+function session_export_scalars(sess: Session) -> List<ShellEnvItem>:
+    define out: List<ShellEnvItem> as empty List<ShellEnvItem>
+    if length of sess.frames == 0:
+        return out
+    for each ent in sess.frames[0].entries:
+        define k: String as ent.val.kind
+        if k == "String" or k == "Int" or k == "Float" or k == "Bool":
+            append ShellEnvItem(name=ent.name, val=deep_copy_value(ent.val), type_name=ent.var_type) to out
+    return out
+
+function extract_record_def(stmt: Node) -> RecordDef:
+    define field_defs: List<FieldDef> as empty List<FieldDef>
+    for each f_node in stmt.children:
+        if f_node.kind == "field":
+            define ftype: String as "unknown"
+            if f_node.child is not nothing:
+                set ftype to (value of f_node.child).value
+            append FieldDef(name=f_node.value, field_type=ftype) to field_defs
+    return RecordDef(name=stmt.value, fields=field_defs)
+
+function extract_func_entry(stmt: Node) -> FuncEntry:
+    define fn_name: String as stmt.value
+    define p_names: List<String> as empty List<String>
+    define p_types: List<String> as empty List<String>
+    define ret_type: String as "Void"
+    if stmt.child is not nothing:
+        define sig_node: Node as value of stmt.child
+        if sig_node.value starts with "-> ":
+            define sig_len: Int as length of string sig_node.value
+            if sig_len > 3:
+                set ret_type to trim (slice sig_node.value from 3 to sig_len)
+        for each p in sig_node.children:
+            if p.kind == "param":
+                define ptype: String as "unknown"
+                if p.child is not nothing:
+                    set ptype to (value of p.child).value
+                append p.value to p_names
+                append ptype to p_types
+    define fdef: FnDef as FnDef(name=fn_name, param_names=p_names, param_types=p_types, ret_type=ret_type)
+    return FuncEntry(def_info=fdef, body=stmt.children)
+
+function has_func_entry(fns: List<FuncEntry>, name: String) -> Bool:
+    for each fe in fns:
+        if fe.def_info.name == name:
+            return true
+    return false
+
+function find_mod_cache_entry(cache: List<ModCacheEntry>, mod_path: String) -> Optional<ModCacheEntry>:
+    for each mc in cache:
+        if mc.mod_path == mod_path:
+            return optional mc
+    return nothing
+
+function anchor_eval_path(raw_path: String) -> String:
+    define p: String as trim_ascii_ws(raw_path)
+    if p == "":
+        return ""
+    if p starts with "/":
+        return normalize_file_path(p)
+    define cwd_now: String as current directory
+    if cwd_now == "/":
+        return normalize_file_path("/" + p)
+    return normalize_file_path(cwd_now + "/" + p)
+
+function json_opt_type_name(bname: String) -> String:
+    if bname starts with "read_json_record: ":
+        define rname: String as slice bname from 18 to length of string bname
+        return "Optional<" + rname + ">"
+    if bname starts with "read_json_records: ":
+        define rname: String as slice bname from 19 to length of string bname
+        return "Optional<List<" + rname + ">>"
+    if bname starts with "read_json_file: ":
+        define tname: String as slice bname from 16 to length of string bname
+        return "Optional<" + tname + ">"
+    return "Optional<unknown>"
+
+function clean_use_mod_name(raw: String) -> String:
+    return replace " " with "" in raw
+
+function pure_to_inner(r: PureEvalResult, line: Int) -> EvalInnerResult:
+    if not r.ok:
+        return inner_err(r.err_msg, line)
+    return inner_ok(r.val)
+
+function eval_or_else_parse_int(lhs: Node, rhs: Node, line: Int, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if lhs.child is nothing:
+        return inner_err("integer value of missing operand", line)
+    define s_res: EvalInnerResult as eval_expr_in(value of lhs.child, sess_box, depth + 1)
+    if not s_res.ok:
+        return s_res
+    define p_res: PureEvalResult as eval_builtin_vals("parse_int", [inner_val(s_res)])
+    if p_res.ok:
+        return inner_ok(p_res.val)
+    return eval_expr_in(rhs, sess_box, depth + 1)
+
+function eval_or_else_opt_str_result(val_opt: Optional<String>, rhs: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if rhs.kind == "nothing":
+        if val_opt is nothing:
+            return inner_ok(make_opt(nothing, "Optional<String>"))
+        return inner_ok(make_opt(optional make_str(value of val_opt), "Optional<String>"))
+    if val_opt is not nothing:
+        return inner_ok(make_str(value of val_opt))
+    return eval_expr_in(rhs, sess_box, depth + 1)
+
+function eval_or_else_fs_env(lhs: Node, rhs: Node, line: Int, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if lhs.child is nothing:
+        return inner_err(lhs.value + " missing operand", line)
+    define p_res: EvalInnerResult as eval_expr_in(value of lhs.child, sess_box, depth + 1)
+    if not p_res.ok:
+        return p_res
+    define pv: Value as inner_val(p_res)
+    if pv.kind != "String":
+        return inner_err(lhs.value + " requires String operand", line)
+    if lhs.value == "read_file":
+        define rf_opt: Optional<String> as read string from file pv.str_val or else nothing
+        return eval_or_else_opt_str_result(rf_opt, rhs, sess_box, depth)
+    if lhs.value == "read_file_lines":
+        define rl_opt: Optional<List<String>> as read lines from file pv.str_val or else nothing
+        if rl_opt is not nothing:
+            define out_vals: List<Value> as empty List<Value>
+            for each line_s in value of rl_opt:
+                append make_str(line_s) to out_vals
+            define lv: Value as make_list(out_vals, "List<String>")
+            if rhs.kind == "nothing":
+                return inner_ok(make_opt(optional lv, "Optional<List<String>>"))
+            return inner_ok(lv)
+        if rhs.kind == "nothing":
+            return inner_ok(make_opt(nothing, "Optional<List<String>>"))
+        return eval_expr_in(rhs, sess_box, depth + 1)
+    define ev_opt: Optional<String> as environment variable pv.str_val or else nothing
+    return eval_or_else_opt_str_result(ev_opt, rhs, sess_box, depth)
+
+function eval_or_else_read_line(rhs: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define line_opt: Optional<String> as read line or else nothing
+    return eval_or_else_opt_str_result(line_opt, rhs, sess_box, depth)
+
+function eval_or_else_opt(lhs: Node, rhs: Node, line: Int, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define opt_target: Node as lhs
+    if lhs.kind == "value_of" and lhs.child is not nothing:
+        set opt_target to value of lhs.child
+    define opt_res: EvalInnerResult as eval_expr_in(opt_target, sess_box, depth + 1)
+    if not opt_res.ok:
+        return opt_res
+    define ov: Value as inner_val(opt_res)
+    if rhs.kind == "nothing":
+        return inner_ok(deep_copy_value(ov))
+    if ov.kind == "Optional" and ov.opt_inner is not nothing:
+        return inner_ok(deep_copy_value(value of ov.opt_inner))
+    if ov.kind == "Nothing" or ov.kind == "Optional":
+        return eval_expr_in(rhs, sess_box, depth + 1)
+    return inner_err("or else requires Optional operand, got " + ov.kind, line)
+
+function eval_or_else_expr(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if length of expr.children < 2:
+        return inner_err("or else missing children", expr.line)
+    define lhs: Node as expr.children[0]
+    define rhs: Node as expr.children[1]
+    if lhs.kind == "builtin":
+        if lhs.value == "parse_int":
+            return eval_or_else_parse_int(lhs, rhs, expr.line, sess_box, depth)
+        if lhs.value == "read_file" or lhs.value == "read_file_lines" or lhs.value == "env_var":
+            return eval_or_else_fs_env(lhs, rhs, expr.line, sess_box, depth)
+        if lhs.value == "read_line_opt":
+            return eval_or_else_read_line(rhs, sess_box, depth)
+    return eval_or_else_opt(lhs, rhs, expr.line, sess_box, depth)
+
+function eval_user_call(fn_name: String, arg_nodes: List<Node>, line: Int, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define s: Session as sess_box[0]
+    define fn_opt: Optional<FuncEntry> as find_func_in_list(s.functions, fn_name)
+    if fn_opt is nothing:
+        return inner_err("unknown function " + fn_name, line)
+    if s.call_depth >= 256 or s.call_depth + depth > 280:
+        return inner_err("Maximum recursion depth (256) exceeded calling " + fn_name, line)
+    define fn: FuncEntry as value of fn_opt
+    define fdef: FnDef as fn.def_info
+    define p_names: List<String> as fdef.param_names
+    define p_types: List<String> as fdef.param_types
+    define n_params: Int as length of p_names
+    define n_args: Int as length of arg_nodes
+    if n_args != n_params:
+        return inner_err("function " + fn_name + " expects " + text of n_params + " arguments, got " + text of n_args, line)
+    define p_entries: List<ScopeEntry> as empty List<ScopeEntry>
+    define i: Int as 0
+    while i < n_params:
+        define a_res: EvalInnerResult as eval_expr_in(arg_nodes[i], sess_box, depth + 1)
+        if not a_res.ok:
+            return a_res
+        define pt: String as p_types[i]
+        define pv: Value as coerce_value_for_type(inner_val(a_res), pt)
+        append ScopeEntry(name=p_names[i], var_type=pt, val=pv) to p_entries
+        set i to i + 1
+
+    define call_frames: List<ScopeFrame> as empty List<ScopeFrame>
+    append ScopeFrame(entries=p_entries) to call_frames
+    define call_sess: Session as Session(frames=call_frames, functions=s.functions, records=s.records, imported_files=s.imported_files, mod_cache=s.mod_cache, cli_args=s.cli_args, last_status=s.last_status, call_depth=s.call_depth + 1)
+    define call_box: List<Session> as [call_sess]
+
+    define b_res: EvalInnerResult as eval_block_stmts(fn.body, call_box, 0)
+    if b_res.signal == "return":
+        return inner_ok(coerce_value_for_type(inner_val(b_res), fdef.ret_type))
+    if b_res.signal == "exit" or b_res.signal == "error":
+        define empty_sbox: List<Session> as empty List<Session>
+        return inner_with_box(b_res, empty_sbox)
+    if b_res.signal == "break" or b_res.signal == "continue":
+        return inner_err(b_res.signal + " statement outside of a loop", b_res.err_line)
+    if fdef.ret_type == "Void":
+        return inner_ok(make_void())
+    return inner_err("Function " + fn_name + " did not return a value", line)
+
+function eval_expr_atom(expr: Node, sess_box: List<Session>) -> EvalInnerResult:
+    define ekind: String as expr.kind
+    if ekind == "int":
+        return pure_to_inner(eval_int_literal(expr.value), expr.line)
+    if ekind == "float":
+        return pure_to_inner(eval_float_literal(expr.value), expr.line)
+    if ekind == "string":
+        return pure_to_inner(eval_string_literal(expr.value), expr.line)
+    if ekind == "nothing":
+        return inner_ok(make_nothing())
+    if ekind == "empty":
+        define empty_vals: List<Value> as empty List<Value>
+        return inner_ok(make_list(empty_vals, "List<unknown>"))
+    if ekind == "empty_collection":
+        return pure_to_inner(eval_empty_collection_val(expr.value), expr.line)
+    if expr.value == "true":
+        return inner_ok(make_bool(true))
+    if expr.value == "false":
+        return inner_ok(make_bool(false))
+    define ent_opt: Optional<ScopeEntry> as lookup_var_in_frames(sess_box[0].frames, expr.value)
+    if ent_opt is nothing:
+        return inner_err("unknown name " + expr.value, expr.line)
+    define ent: ScopeEntry as value of ent_opt
+    return inner_ok(deep_copy_value(ent.val))
+
+function eval_expr_list(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define items: List<Value> as empty List<Value>
+    for each c in expr.children:
+        define cr: EvalInnerResult as eval_expr_in(c, sess_box, depth + 1)
+        if not cr.ok:
+            return cr
+        append inner_val(cr) to items
+    define list_t: String as "List<" + infer_list_elem_type(items, 0) + ">"
+    return inner_ok(make_list(items, list_t))
+
+function eval_expr_map(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define keys: List<Value> as empty List<Value>
+    define vals: List<Value> as empty List<Value>
+    for each entry in expr.children:
+        if length of entry.children < 2:
+            return inner_err("invalid map entry", entry.line)
+        define kr: EvalInnerResult as eval_expr_in(entry.children[0], sess_box, depth + 1)
+        if not kr.ok:
+            return kr
+        define vr: EvalInnerResult as eval_expr_in(entry.children[1], sess_box, depth + 1)
+        if not vr.ok:
+            return vr
+        append inner_val(kr) to keys
+        append inner_val(vr) to vals
+    define map_t: String as infer_map_pair_type(keys, vals, 0)
+    return inner_ok(make_map(keys, vals, map_t))
+
+function eval_expr_record_init(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define r_opt: Optional<RecordDef> as find_record(sess_box[0].records, expr.value)
+    if r_opt is nothing:
+        return inner_err("unknown record " + expr.value, expr.line)
+    define arg_names: List<String> as empty List<String>
+    define arg_vals: List<Value> as empty List<Value>
+    for each fi in expr.children:
+        if fi.child is nothing:
+            return inner_err("missing field initializer for " + fi.value, fi.line)
+        define fr: EvalInnerResult as eval_expr_in(value of fi.child, sess_box, depth + 1)
+        if not fr.ok:
+            return fr
+        append fi.value to arg_names
+        append inner_val(fr) to arg_vals
+    return pure_to_inner(build_record_val(value of r_opt, arg_names, arg_vals), expr.line)
+
+function eval_expr_composite(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define ekind: String as expr.kind
+    if ekind == "list":
+        return eval_expr_list(expr, sess_box, depth)
+    if ekind == "map":
+        return eval_expr_map(expr, sess_box, depth)
+    return eval_expr_record_init(expr, sess_box, depth)
+
+function eval_expr_field_access(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if expr.child is nothing:
+        return inner_err("missing target in field access", expr.line)
+    define tr: EvalInnerResult as eval_expr_in(value of expr.child, sess_box, depth + 1)
+    if not tr.ok:
+        return tr
+    return pure_to_inner(eval_field_access_val(inner_val(tr), expr.value), expr.line)
+
+function eval_expr_index(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if expr.child is nothing or length of expr.children == 0:
+        return inner_err("missing target or index", expr.line)
+    define tr: EvalInnerResult as eval_expr_in(value of expr.child, sess_box, depth + 1)
+    if not tr.ok:
+        return tr
+    define ir: EvalInnerResult as eval_expr_in(expr.children[0], sess_box, depth + 1)
+    if not ir.ok:
+        return ir
+    return pure_to_inner(eval_index_val(inner_val(tr), inner_val(ir)), expr.line)
+
+function eval_expr_map_default(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if expr.child is nothing or length of expr.children < 2:
+        return inner_err("missing args in map_get_default", expr.line)
+    define tr: EvalInnerResult as eval_expr_in(value of expr.child, sess_box, depth + 1)
+    if not tr.ok:
+        return tr
+    define kr: EvalInnerResult as eval_expr_in(expr.children[0], sess_box, depth + 1)
+    if not kr.ok:
+        return kr
+    define dr: EvalInnerResult as eval_expr_in(expr.children[1], sess_box, depth + 1)
+    if not dr.ok:
+        return dr
+    return pure_to_inner(eval_map_get_default_val(inner_val(tr), inner_val(kr), inner_val(dr)), expr.line)
+
+function eval_expr_postfix(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define ekind: String as expr.kind
+    if ekind == "field_access":
+        return eval_expr_field_access(expr, sess_box, depth)
+    if ekind == "index":
+        return eval_expr_index(expr, sess_box, depth)
+    return eval_expr_map_default(expr, sess_box, depth)
+
+function eval_expr_unary(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define ekind: String as expr.kind
+    if expr.child is nothing:
+        if ekind == "optional":
+            return inner_ok(make_nothing())
+        return inner_err("missing operand in " + ekind, expr.line)
+    define ir: EvalInnerResult as eval_expr_in(value of expr.child, sess_box, depth + 1)
+    if not ir.ok:
+        return ir
+    define iv: Value as inner_val(ir)
+    if ekind == "unary_op":
+        return pure_to_inner(eval_unary_op_val(expr.value, iv), expr.line)
+    if ekind == "optional":
+        return pure_to_inner(eval_optional_val(iv), expr.line)
+    if ekind == "value_of":
+        return pure_to_inner(eval_value_of_val(iv), expr.line)
+    if ekind == "text_of":
+        return pure_to_inner(eval_text_of_val(iv), expr.line)
+    if ekind == "comparison":
+        return pure_to_inner(eval_is_nothing_val(expr.value, iv), expr.line)
+    return pure_to_inner(eval_char_pred_val(ekind, iv), expr.line)
+
+function eval_expr_logic_node(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if length of expr.children < 2:
+        return inner_err("binary_op missing children", expr.line)
+    define op: String as expr.value
+    define lr: EvalInnerResult as eval_expr_in(expr.children[0], sess_box, depth + 1)
+    if not lr.ok:
+        return lr
+    define lv: Value as inner_val(lr)
+    if lv.kind != "Bool":
+        return inner_err("logical " + op + " requires Bool operands, got " + lv.kind, expr.line)
+    if op == "and" and not lv.bool_val:
+        return inner_ok(make_bool(false))
+    if op == "or" and lv.bool_val:
+        return inner_ok(make_bool(true))
+    define rr: EvalInnerResult as eval_expr_in(expr.children[1], sess_box, depth + 1)
+    if not rr.ok:
+        return rr
+    define rv: Value as inner_val(rr)
+    if rv.kind != "Bool":
+        return inner_err("logical " + op + " requires Bool operands, got " + rv.kind, expr.line)
+    return inner_ok(make_bool(rv.bool_val))
+
+function eval_expr_binary(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if length of expr.children < 2:
+        return inner_err("binary_op missing children", expr.line)
+    define lr: EvalInnerResult as eval_expr_in(expr.children[0], sess_box, depth + 1)
+    if not lr.ok:
+        return lr
+    define rr: EvalInnerResult as eval_expr_in(expr.children[1], sess_box, depth + 1)
+    if not rr.ok:
+        return rr
+    return pure_to_inner(eval_binary_op_vals(expr.value, inner_val(lr), inner_val(rr)), expr.line)
+
+function eval_builtin_cli_arg(bname: String, expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define args: List<String> as sess_box[0].cli_args
+    if bname == "argument_count":
+        return inner_ok(make_int(length of args))
+    if expr.child is nothing:
+        return inner_err("argument missing index", expr.line)
+    define ir: EvalInnerResult as eval_expr_in(value of expr.child, sess_box, depth + 1)
+    if not ir.ok:
+        return ir
+    define iv: Value as inner_val(ir)
+    if iv.kind != "Int":
+        return inner_err("argument index must be Int, got " + iv.kind, expr.line)
+    define aidx: Int as iv.int_val
+    if aidx < 0 or aidx >= length of args:
+        return inner_err("Error: argument index " + text of aidx + " out of range", expr.line)
+    return inner_ok(make_str(args[aidx]))
+
+function eval_builtin_read_input(bname: String, expr: Node) -> EvalInnerResult:
+    define prompt_str: String as ""
+    if length of expr.children > 0:
+        set prompt_str to unescape_meme_str_token(expr.children[0].value)
+    define t_str: String as slice bname from 5 to length of string bname
+    return pure_to_inner(eval_read_input(t_str, prompt_str), expr.line)
+
+function eval_builtin_read_json(bname: String, expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if length of expr.children == 0:
+        return inner_err(bname + " missing path", expr.line)
+    define pr: EvalInnerResult as eval_expr_in(expr.children[0], sess_box, depth + 1)
+    if not pr.ok:
+        return pr
+    define pv: Value as inner_val(pr)
+    if pv.kind != "String":
+        return inner_err("JSON path must be String", expr.line)
+    define j_opt: Optional<Value> as eval_read_json_opt(bname, pv.str_val, sess_box[0].records)
+    if length of expr.children > 1:
+        if expr.children[1].kind == "nothing":
+            return inner_ok(make_opt(j_opt, json_opt_type_name(bname)))
+        if j_opt is not nothing:
+            return inner_ok(deep_copy_value(value of j_opt))
+        return eval_expr_in(expr.children[1], sess_box, depth + 1)
+    if j_opt is nothing:
+        return inner_err("Error reading JSON file: " + pv.str_val, expr.line)
+    return inner_ok(deep_copy_value(value of j_opt))
+
+function eval_builtin_eval_args(bname: String, expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define b_args: List<Value> as empty List<Value>
+    if expr.child is not nothing:
+        define cr: EvalInnerResult as eval_expr_in(value of expr.child, sess_box, depth + 1)
+        if not cr.ok:
+            return cr
+        append inner_val(cr) to b_args
+    for each c in expr.children:
+        define cr: EvalInnerResult as eval_expr_in(c, sess_box, depth + 1)
+        if not cr.ok:
+            return cr
+        append inner_val(cr) to b_args
+    return pure_to_inner(eval_builtin_vals(bname, b_args), expr.line)
+
+function eval_expr_builtin_node(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define bname: String as expr.value
+    if bname == "argument_count" or bname == "argument":
+        return eval_builtin_cli_arg(bname, expr, sess_box, depth)
+    if bname == "read String" or bname == "read Int" or bname == "read Float" or bname == "read Bool":
+        return eval_builtin_read_input(bname, expr)
+    if bname starts with "read_json_record: " or bname starts with "read_json_records: " or bname starts with "read_json_file: ":
+        return eval_builtin_read_json(bname, expr, sess_box, depth)
+    return eval_builtin_eval_args(bname, expr, sess_box, depth)
+
+# Why two dispatchers (eval_expr_in and eval_expr): keeping two distinct live
+# call sites for every arm handler prevents GCC -O2 from inlining all expression
+# cases into one huge stack frame, keeping hot recursion frames under 16 KB.
+function eval_expr_in(expr: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if depth > 256 or sess_box[0].call_depth + depth > 280:
+        return inner_err("Maximum evaluation depth exceeded", expr.line)
+    define ekind: String as expr.kind
+    if ekind == "int" or ekind == "float" or ekind == "string" or ekind == "nothing" or ekind == "empty" or ekind == "empty_collection" or ekind == "identifier":
+        return eval_expr_atom(expr, sess_box)
+    if ekind == "list" or ekind == "map" or ekind == "record_init":
+        return eval_expr_composite(expr, sess_box, depth)
+    if ekind == "field_access" or ekind == "index" or ekind == "map_get_default":
+        return eval_expr_postfix(expr, sess_box, depth)
+    if ekind == "call":
+        return eval_user_call(expr.value, expr.children, expr.line, sess_box, depth)
+    if ekind == "unary_op" or ekind == "optional" or ekind == "value_of" or ekind == "text_of" or ekind == "is_digit" or ekind == "is_letter" or ekind == "is_upper" or ekind == "is_lower" or ekind == "comparison":
+        return eval_expr_unary(expr, sess_box, depth)
+    if ekind == "binary_op":
+        if expr.value == "and" or expr.value == "or":
+            return eval_expr_logic_node(expr, sess_box, depth)
+        if expr.value == "or else":
+            return eval_or_else_expr(expr, sess_box, depth)
+        return eval_expr_binary(expr, sess_box, depth)
+    if ekind == "builtin":
+        return eval_expr_builtin_node(expr, sess_box, depth)
+    if ekind == "opaque":
+        return inner_err("unrecognized expression: " + expr.value, expr.line)
+    return inner_err("unsupported expression kind: " + ekind, expr.line)
+
+function eval_expr(expr: Node, sess: Session) -> EvalExprResult:
+    define sess_box: List<Session> as [sess]
+    define ekind: String as expr.kind
+    define r: EvalInnerResult as inner_ok_void()
+    if ekind == "int" or ekind == "float" or ekind == "string" or ekind == "nothing" or ekind == "empty" or ekind == "empty_collection" or ekind == "identifier":
+        set r to eval_expr_atom(expr, sess_box)
+    else if ekind == "list" or ekind == "map" or ekind == "record_init":
+        set r to eval_expr_composite(expr, sess_box, 0)
+    else if ekind == "field_access" or ekind == "index" or ekind == "map_get_default":
+        set r to eval_expr_postfix(expr, sess_box, 0)
+    else if ekind == "call":
+        set r to eval_user_call(expr.value, expr.children, expr.line, sess_box, 0)
+    else if ekind == "unary_op" or ekind == "optional" or ekind == "value_of" or ekind == "text_of" or ekind == "is_digit" or ekind == "is_letter" or ekind == "is_upper" or ekind == "is_lower" or ekind == "comparison":
+        set r to eval_expr_unary(expr, sess_box, 0)
+    else if ekind == "binary_op":
+        if expr.value == "and" or expr.value == "or":
+            set r to eval_expr_logic_node(expr, sess_box, 0)
+        else if expr.value == "or else":
+            set r to eval_or_else_expr(expr, sess_box, 0)
+        else:
+            set r to eval_expr_binary(expr, sess_box, 0)
+    else if ekind == "builtin":
+        set r to eval_expr_builtin_node(expr, sess_box, 0)
+    else if ekind == "opaque":
+        set r to inner_err("unrecognized expression: " + expr.value, expr.line)
+    else:
+        set r to inner_err("unsupported expression kind: " + ekind, expr.line)
+    return EvalExprResult(ok=r.ok, val=inner_val(r), signal=r.signal, exit_code=r.exit_code, err_msg=r.err_msg, err_line=r.err_line, sess=sess_box[0])
+
+function eval_block_stmts(stmts: List<Node>, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if depth > 256 or sess_box[0].call_depth + depth > 280:
+        define err_line: Int as 1
+        if length of stmts > 0:
+            set err_line to stmts[0].line
+        return inner_err("Maximum evaluation depth exceeded", err_line)
+    define cur_box: List<Session> as sess_box
+    for each s in stmts:
+        define sr: EvalInnerResult as eval_stmt_in(s, cur_box, depth)
+        if length of sr.sess_box > 0:
+            set cur_box to sr.sess_box
+        if sr.signal != "":
+            return inner_with_box(sr, cur_box)
+    return inner_stmt_ok_box(cur_box)
+
+function load_runtime_module(mod_name: String, base_dir: String, call_stack: List<String>, stack_names: List<String>, use_line: Int, sess: Session) -> ModLoadRuntimeResult:
+    define cur_sess: Session as sess
+    define empty_recs: List<RecordDef> as empty List<RecordDef>
+    define empty_fns: List<FnDef> as empty List<FnDef>
+    if length of call_stack >= 64:
+        return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="module import depth exceeded limit", err_line=use_line, sess=cur_sess)
+    if not is_valid_module_name(mod_name):
+        return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="invalid or absolute module path: " + mod_name, err_line=use_line, sess=cur_sess)
+    define abs_base: String as trim_ascii_ws(base_dir)
+    if abs_base == "" or abs_base == ".":
+        set abs_base to current directory
+    else if not (abs_base starts with "/"):
+        define cwd_now: String as current directory
+        if cwd_now == "/":
+            set abs_base to "/" + abs_base
+        else:
+            set abs_base to cwd_now + "/" + abs_base
+    if is_symlink_path(abs_base):
+        return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="Refusing to import symlinked module: " + mod_name, err_line=use_line, sess=cur_sess)
+    define mod_path: String as resolve_module_path(abs_base, mod_name)
+    if is_symlink_path(mod_path):
+        return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="Refusing to import symlinked module: " + mod_name, err_line=use_line, sess=cur_sess)
+
+    define s_len: Int as length of call_stack
+    define cycle_idx: Int as -1
+    define si: Int as 0
+    while si < s_len:
+        if call_stack[si] == mod_path or stack_names[si] == mod_name:
+            set cycle_idx to si
+            break
+        set si to si + 1
+    if cycle_idx != -1:
+        define cyc: String as ""
+        define ci: Int as cycle_idx
+        while ci < s_len:
+            set cyc to cyc + stack_names[ci] + " -> "
+            set ci to ci + 1
+        set cyc to cyc + mod_name
+        return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="Circular import detected: " + cyc, err_line=use_line, sess=cur_sess)
+
+    if has_str(cur_sess.imported_files, mod_path):
+        define cached_opt: Optional<ModCacheEntry> as find_mod_cache_entry(cur_sess.mod_cache, mod_path)
+        if cached_opt is not nothing:
+            define mc: ModCacheEntry as value of cached_opt
+            return ModLoadRuntimeResult(ok=true, direct_records=mc.direct_records, direct_fn_defs=mc.direct_fn_defs, err_msg="", err_line=0, sess=cur_sess)
+        return ModLoadRuntimeResult(ok=true, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="", err_line=0, sess=cur_sess)
+
+    define content_opt: Optional<String> as read string from file mod_path or else nothing
+    if content_opt is nothing:
+        return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="Module file not found: " + mod_path, err_line=use_line, sess=cur_sess)
+    define root_opt: Optional<Node> as parse_source(value of content_opt)
+    if root_opt is nothing:
+        return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="failed to parse module file: " + mod_path, err_line=use_line, sess=cur_sess)
+    define root: Node as value of root_opt
+    if count_opaque_nodes(root) > 0:
+        return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="unrecognized syntax in module " + mod_name, err_line=use_line, sess=cur_sess)
+
+    for each s in root.children:
+        if s.kind != "use" and s.kind != "record" and s.kind != "function" and s.kind != "comment":
+            return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="Module " + mod_name + " may only contain functions, records, and use statements, found " + s.kind, err_line=s.line, sess=cur_sess)
+
+    define vr: VerifyResult as check_file_ast(root, mod_path)
+    if length of vr.errors > 0:
+        return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg=vr.errors[0].message, err_line=vr.errors[0].line, sess=cur_sess)
+
+    define next_stack: List<String> as empty List<String>
+    for each cs in call_stack:
+        append cs to next_stack
+    append mod_path to next_stack
+    define next_names: List<String> as empty List<String>
+    for each sn in stack_names:
+        append sn to next_names
+    append mod_name to next_names
+
+    define mod_dir: String as get_parent_dir(mod_path)
+    for each s in root.children:
+        if s.kind == "use":
+            define sub_m: String as clean_use_mod_name(s.value)
+            define sub_res: ModLoadRuntimeResult as load_runtime_module(sub_m, mod_dir, next_stack, next_names, s.line, cur_sess)
+            if not sub_res.ok:
+                return sub_res
+            set cur_sess to sub_res.sess
+
+    define mod_recs: List<RecordDef> as empty List<RecordDef>
+    define mod_fns: List<FuncEntry> as empty List<FuncEntry>
+    define mod_fn_defs: List<FnDef> as empty List<FnDef>
+    for each s in root.children:
+        if s.kind == "record":
+            append extract_record_def(s) to mod_recs
+        else if s.kind == "function":
+            define fe: FuncEntry as extract_func_entry(s)
+            append fe to mod_fns
+            append fe.def_info to mod_fn_defs
+
+    if not has_str(cur_sess.imported_files, mod_path):
+        define recs: List<RecordDef> as cur_sess.records
+        for each r in mod_recs:
+            if is_builtin_record_name(r.name):
+                return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="cannot redefine built-in record " + r.name, err_line=use_line, sess=cur_sess)
+            if has_record(recs, r.name):
+                return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="duplicate record definition " + r.name, err_line=use_line, sess=cur_sess)
+            append r to recs
+        set cur_sess.records to recs
+
+        define fns: List<FuncEntry> as cur_sess.functions
+        for each f in mod_fns:
+            if has_func_entry(fns, f.def_info.name):
+                return ModLoadRuntimeResult(ok=false, direct_records=empty_recs, direct_fn_defs=empty_fns, err_msg="duplicate function " + f.def_info.name, err_line=use_line, sess=cur_sess)
+            append f to fns
+        set cur_sess.functions to fns
+
+        define imps: List<String> as cur_sess.imported_files
+        append mod_path to imps
+        set cur_sess.imported_files to imps
+
+        define mcache: List<ModCacheEntry> as cur_sess.mod_cache
+        append ModCacheEntry(mod_path=mod_path, direct_records=mod_recs, direct_fn_defs=mod_fn_defs) to mcache
+        set cur_sess.mod_cache to mcache
+
+    return ModLoadRuntimeResult(ok=true, direct_records=mod_recs, direct_fn_defs=mod_fn_defs, err_msg="", err_line=0, sess=cur_sess)
+
+function eval_stmt_define(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define name_val: String as stmt.value
+    define colon_pos: Int as index of ": " in name_val
+    define var_name: String as ""
+    define ann_type: String as ""
+    if colon_pos != -1:
+        set var_name to trim_ascii_ws(slice name_val from 0 to colon_pos)
+        set ann_type to trim_ascii_ws(slice name_val from colon_pos + 2 to length of string name_val)
+    else:
+        set var_name to trim_ascii_ws(name_val)
+    if var_name starts with "list ":
+        set var_name to trim_ascii_ws(slice var_name from 5 to length of string var_name)
+    else if var_name starts with "set ":
+        set var_name to trim_ascii_ws(slice var_name from 4 to length of string var_name)
+    if stmt.child is nothing:
+        return inner_err("define missing initializer for " + var_name, stmt.line)
+    define er: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not er.ok:
+        return er
+    define ev: Value as inner_val(er)
+    define final_t: String as ann_type
+    if final_t == "":
+        define cur_s: Session as sess_box[0]
+        define inf: InferResult as infer_expr(value of stmt.child, session_build_var_symbols(cur_s), cur_s.records, session_fn_defs(cur_s))
+        if length of inf.errors == 0 and inf.inferred_type != "" and inf.inferred_type != "unknown":
+            set final_t to inf.inferred_type
+        else:
+            set final_t to infer_val_type_name(ev)
+    define bound_val: Value as coerce_value_for_type(ev, final_t)
+    return inner_stmt_ok(session_bind_var(sess_box[0], var_name, final_t, bound_val))
+
+function eval_assign_field(target_str: String, dot_pos: Int, rhs_val: Value, line: Int, sess_box: List<Session>) -> EvalInnerResult:
+    define base_name: String as trim_ascii_ws(slice target_str from 0 to dot_pos)
+    define field_name: String as trim_ascii_ws(slice target_str from dot_pos + 1 to length of string target_str)
+    define ent_opt: Optional<ScopeEntry> as lookup_var_in_frames(sess_box[0].frames, base_name)
+    if ent_opt is nothing:
+        return inner_err("assignment to undeclared variable " + base_name, line)
+    define rec_val: Value as deep_copy_value((value of ent_opt).val)
+    if rec_val.kind != "Record":
+        return inner_err("type " + rec_val.kind + " is not a record", line)
+    define rf: List<String> as rec_val.rec_fields
+    define rv: List<Value> as rec_val.rec_vals
+    define f_idx: Int as -1
+    define i: Int as 0
+    while i < length of rf:
+        if rf[i] == field_name:
+            set f_idx to i
+            break
+        set i to i + 1
+    if f_idx == -1:
+        return inner_err("record " + rec_val.rec_name + " has no field " + field_name, line)
+    define field_t: String as ""
+    define rdef_opt: Optional<RecordDef> as find_record(sess_box[0].records, rec_val.rec_name)
+    if rdef_opt is not nothing:
+        define ft_opt: Optional<String> as find_field(value of rdef_opt, field_name)
+        if ft_opt is not nothing:
+            set field_t to value of ft_opt
+    set rv[f_idx] to coerce_value_for_type(rhs_val, field_t)
+    set rec_val.rec_vals to rv
+    define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], base_name, rec_val)
+    if up_opt is nothing:
+        return inner_err("assignment to undeclared variable " + base_name, line)
+    return inner_stmt_ok(value of up_opt)
+
+function eval_assign_index(target_str: String, bracket_pos: Int, rhs_val: Value, line: Int, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define base_name: String as trim_ascii_ws(slice target_str from 0 to bracket_pos)
+    define close_b: Int as index of "]" in target_str
+    define tail_str: String as ""
+    if close_b != -1 and close_b + 1 < length of string target_str:
+        set tail_str to trim_ascii_ws(slice target_str from close_b + 1 to length of string target_str)
+    if close_b == -1 or close_b <= bracket_pos + 1 or length of string tail_str > 0:
+        return inner_err("invalid indexed assignment target: " + target_str, line)
+    define idx_str: String as trim_ascii_ws(slice target_str from bracket_pos + 1 to close_b)
+    define idx_toks: List<Token> as tokenize(idx_str)
+    if token_has_error(idx_toks) or length of idx_toks == 0:
+        return inner_err("invalid index expression in assignment: " + idx_str, line)
+    define idx_per: ParseExprResult as parse_expr(idx_toks, 0, length of idx_toks)
+    if idx_per.has_error or idx_per.next_pos < length of idx_toks:
+        return inner_err("invalid index expression in assignment: " + idx_str, line)
+    define idx_res: EvalInnerResult as eval_expr_in(idx_per.node, sess_box, depth + 1)
+    if not idx_res.ok:
+        return idx_res
+    define idx_val: Value as inner_val(idx_res)
+    define ent_opt: Optional<ScopeEntry> as lookup_var_in_frames(sess_box[0].frames, base_name)
+    if ent_opt is nothing:
+        return inner_err("assignment to undeclared variable " + base_name, line)
+    define ent: ScopeEntry as value of ent_opt
+    if ent.val.kind == "List":
+        if idx_val.kind != "Int":
+            return inner_err("list index must be Int, got " + idx_val.kind, line)
+        define lidx: Int as idx_val.int_val
+        if lidx < 0 or lidx >= length of ent.val.list_val:
+            return inner_err("Error: list index out of range", line)
+        define col_val: Value as deep_copy_value(ent.val)
+        define items: List<Value> as col_val.list_val
+        define el_t: String as element_type_of(ent.var_type)
+        set items[lidx] to coerce_value_for_type(rhs_val, el_t)
+        set col_val.list_val to items
+        define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], base_name, col_val)
+        if up_opt is nothing:
+            return inner_err("assignment to undeclared variable " + base_name, line)
+        return inner_stmt_ok(value of up_opt)
+    if ent.val.kind == "Map":
+        define mv_t: String as map_val_type_of(ent.var_type)
+        define coerced_v: Value as coerce_value_for_type(rhs_val, mv_t)
+        define pair: MapPair as map_set_sorted(ent.val.map_keys, ent.val.map_vals, idx_val, coerced_v)
+        define new_map: Value as Value(kind="Map", type_name=ent.val.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=pair.keys, map_vals=pair.vals, rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+        define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], base_name, new_map)
+        if up_opt is nothing:
+            return inner_err("assignment to undeclared variable " + base_name, line)
+        return inner_stmt_ok(value of up_opt)
+    return inner_err("cannot index into type " + ent.val.kind, line)
+
+function eval_assign_stmt(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_err("missing expression in set statement", stmt.line)
+    define vr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not vr.ok:
+        return vr
+    define rhs_val: Value as inner_val(vr)
+    define target_str: String as stmt.value
+    define dot_pos: Int as index of "." in target_str
+    define bracket_pos: Int as index of "[" in target_str
+    if dot_pos != -1 and (bracket_pos == -1 or dot_pos < bracket_pos):
+        return eval_assign_field(target_str, dot_pos, rhs_val, stmt.line, sess_box)
+    if bracket_pos != -1:
+        return eval_assign_index(target_str, bracket_pos, rhs_val, stmt.line, sess_box, depth)
+    define var_name: String as trim_ascii_ws(target_str)
+    define up_opt: Optional<Session> as session_assign_var(sess_box[0], var_name, rhs_val)
+    if up_opt is nothing:
+        return inner_err("assignment to undeclared variable " + var_name, stmt.line)
+    return inner_stmt_ok(value of up_opt)
+
+function eval_scoped_block(stmts: List<Node>, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define pushed_sess: Session as session_push_frame(sess_box[0])
+    define pushed_box: List<Session> as [pushed_sess]
+    define bres: EvalInnerResult as eval_block_stmts(stmts, pushed_box, depth)
+    define res_sess: Session as pushed_sess
+    if length of bres.sess_box > 0:
+        set res_sess to bres.sess_box[0]
+    return inner_with_box(bres, [session_pop_frame(res_sess)])
+
+function eval_stmt_if(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    for each br in stmt.children:
+        if br.kind != "branch":
+            continue
+        define take_branch: Bool as false
+        if br.value == "else":
+            set take_branch to true
+        else:
+            if br.child is nothing:
+                return inner_err("missing condition in if branch", br.line)
+            define cr: EvalInnerResult as eval_expr_in(value of br.child, sess_box, depth + 1)
+            if not cr.ok:
+                return cr
+            define cv: Value as inner_val(cr)
+            if cv.kind != "Bool":
+                return inner_err("if condition must be Bool, got " + cv.kind, br.line)
+            set take_branch to cv.bool_val
+        if take_branch:
+            return eval_scoped_block(br.children, sess_box, depth + 1)
+    return inner_ok_void()
+
+function eval_stmt_match(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_err("missing target in match", stmt.line)
+    define tr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not tr.ok:
+        return tr
+    define tv: Value as inner_val(tr)
+    for each c in stmt.children:
+        if c.kind == "case" and c.value == "when":
+            if c.child is nothing:
+                return inner_err("match when clause missing case label", c.line)
+            define lr: EvalInnerResult as eval_expr_in(value of c.child, sess_box, depth + 1)
+            if not lr.ok:
+                return lr
+            if values_equal(tv, inner_val(lr)):
+                return eval_scoped_block(c.children, sess_box, depth + 1)
+    for each c in stmt.children:
+        if c.kind == "case" and c.value == "otherwise":
+            return eval_scoped_block(c.children, sess_box, depth + 1)
+    return inner_ok_void()
+
+function eval_stmt_while(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_err("missing condition in while", stmt.line)
+    define cond_node: Node as value of stmt.child
+    define cur_box: List<Session> as sess_box
+    while true:
+        define cr: EvalInnerResult as eval_expr_in(cond_node, cur_box, depth + 1)
+        if not cr.ok:
+            return inner_with_box(cr, cur_box)
+        define cv: Value as inner_val(cr)
+        if cv.kind != "Bool":
+            return inner_err_box("while condition must be Bool, got " + cv.kind, stmt.line, cur_box)
+        if not cv.bool_val:
+            break
+        define bres: EvalInnerResult as eval_scoped_block(stmt.children, cur_box, depth + 1)
+        if length of bres.sess_box > 0:
+            set cur_box to bres.sess_box
+        if bres.signal == "break":
+            break
+        if bres.signal == "continue":
+            continue
+        if bres.signal != "":
+            return inner_with_box(bres, cur_box)
+    return inner_stmt_ok_box(cur_box)
+
+function eval_stmt_for_range(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_err("missing range in for-range", stmt.line)
+    define r_node: Node as value of stmt.child
+    if length of r_node.children < 2:
+        return inner_err("range missing start or end", stmt.line)
+    define sr: EvalInnerResult as eval_expr_in(r_node.children[0], sess_box, depth + 1)
+    if not sr.ok:
+        return sr
+    define er: EvalInnerResult as eval_expr_in(r_node.children[1], sess_box, depth + 1)
+    if not er.ok:
+        return er
+    define sv: Value as inner_val(sr)
+    define ev: Value as inner_val(er)
+    if sv.kind != "Int" or ev.kind != "Int":
+        return inner_err("for-range bounds must be Int", stmt.line)
+    define loop_var: String as trim_ascii_ws(stmt.value)
+    define cur_sess: Session as sess_box[0]
+    define iv: Int as sv.int_val
+    define end_v: Int as ev.int_val
+    while iv <= end_v:
+        define loop_sess: Session as session_bind_var(session_push_frame(cur_sess), loop_var, "Int", make_int(iv))
+        define bres: EvalInnerResult as eval_block_stmts(stmt.children, [loop_sess], depth + 1)
+        define after_sess: Session as loop_sess
+        if length of bres.sess_box > 0:
+            set after_sess to bres.sess_box[0]
+        set cur_sess to session_pop_frame(after_sess)
+        if bres.signal == "break":
+            break
+        if bres.signal != "" and bres.signal != "continue":
+            return inner_with_box(bres, [cur_sess])
+        if iv == end_v:
+            break
+        set iv to iv + 1
+    return inner_stmt_ok(cur_sess)
+
+function eval_stmt_for_each(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_err("missing collection in for-each", stmt.line)
+    define cr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not cr.ok:
+        return cr
+    define col: Value as deep_copy_value(inner_val(cr))
+    define iter_items: List<Value> as empty List<Value>
+    if col.kind == "List" or col.kind == "Set":
+        set iter_items to col.list_val
+    else if col.kind == "Map":
+        set iter_items to col.map_keys
+    else:
+        return inner_err("for each requires List, Set, or Map, got " + col.kind, stmt.line)
+
+    define name_str: String as stmt.value
+    define comma_idx: Int as index of "," in name_str
+    define idx_name: String as ""
+    define itm_name: String as trim_ascii_ws(name_str)
+    if comma_idx != -1:
+        set idx_name to trim_ascii_ws(slice name_str from 0 to comma_idx)
+        set itm_name to trim_ascii_ws(slice name_str from comma_idx + 1 to length of string name_str)
+    else if name_str starts with "index " and name_str contains " item ":
+        define item_kw_pos: Int as index of " item " in name_str
+        set idx_name to trim_ascii_ws(slice name_str from 6 to item_kw_pos)
+        set itm_name to trim_ascii_ws(slice name_str from item_kw_pos + 6 to length of string name_str)
+
+    define itm_t: String as ""
+    if col.type_name starts with "List<" or col.type_name starts with "Set<":
+        set itm_t to element_type_of(col.type_name)
+    else if col.type_name starts with "Map<":
+        set itm_t to map_key_type_of(col.type_name)
+
+    define cur_sess: Session as sess_box[0]
+    define n_it: Int as length of iter_items
+    define k: Int as 0
+    while k < n_it:
+        define loop_sess: Session as session_push_frame(cur_sess)
+        if idx_name != "":
+            set loop_sess to session_bind_var(loop_sess, idx_name, "Int", make_int(k))
+        define itm_val: Value as iter_items[k]
+        define el_t: String as itm_t
+        if el_t == "":
+            set el_t to itm_val.type_name
+            if el_t == "":
+                set el_t to itm_val.kind
+        set loop_sess to session_bind_var(loop_sess, itm_name, el_t, itm_val)
+        define bres: EvalInnerResult as eval_block_stmts(stmt.children, [loop_sess], depth + 1)
+        define after_sess: Session as loop_sess
+        if length of bres.sess_box > 0:
+            set after_sess to bres.sess_box[0]
+        set cur_sess to session_pop_frame(after_sess)
+        if bres.signal == "break":
+            break
+        if bres.signal == "continue":
+            set k to k + 1
+            continue
+        if bres.signal != "":
+            return inner_with_box(bres, [cur_sess])
+        set k to k + 1
+    return inner_stmt_ok(cur_sess)
+
+function eval_stmt_add(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define raw_t: String as stmt.value
+    define raw_is_set: Bool as (raw_t starts with "set ")
+    define tgt: String as trim_ascii_ws(raw_t)
+    if raw_is_set and length of string tgt > 4:
+        set tgt to trim_ascii_ws(slice tgt from 4 to length of string tgt)
+    if stmt.child is nothing:
+        return inner_err("add missing operand", stmt.line)
+    define vr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not vr.ok:
+        return vr
+    define ent_opt: Optional<ScopeEntry> as lookup_var_in_frames(sess_box[0].frames, tgt)
+    if ent_opt is nothing:
+        return inner_err("unknown name " + tgt, stmt.line)
+    define res_v: PureEvalResult as eval_add_to_target_val((value of ent_opt).val, inner_val(vr), raw_is_set)
+    if not res_v.ok:
+        return inner_err(res_v.err_msg, stmt.line)
+    define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], tgt, res_v.val)
+    if up_opt is nothing:
+        return inner_err("unknown name " + tgt, stmt.line)
+    return inner_stmt_ok(value of up_opt)
+
+function eval_stmt_compound_num(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define skind: String as stmt.kind
+    define tgt: String as trim_ascii_ws(stmt.value)
+    if stmt.child is nothing:
+        return inner_err(skind + " missing operand", stmt.line)
+    define vr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not vr.ok:
+        return vr
+    define ent_opt: Optional<ScopeEntry> as lookup_var_in_frames(sess_box[0].frames, tgt)
+    if ent_opt is nothing:
+        return inner_err("unknown name " + tgt, stmt.line)
+    define res_v: PureEvalResult as eval_compound_num_val(skind, (value of ent_opt).val, inner_val(vr))
+    if not res_v.ok:
+        return inner_err(res_v.err_msg, stmt.line)
+    define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], tgt, res_v.val)
+    if up_opt is nothing:
+        return inner_err("unknown name " + tgt, stmt.line)
+    return inner_stmt_ok(value of up_opt)
+
+function eval_stmt_remove(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define raw_t: String as stmt.value
+    define raw_is_set: Bool as (raw_t starts with "set ")
+    define tgt: String as trim_ascii_ws(raw_t)
+    if raw_is_set and length of string tgt > 4:
+        set tgt to trim_ascii_ws(slice tgt from 4 to length of string tgt)
+    define arg_opt: Optional<Value> as nothing
+    if stmt.child is not nothing:
+        define ar: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+        if not ar.ok:
+            return ar
+        set arg_opt to optional inner_val(ar)
+    define ent_opt: Optional<ScopeEntry> as lookup_var_in_frames(sess_box[0].frames, tgt)
+    if ent_opt is nothing:
+        return inner_err("unknown name " + tgt, stmt.line)
+    define res_v: PureEvalResult as eval_remove_from_target_val((value of ent_opt).val, arg_opt, raw_is_set)
+    if not res_v.ok:
+        return inner_err(res_v.err_msg, stmt.line)
+    define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], tgt, res_v.val)
+    if up_opt is nothing:
+        return inner_err("unknown name " + tgt, stmt.line)
+    return inner_stmt_ok(value of up_opt)
+
+function eval_stmt_sort(stmt: Node, sess_box: List<Session>) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_err("missing target in sort", stmt.line)
+    define tgt: String as trim_ascii_ws((value of stmt.child).value)
+    define ent_opt: Optional<ScopeEntry> as lookup_var_in_frames(sess_box[0].frames, tgt)
+    if ent_opt is nothing:
+        return inner_err("cannot sort undeclared variable " + tgt, stmt.line)
+    define desc: Bool as (stmt.value == "descending")
+    define sres: PureEvalResult as sort_value_list((value of ent_opt).val, desc)
+    if not sres.ok:
+        return inner_err(sres.err_msg, stmt.line)
+    define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], tgt, sres.val)
+    if up_opt is nothing:
+        return inner_err("cannot sort undeclared variable " + tgt, stmt.line)
+    return inner_stmt_ok(value of up_opt)
+
+function eval_stmt_filter(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_err("missing predicate in filter", stmt.line)
+    define tgt: String as trim_ascii_ws(stmt.value)
+    define ent_opt: Optional<ScopeEntry> as lookup_var_in_frames(sess_box[0].frames, tgt)
+    if ent_opt is nothing:
+        return inner_err("cannot filter undeclared variable " + tgt, stmt.line)
+    define ent: ScopeEntry as value of ent_opt
+    define ent_val: Value as ent.val
+    if ent_val.kind != "List":
+        return inner_err("filter requires a List variable, got " + ent_val.kind, stmt.line)
+    define pred: Node as value of stmt.child
+    define syms: List<VarSymbol> as session_build_var_symbols(sess_box[0])
+    define item_var: String as find_filter_item_var(pred, syms)
+    if item_var == "":
+        set item_var to "item"
+    define el_t: String as element_type_of(ent.var_type)
+    define kept: List<Value> as empty List<Value>
+    define cur_sess: Session as sess_box[0]
+    for each el in ent_val.list_val:
+        define bound_t: String as el_t
+        if bound_t == "":
+            set bound_t to el.kind
+        define loop_sess: Session as session_bind_var(session_push_frame(cur_sess), item_var, bound_t, el)
+        define pr: EvalInnerResult as eval_expr_in(pred, [loop_sess], depth + 1)
+        set cur_sess to session_pop_frame(loop_sess)
+        if not pr.ok:
+            return pr
+        define pv: Value as inner_val(pr)
+        if pv.kind != "Bool":
+            return inner_err("filter predicate must evaluate to Bool, got " + pv.kind, stmt.line)
+        if pv.bool_val:
+            append deep_copy_value(el) to kept
+    define new_list: Value as Value(kind="List", type_name=ent_val.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=kept, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    define up_opt: Optional<Session> as session_assign_owned_var(cur_sess, tgt, new_list)
+    if up_opt is nothing:
+        return inner_err("cannot filter undeclared variable " + tgt, stmt.line)
+    return inner_stmt_ok(value of up_opt)
+
+function eval_stmt_mutate_col(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define skind: String as stmt.kind
+    if skind == "add":
+        return eval_stmt_add(stmt, sess_box, depth)
+    if skind == "subtract" or skind == "multiply" or skind == "divide":
+        return eval_stmt_compound_num(stmt, sess_box, depth)
+    if skind == "remove":
+        return eval_stmt_remove(stmt, sess_box, depth)
+    if skind == "sort":
+        return eval_stmt_sort(stmt, sess_box)
+    return eval_stmt_filter(stmt, sess_box, depth)
+
+function eval_stmt_set_env_var(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing or length of stmt.children == 0:
+        return inner_err("set_env_var missing operands", stmt.line)
+    define vnr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not vnr.ok:
+        return vnr
+    define vvr: EvalInnerResult as eval_expr_in(stmt.children[0], sess_box, depth + 1)
+    if not vvr.ok:
+        return vvr
+    define nval: Value as inner_val(vnr)
+    define vval: Value as inner_val(vvr)
+    if nval.kind != "String" or vval.kind != "String":
+        return inner_err("set environment variable requires String operands", stmt.line)
+    define ename: String as nval.str_val
+    if ename == "" or ename contains "=":
+        return inner_err("Error setting environment variable: " + ename, stmt.line)
+    set environment variable ename to vval.str_val
+    define updated_sess: Session as session_sync_exported_var(sess_box[0], ename, vval.str_val)
+    return inner_stmt_ok(updated_sess)
+
+function eval_stmt_write(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing or length of stmt.children == 0:
+        return inner_err("missing args in write", stmt.line)
+    define vr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not vr.ok:
+        return vr
+    define pr: EvalInnerResult as eval_expr_in(stmt.children[0], sess_box, depth + 1)
+    if not pr.ok:
+        return pr
+    define vv: Value as inner_val(vr)
+    define pv: Value as inner_val(pr)
+    if pv.kind != "String":
+        return inner_err("write filepath must be String", stmt.line)
+    define content: String as ""
+    if stmt.value == "file":
+        if vv.kind != "String":
+            return inner_err("write file requires String content", stmt.line)
+        set content to vv.str_val
+    else:
+        set content to encode_json_value(vv, 0)
+    define w_err: String as safe_write_file(pv.str_val, content)
+    if w_err != "":
+        return inner_err(w_err, stmt.line)
+    return inner_ok_void()
+
+function eval_stmt_append_file(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing or length of stmt.children == 0:
+        return inner_err("construct 'append-file' missing operands", stmt.line)
+    define pr: EvalInnerResult as eval_expr_in(stmt.children[0], sess_box, depth + 1)
+    if not pr.ok:
+        return pr
+    define cr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not cr.ok:
+        return cr
+    define pv: Value as inner_val(pr)
+    define cv: Value as inner_val(cr)
+    if pv.kind != "String" or cv.kind != "String":
+        return inner_err("append-file requires String operands", stmt.line)
+    define a_err: String as safe_append_file(pv.str_val, cv.str_val)
+    if a_err != "":
+        return inner_err(a_err, stmt.line)
+    return inner_ok_void()
+
+function eval_stmt_delete_file(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_err("construct 'delete-file' has no path", stmt.line)
+    define pr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not pr.ok:
+        return pr
+    define pv: Value as inner_val(pr)
+    if pv.kind != "String":
+        return inner_err("delete file requires String filepath", stmt.line)
+    define d_err: String as safe_delete_file(pv.str_val)
+    if d_err != "":
+        return inner_err(d_err, stmt.line)
+    return inner_ok_void()
+
+function eval_stmt_file_xfer(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define skind: String as stmt.kind
+    if stmt.child is nothing or length of stmt.children == 0:
+        return inner_err("construct '" + skind + "' missing operands", stmt.line)
+    define sr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not sr.ok:
+        return sr
+    define dr: EvalInnerResult as eval_expr_in(stmt.children[0], sess_box, depth + 1)
+    if not dr.ok:
+        return dr
+    define sv: Value as inner_val(sr)
+    define dv: Value as inner_val(dr)
+    if sv.kind != "String" or dv.kind != "String":
+        return inner_err(skind + " requires String paths", stmt.line)
+    define f_err: String as ""
+    if skind == "copy-file":
+        set f_err to safe_copy_file(sv.str_val, dv.str_val)
+    else if skind == "move-file":
+        set f_err to safe_move_file(sv.str_val, dv.str_val)
+    else:
+        set f_err to safe_rename_file(sv.str_val, dv.str_val)
+    if f_err != "":
+        return inner_err(f_err, stmt.line)
+    return inner_ok_void()
+
+function eval_stmt_create_dir(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_err("construct 'create-dir' has no path", stmt.line)
+    define pr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not pr.ok:
+        return pr
+    define pv: Value as inner_val(pr)
+    if pv.kind != "String":
+        return inner_err("create directory requires String path", stmt.line)
+    define c_err: String as safe_create_dir(pv.str_val)
+    if c_err != "":
+        return inner_err(c_err, stmt.line)
+    return inner_ok_void()
+
+function eval_stmt_change_dir(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_err("construct 'change_dir' has no path", stmt.line)
+    define pr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not pr.ok:
+        return pr
+    define pv: Value as inner_val(pr)
+    if pv.kind != "String":
+        return inner_err("change directory requires String path", stmt.line)
+    if not (try change directory pv.str_val):
+        return inner_err("Error changing directory: " + pv.str_val, stmt.line)
+    return inner_ok_void()
+
+function eval_stmt_fs_env(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define skind: String as stmt.kind
+    if skind == "set_env_var":
+        return eval_stmt_set_env_var(stmt, sess_box, depth)
+    if skind == "write":
+        return eval_stmt_write(stmt, sess_box, depth)
+    if skind == "append-file":
+        return eval_stmt_append_file(stmt, sess_box, depth)
+    if skind == "delete-file":
+        return eval_stmt_delete_file(stmt, sess_box, depth)
+    if skind == "copy-file" or skind == "move-file" or skind == "rename-file":
+        return eval_stmt_file_xfer(stmt, sess_box, depth)
+    if skind == "create-dir":
+        return eval_stmt_create_dir(stmt, sess_box, depth)
+    return eval_stmt_change_dir(stmt, sess_box, depth)
+
+function eval_stmt_print(stmt: Node, is_err: Bool, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define parts: List<String> as empty List<String>
+    for each a in stmt.children:
+        define ar: EvalInnerResult as eval_expr_in(a, sess_box, depth + 1)
+        if not ar.ok:
+            return ar
+        append format_value(inner_val(ar)) to parts
+    define line_out: String as join parts with " "
+    if is_err:
+        print error line_out
+    else:
+        print line_out
+    return inner_ok_void()
+
+function eval_stmt_call(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define cr: EvalInnerResult as eval_user_call(stmt.value, stmt.children, stmt.line, sess_box, depth)
+    if not cr.ok:
+        return cr
+    return inner_ok_void()
+
+function eval_stmt_return(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_ret(make_void())
+    define rr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not rr.ok:
+        return rr
+    return inner_ret(deep_copy_value(inner_val(rr)))
+
+function eval_stmt_exit(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define code: Int as 0
+    if stmt.child is not nothing:
+        define cr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+        if not cr.ok:
+            return cr
+        define cv: Value as inner_val(cr)
+        if cv.kind != "Int":
+            return inner_err("exit code must be Int, got " + cv.kind, stmt.line)
+        set code to cv.int_val
+    define wrapped: Int as ((code % 256) + 256) % 256
+    return inner_exit(wrapped)
+
+function eval_stmt_fail(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    define msg: String as "failed"
+    if stmt.child is not nothing:
+        define mr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+        if not mr.ok:
+            return mr
+        set msg to format_value(inner_val(mr))
+    return inner_err(msg, stmt.line)
+
+function eval_stmt_assert(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is not nothing:
+        define ar: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+        if not ar.ok:
+            return ar
+        define av: Value as inner_val(ar)
+        if av.kind != "Bool":
+            return inner_err("assert condition must be Bool, got " + av.kind, stmt.line)
+        if not av.bool_val:
+            return inner_err("ASSERT FAILED line " + text of stmt.line, stmt.line)
+    return inner_ok_void()
+
+function eval_stmt_record(stmt: Node, sess_box: List<Session>) -> EvalInnerResult:
+    define cur_sess: Session as sess_box[0]
+    define rdef: RecordDef as extract_record_def(stmt)
+    if not has_record(cur_sess.records, rdef.name):
+        define recs: List<RecordDef> as cur_sess.records
+        append rdef to recs
+        set cur_sess.records to recs
+        return inner_stmt_ok(cur_sess)
+    return inner_ok_void()
+
+function eval_stmt_function(stmt: Node, sess_box: List<Session>) -> EvalInnerResult:
+    define cur_sess: Session as sess_box[0]
+    define fentry: FuncEntry as extract_func_entry(stmt)
+    if not has_func_entry(cur_sess.functions, fentry.def_info.name):
+        define fns: List<FuncEntry> as cur_sess.functions
+        append fentry to fns
+        set cur_sess.functions to fns
+        return inner_stmt_ok(cur_sess)
+    return inner_ok_void()
+
+function eval_stmt_use(stmt: Node, sess_box: List<Session>) -> EvalInnerResult:
+    define mod_name: String as clean_use_mod_name(stmt.value)
+    define cwd: String as current directory
+    define c_stack: List<String> as empty List<String>
+    define c_names: List<String> as empty List<String>
+    define mres: ModLoadRuntimeResult as load_runtime_module(mod_name, cwd, c_stack, c_names, stmt.line, sess_box[0])
+    if not mres.ok:
+        return inner_err(mres.err_msg, mres.err_line)
+    return inner_stmt_ok(mres.sess)
+
+# Why two dispatchers (eval_stmt_in and eval_stmt_top): keeping two live callers
+# for statement handlers prevents GCC -O2 from collapsing all arms into one
+# oversized stack frame inside the recursive block-evaluation loop.
+function eval_stmt_in(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if depth > 256 or sess_box[0].call_depth + depth > 280:
+        return inner_err("Maximum evaluation depth exceeded", stmt.line)
+    define skind: String as stmt.kind
+    if skind == "comment" or skind == "test":
+        return inner_ok_void()
+    if skind == "record":
+        return eval_stmt_record(stmt, sess_box)
+    if skind == "function":
+        return eval_stmt_function(stmt, sess_box)
+    if skind == "use":
+        return eval_stmt_use(stmt, sess_box)
+    if skind == "define":
+        return eval_stmt_define(stmt, sess_box, depth)
+    if skind == "assign":
+        return eval_assign_stmt(stmt, sess_box, depth)
+    if skind == "if":
+        return eval_stmt_if(stmt, sess_box, depth)
+    if skind == "match":
+        return eval_stmt_match(stmt, sess_box, depth)
+    if skind == "while":
+        return eval_stmt_while(stmt, sess_box, depth)
+    if skind == "for-range":
+        return eval_stmt_for_range(stmt, sess_box, depth)
+    if skind == "for-each":
+        return eval_stmt_for_each(stmt, sess_box, depth)
+    if skind == "add" or skind == "subtract" or skind == "multiply" or skind == "divide" or skind == "remove" or skind == "sort" or skind == "filter":
+        return eval_stmt_mutate_col(stmt, sess_box, depth)
+    if skind == "set_env_var" or skind == "write" or skind == "append-file" or skind == "delete-file" or skind == "copy-file" or skind == "move-file" or skind == "rename-file" or skind == "create-dir" or skind == "change_dir":
+        return eval_stmt_fs_env(stmt, sess_box, depth)
+    if skind == "print" or skind == "print-err":
+        return eval_stmt_print(stmt, skind == "print-err", sess_box, depth)
+    if skind == "call":
+        return eval_stmt_call(stmt, sess_box, depth)
+    if skind == "return":
+        return eval_stmt_return(stmt, sess_box, depth)
+    if skind == "exit":
+        return eval_stmt_exit(stmt, sess_box, depth)
+    if skind == "fail":
+        return eval_stmt_fail(stmt, sess_box, depth)
+    if skind == "assert":
+        return eval_stmt_assert(stmt, sess_box, depth)
+    if skind == "break":
+        return inner_sig("break", stmt.line)
+    if skind == "continue":
+        return inner_sig("continue", stmt.line)
+    if skind == "opaque":
+        return inner_err("unrecognized statement: " + stmt.value, stmt.line)
+    return inner_err("unsupported statement kind: " + skind, stmt.line)
+
+function eval_stmt(stmt: Node, sess: Session) -> EvalStmtResult:
+    define sr: EvalInnerResult as eval_stmt_in(stmt, [sess], 0)
+    define out_sess: Session as sess
+    if length of sr.sess_box > 0:
+        set out_sess to sr.sess_box[0]
+    return inner_to_stmt_res(sr, out_sess)
+
+function eval_stmt_top(stmt: Node, sess_box: List<Session>) -> EvalInnerResult:
+    define skind: String as stmt.kind
+    if skind == "comment" or skind == "test":
+        return inner_ok_void()
+    if skind == "define":
+        return eval_stmt_define(stmt, sess_box, 0)
+    if skind == "assign":
+        return eval_assign_stmt(stmt, sess_box, 0)
+    if skind == "if":
+        return eval_stmt_if(stmt, sess_box, 0)
+    if skind == "match":
+        return eval_stmt_match(stmt, sess_box, 0)
+    if skind == "while":
+        return eval_stmt_while(stmt, sess_box, 0)
+    if skind == "for-range":
+        return eval_stmt_for_range(stmt, sess_box, 0)
+    if skind == "for-each":
+        return eval_stmt_for_each(stmt, sess_box, 0)
+    if skind == "add" or skind == "subtract" or skind == "multiply" or skind == "divide" or skind == "remove" or skind == "sort" or skind == "filter":
+        return eval_stmt_mutate_col(stmt, sess_box, 0)
+    if skind == "set_env_var" or skind == "write" or skind == "append-file" or skind == "delete-file" or skind == "copy-file" or skind == "move-file" or skind == "rename-file" or skind == "create-dir" or skind == "change_dir":
+        return eval_stmt_fs_env(stmt, sess_box, 0)
+    if skind == "print" or skind == "print-err":
+        return eval_stmt_print(stmt, skind == "print-err", sess_box, 0)
+    if skind == "call":
+        return eval_stmt_call(stmt, sess_box, 0)
+    if skind == "exit":
+        return eval_stmt_exit(stmt, sess_box, 0)
+    if skind == "fail":
+        return eval_stmt_fail(stmt, sess_box, 0)
+    if skind == "assert":
+        return eval_stmt_assert(stmt, sess_box, 0)
+    if skind == "return" or skind == "break" or skind == "continue":
+        return inner_err(skind + " statement outside valid context", stmt.line)
+    if skind == "opaque":
+        return inner_err("unrecognized statement: " + stmt.value, stmt.line)
+    return inner_err("unsupported statement kind: " + skind, stmt.line)
+
+function eval_verified_program_ast(root: Node, script_path: String, sess: Session) -> EvalStmtResult:
+    define abs_script: String as anchor_eval_path(script_path)
+    define clean_frames: List<ScopeFrame> as empty List<ScopeFrame>
+    append ScopeFrame(entries=empty List<ScopeEntry>) to clean_frames
+    define prog_sess: Session as Session(frames=clean_frames, functions=empty List<FuncEntry>, records=builtin_record_defs(), imported_files=empty List<String>, mod_cache=empty List<ModCacheEntry>, cli_args=sess.cli_args, last_status=0, call_depth=0)
+
+    define base_dir: String as get_parent_dir(abs_script)
+    define root_stem: String as get_file_stem(abs_script)
+    define call_stack: List<String> as [abs_script]
+    define stack_names: List<String> as [root_stem]
+
+    # Pass 1: load use modules, record defs, function defs (supports forward refs)
+    for each s in root.children:
+        if s.kind == "use":
+            define mod_name: String as clean_use_mod_name(s.value)
+            define mres: ModLoadRuntimeResult as load_runtime_module(mod_name, base_dir, call_stack, stack_names, s.line, prog_sess)
+            if not mres.ok:
+                return stmt_err(mres.err_msg, mres.err_line, mres.sess)
+            set prog_sess to mres.sess
+        else if s.kind == "record":
+            define rdef: RecordDef as extract_record_def(s)
+            if not has_record(prog_sess.records, rdef.name):
+                define recs: List<RecordDef> as prog_sess.records
+                append rdef to recs
+                set prog_sess.records to recs
+        else if s.kind == "function":
+            define fentry: FuncEntry as extract_func_entry(s)
+            if not has_func_entry(prog_sess.functions, fentry.def_info.name):
+                define fns: List<FuncEntry> as prog_sess.functions
+                append fentry to fns
+                set prog_sess.functions to fns
+
+    # Pass 2: execute top-level statements (skipping test blocks)
+    define prog_box: List<Session> as [prog_sess]
+    for each s in root.children:
+        if s.kind == "use" or s.kind == "record" or s.kind == "function" or s.kind == "test" or s.kind == "comment":
+            continue
+        if s.kind == "return" or s.kind == "break" or s.kind == "continue":
+            return stmt_err(s.kind + " statement outside valid context", s.line, prog_box[0])
+        define sr: EvalInnerResult as eval_stmt_in(s, prog_box, 0)
+        if length of sr.sess_box > 0:
+            set prog_box to sr.sess_box
+        if sr.signal == "exit" or sr.signal == "error":
+            return inner_to_stmt_res(sr, prog_box[0])
+        if sr.signal != "":
+            return stmt_err(sr.signal + " statement outside valid context", sr.err_line, prog_box[0])
+
+    return stmt_ok(prog_box[0])
+
+function eval_program_ast(root: Node, script_path: String, sess: Session) -> EvalStmtResult:
+    define abs_script: String as anchor_eval_path(script_path)
+    define vr: VerifyResult as check_file_ast(root, abs_script)
+    if length of vr.errors > 0:
+        return stmt_err(vr.errors[0].message, vr.errors[0].line, sess)
+    return eval_verified_program_ast(root, abs_script, sess)
+
+function eval_repl_expr(expr_source: String, sess: Session) -> EvalExprResult:
+    define snap: Session as deep_copy_session(sess)
+    define trimmed: String as trim_ascii_ws(expr_source)
+    if trimmed == "":
+        set snap to sync_last_status(snap, 1)
+        return expr_err("empty expression", 1, snap)
+    define toks: List<Token> as tokenize(trimmed)
+    if token_has_error(toks):
+        set snap to sync_last_status(snap, 1)
+        return expr_err(token_error_message(toks), 1, snap)
+    define code_toks: List<Token> as empty List<Token>
+    for each tok in toks:
+        if tok.kind != "comment":
+            append tok to code_toks
+    if length of code_toks == 0:
+        set snap to sync_last_status(snap, 1)
+        return expr_err("empty expression", 1, snap)
+    define per: ParseExprResult as parse_expr(code_toks, 0, length of code_toks)
+    if per.has_error or per.next_pos < length of code_toks or count_opaque_nodes(per.node) > 0:
+        set snap to sync_last_status(snap, 1)
+        return expr_err("unrecognized expression: " + trimmed, 1, snap)
+
+    define syms: List<VarSymbol> as session_build_var_symbols(snap)
+    define fn_defs: List<FnDef> as session_fn_defs(snap)
+    define inf: InferResult as infer_expr(per.node, syms, snap.records, fn_defs)
+    if length of inf.errors > 0:
+        set snap to sync_last_status(snap, 1)
+        return expr_err(inf.errors[0].message, inf.errors[0].line, snap)
+
+    define res: EvalExprResult as eval_expr(per.node, snap)
+    if res.signal == "exit":
+        return EvalExprResult(ok=false, val=make_void(), signal="exit", exit_code=res.exit_code, err_msg="", err_line=0, sess=snap)
+    if not res.ok:
+        define rb: Session as deep_copy_session(snap)
+        set rb to sync_last_status(rb, 1)
+        return expr_err(res.err_msg, res.err_line, rb)
+    define ok_sess: Session as sync_last_status(snap, 0)
+    return expr_ok(res.val, ok_sess)
+
+function find_first_opaque_depth(node: Node, depth: Int) -> Optional<Node>:
+    if depth > 256:
+        return nothing
+    if node.kind == "opaque":
+        return optional node
+    if node.child is not nothing:
+        define ch_res: Optional<Node> as find_first_opaque_depth(value of node.child, depth + 1)
+        if ch_res is not nothing:
+            return ch_res
+    for each c in node.children:
+        define c_res: Optional<Node> as find_first_opaque_depth(c, depth + 1)
+        if c_res is not nothing:
+            return c_res
+    return nothing
+
+function find_first_opaque(node: Node) -> Optional<Node>:
+    return find_first_opaque_depth(node, 0)
+
+function eval_repl_register_record(s: Node, vis_recs: List<RecordDef>, work: Session) -> ReplRecRegResult:
+    define rdef: RecordDef as extract_record_def(s)
+    if is_builtin_record_name(rdef.name):
+        return ReplRecRegResult(ok=false, vis_recs=vis_recs, work=work, err_msg="cannot redefine built-in record " + rdef.name, err_line=s.line)
+    if not is_valid_identifier(rdef.name):
+        return ReplRecRegResult(ok=false, vis_recs=vis_recs, work=work, err_msg="invalid record identifier: " + rdef.name, err_line=s.line)
+    if has_record(vis_recs, rdef.name) or has_record(work.records, rdef.name):
+        return ReplRecRegResult(ok=false, vis_recs=vis_recs, work=work, err_msg="duplicate record definition " + rdef.name, err_line=s.line)
+    define seen_f: List<String> as empty List<String>
+    for each fd in rdef.fields:
+        if not is_valid_identifier(fd.name):
+            return ReplRecRegResult(ok=false, vis_recs=vis_recs, work=work, err_msg="invalid field identifier: " + fd.name, err_line=s.line)
+        if has_str(seen_f, fd.name):
+            return ReplRecRegResult(ok=false, vis_recs=vis_recs, work=work, err_msg="duplicate field " + fd.name + " in record " + rdef.name, err_line=s.line)
+        append fd.name to seen_f
+        if not is_valid_type(fd.field_type, vis_recs, rdef.name):
+            return ReplRecRegResult(ok=false, vis_recs=vis_recs, work=work, err_msg="unknown field type " + fd.field_type + " in record " + rdef.name, err_line=s.line)
+    define next_vis: List<RecordDef> as vis_recs
+    append rdef to next_vis
+    define next_work: Session as work
+    define recs: List<RecordDef> as next_work.records
+    append rdef to recs
+    set next_work.records to recs
+    return ReplRecRegResult(ok=true, vis_recs=next_vis, work=next_work, err_msg="", err_line=0)
+
+function eval_repl_register_function(s: Node, vis_recs: List<RecordDef>, vis_fns: List<FnDef>, work: Session) -> ReplFnRegResult:
+    define fentry: FuncEntry as extract_func_entry(s)
+    define fn: FnDef as fentry.def_info
+    if not is_valid_identifier(fn.name):
+        return ReplFnRegResult(ok=false, vis_fns=vis_fns, work=work, err_msg="invalid function identifier: " + fn.name, err_line=s.line)
+    if fn.name == "main":
+        return ReplFnRegResult(ok=false, vis_fns=vis_fns, work=work, err_msg="do not define main() -- Memelang programs are top-level statements", err_line=s.line)
+    if has_function(vis_fns, fn.name) or has_func_entry(work.functions, fn.name):
+        return ReplFnRegResult(ok=false, vis_fns=vis_fns, work=work, err_msg="duplicate function " + fn.name, err_line=s.line)
+    define seen_p: List<String> as empty List<String>
+    define pi: Int as 0
+    while pi < length of fn.param_names:
+        define pn: String as fn.param_names[pi]
+        define pt: String as fn.param_types[pi]
+        if not is_valid_identifier(pn):
+            return ReplFnRegResult(ok=false, vis_fns=vis_fns, work=work, err_msg="invalid parameter identifier: " + pn, err_line=s.line)
+        if has_str(seen_p, pn):
+            return ReplFnRegResult(ok=false, vis_fns=vis_fns, work=work, err_msg="duplicate parameter name " + pn + " in function " + fn.name, err_line=s.line)
+        append pn to seen_p
+        if not is_valid_type(pt, vis_recs, ""):
+            return ReplFnRegResult(ok=false, vis_fns=vis_fns, work=work, err_msg="unknown parameter type " + pt + " in function " + fn.name, err_line=s.line)
+        set pi to pi + 1
+    if fn.ret_type != "Void" and not is_valid_type(fn.ret_type, vis_recs, ""):
+        return ReplFnRegResult(ok=false, vis_fns=vis_fns, work=work, err_msg="unknown return type " + fn.ret_type + " in function " + fn.name, err_line=s.line)
+    define next_vis: List<FnDef> as vis_fns
+    append fn to next_vis
+    define next_work: Session as work
+    define fns: List<FuncEntry> as next_work.functions
+    append fentry to fns
+    set next_work.functions to fns
+    return ReplFnRegResult(ok=true, vis_fns=next_vis, work=next_work, err_msg="", err_line=0)
+
+function eval_repl_block_in_dir(source: String, base_dir: String, sess: Session) -> EvalStmtResult:
+    define snap: Session as deep_copy_session(sess)
+    define trimmed: String as trim_ascii_ws(source)
+    define root_opt: Optional<Node> as parse_source(source)
+    define has_parse_fail: Bool as (root_opt is nothing)
+    define has_opq: Bool as false
+    if root_opt is not nothing:
+        if count_opaque_nodes(value of root_opt) > 0:
+            set has_opq to true
+
+    if has_parse_fail or has_opq:
+        if trimmed != "" and not (trimmed contains "\n"):
+            define toks: List<Token> as tokenize(trimmed)
+            if not token_has_error(toks):
+                define code_toks: List<Token> as empty List<Token>
+                for each tok in toks:
+                    if tok.kind != "comment":
+                        append tok to code_toks
+                if length of code_toks > 0:
+                    define per: ParseExprResult as parse_expr(code_toks, 0, length of code_toks)
+                    if not per.has_error and per.next_pos == length of code_toks and count_opaque_nodes(per.node) == 0:
+                        define er_res: EvalExprResult as eval_repl_expr(trimmed, snap)
+                        if er_res.signal == "exit":
+                            return EvalStmtResult(signal="exit", ret_val=make_void(), exit_code=er_res.exit_code, err_msg="", err_line=0, sess=er_res.sess)
+                        if er_res.ok:
+                            if er_res.val.kind != "Void":
+                                print format_value(er_res.val)
+                            return EvalStmtResult(signal="", ret_val=er_res.val, exit_code=0, err_msg="", err_line=0, sess=er_res.sess)
+                        return stmt_err(er_res.err_msg, er_res.err_line, er_res.sess)
+        if root_opt is not nothing:
+            define opq_opt: Optional<Node> as find_first_opaque(value of root_opt)
+            if opq_opt is not nothing:
+                define opq: Node as value of opq_opt
+                set snap to sync_last_status(snap, 1)
+                return stmt_err("unrecognized statement: " + opq.value, opq.line, snap)
+        set snap to sync_last_status(snap, 1)
+        return stmt_err("failed to parse Memelang block", 1, snap)
+
+    define root: Node as value of root_opt
+    define work: Session as deep_copy_session(snap)
+    # Note: within a single REPL block, `use` exposes only direct module exports in
+    # vis_recs/vis_fns (matching check_file_ast non-transitivity); transitive imports
+    # remain in work.records/work.functions for runtime dispatch and later REPL turns.
+    define vis_recs: List<RecordDef> as work.records
+    define vis_fns: List<FnDef> as session_fn_defs(work)
+    define c_stack: List<String> as empty List<String>
+    define c_names: List<String> as empty List<String>
+
+    # Pass 1: process use, record, and function declarations with full static validation
+    for each s in root.children:
+        if s.kind == "use":
+            define mod_name: String as clean_use_mod_name(s.value)
+            define mres: ModLoadRuntimeResult as load_runtime_module(mod_name, base_dir, c_stack, c_names, s.line, work)
+            if not mres.ok:
+                set snap to sync_last_status(snap, 1)
+                return stmt_err(mres.err_msg, mres.err_line, snap)
+            set work to mres.sess
+            for each dr in mres.direct_records:
+                if not has_record(vis_recs, dr.name):
+                    append dr to vis_recs
+            for each df in mres.direct_fn_defs:
+                if not has_function(vis_fns, df.name):
+                    append df to vis_fns
+
+        else if s.kind == "record":
+            define rres: ReplRecRegResult as eval_repl_register_record(s, vis_recs, work)
+            if not rres.ok:
+                set snap to sync_last_status(snap, 1)
+                return stmt_err(rres.err_msg, rres.err_line, snap)
+            set vis_recs to rres.vis_recs
+            set work to rres.work
+
+        else if s.kind == "function":
+            define fres: ReplFnRegResult as eval_repl_register_function(s, vis_recs, vis_fns, work)
+            if not fres.ok:
+                set snap to sync_last_status(snap, 1)
+                return stmt_err(fres.err_msg, fres.err_line, snap)
+            set vis_fns to fres.vis_fns
+            set work to fres.work
+
+    # Pass 2: incremental static check via check_stmt
+    define syms: List<VarSymbol> as session_build_var_symbols(work)
+    for each s in root.children:
+        if s.kind == "comment":
+            continue
+        define chk_res: CheckStmtResult as check_stmt(s, syms, vis_recs, vis_fns, 0, "", false)
+        set syms to chk_res.new_symbols
+        if length of chk_res.errors > 0:
+            set snap to sync_last_status(snap, 1)
+            return stmt_err(chk_res.errors[0].message, chk_res.errors[0].line, snap)
+
+    # Pass 3: execute statements atomically against work; rollback to snap on error
+    define work_box: List<Session> as [work]
+    for each s in root.children:
+        if s.kind == "use" or s.kind == "record" or s.kind == "function" or s.kind == "test" or s.kind == "comment":
+            continue
+        define sr: EvalInnerResult as eval_stmt_top(s, work_box)
+        if length of sr.sess_box > 0:
+            set work_box to sr.sess_box
+        if sr.signal == "exit":
+            return inner_to_stmt_res(sr, work_box[0])
+        if sr.signal == "error":
+            set snap to sync_last_status(snap, 1)
+            return stmt_err(sr.err_msg, sr.err_line, snap)
+
+    define ok_work: Session as sync_last_status(work_box[0], 0)
+    return stmt_ok(ok_work)
+
+function eval_repl_block(source: String, sess: Session) -> EvalStmtResult:
+    return eval_repl_block_in_dir(source, current directory, sess)
