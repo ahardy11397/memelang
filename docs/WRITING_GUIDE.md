@@ -1307,6 +1307,39 @@ exit raw mode
 
 ---
 
+## 11o. Math Builtins (Wave S3A)
+
+Core and transcendental math builtins (18 total, all **native** across all six
+reference targets and both self-hosted transpilers):
+
+```meme
+define pi_val: Float as math pi
+define truncated: Int as int of 3.9
+define clamped: Int as clamp(25, 0, 10)
+define rounded: Int as round(2.5)        # half away from zero -> 3
+define root: Float as sqrt(2.0)
+define hyp: Float as hypot(3.0, 4.0)
+```
+
+- **Conversion & constant:** `int of <Float>` → `Int` (truncates toward zero;
+  also accepts `int from <Float>`, canonicalizing to `int of`), `math pi` →
+  `Float` (`3.14159265358979323846`).
+- **Polymorphic (`Int` or `Float`, exact type match across all args):**
+  `abs(x)`, `min(a, b)`, `max(a, b)`, `clamp(x, lo, hi)`.
+- **Rounding (`Float` → `Int`):** `floor(x)`, `ceil(x)`, `round(x)` (half away
+  from zero: `round(2.5) == 3`, `round(-2.5) == -3`).
+- **Transcendentals (`Float` → `Float`):** `sqrt(x)`, `exp(x)`, `log(x)`,
+  `tanh(x)`, `sin(x)`, `cos(x)`, `pow(base, exp)`, `atan2(y, x)`, `hypot(a, b)`.
+- **Non-collision:** variables/parameters named `pi`, `floor`, `exp`, `log`,
+  `abs`, `min`, `max`, `round`, `math`, etc. remain valid; defining a user
+  `function` with any of the 16 math builtin names is rejected statically.
+- **Runtime domain/range guards (exit 1):** non-finite/out-of-`Int`-range
+  values in `int of`/`floor`/`ceil`/`round`, `abs(INT64_MIN)`, `lo > hi` or NaN
+  bounds in `clamp`, `sqrt(x < 0)`, `log(x <= 0)`, invalid/non-finite `pow`,
+  non-finite/NaN `exp`, and non-finite `hypot`.
+
+---
+
 ## 12. CLI Cheat Sheet
 
 **Native driver** (the shipped compiler — Canonical Structured English):
@@ -1481,6 +1514,11 @@ the `heuristic` provider or an LLM provider).
 | Assert statement | `assert <cond>` *(exits 1 if false, stderr diagnostic)* | **native** |
 | Test block | `test <name>:` *(run via `meme test`)* | Python toolchain only |
 | Int to Float | `float of <int-expr>` | **native** |
+| Float to Int | `int of <float-expr>` *(truncates toward zero)* | **native** *(Wave S3A)* |
+| Pi constant | `math pi` | **native** *(Wave S3A)* |
+| Polymorphic math | `abs(x)` / `min(a, b)` / `max(a, b)` / `clamp(x, lo, hi)` | **native** *(Wave S3A)* |
+| Rounding | `floor(x)` / `ceil(x)` / `round(x)` *(half away from zero -> `Int`)* | **native** *(Wave S3A)* |
+| Transcendentals | `sqrt` / `exp` / `log` / `tanh` / `sin` / `cos` / `pow` / `atan2` / `hypot` | **native** *(Wave S3A)* |
 | SHA-256 digest | `sha256 of <string-expr>` | **native** |
 | Format float | `format <expr> with <N> decimals` *(half-away-from-zero)* | **native** |
 | Check file exists | `file exists path` / `not (file exists path)` | **native** |

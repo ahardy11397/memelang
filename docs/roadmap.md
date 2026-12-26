@@ -16,14 +16,14 @@ Every design decision must pass three tests:
 - Error channel is `Optional<T>`, never `Result<T, E>`.
 - Reference C++ contract is `g++ -std=c++20`.
 - Keep the plain-English canonical surface (no symbol-dense operator soup) and nominal `record` types (paired with field-level JSON diagnostics, not structural typing).
-- Every genuinely new language construct ships under the **7-artifact rule** (schema, verifier, canonical decompiler, all 6 codegens, parity/security tests, parser/prompt/GBNF rules, docs + locked example) **plus** native parity in `projects/meme-transpiler-c` and `projects/meme-transpiler`.
+- Every genuinely new language construct ships under the **7-artifact rule** (schema, verifier, canonical decompiler, all 6 codegens, parity/security tests, parser/prompt/GBNF rules, docs + locked example) **plus** native parity in `projects/meme-transpiler-c` and `projects/meme-transpiler`. This transitions to the single unified monorepo layout (`compiler/`, `stdlib/`, `tests/`, `docs/`) in `v0.8.1`, with `legacy/python-workshop/` retired at `v1.0.0`.
 - Major milestones pass the **3-gate release review** in order: Code → Streamline → Security.
 
 ### The Three North-Star Targets (NLT `v2.0.0`)
 
 | Target | Deadline | What "Done" Means |
 |---|---|---|
-| **Target 1: `memelang`** | Continuous → **`v2.0.0`** | Self-hosted, flat-IR, incremental-daemon/MCP, effect-checked & Landlock-sandboxed, GPU-capable, contract + SMT + proof-kernel + CompCert-verified compiler and full native toolchain (`memelang`, `memesh`, `meme-tui` home-grown coding harness, and custom low-VRAM `meme-nn` coding model). |
+| **Target 1: `memelang`** | Continuous → **`v2.0.0`** | Clean self-hosted monorepo, automated 4-platform native CI/CD, site-linked public docs (`memelang.hardytech.us`), flat-IR incremental-daemon/MCP compiler, effect-checked & Landlock-sandboxed, GPU-capable, contract + SMT + proof-kernel + CompCert-verified toolchain (`memelang`, `memesh`, `meme-tui` home-grown coding harness, and custom low-VRAM `meme-nn` coding model). |
 | **Target 2: `auto-file`** | **`v1.0.0`** | 100% native Memelang port of `auto-file` (zero Python): 6-stage Detect → Dispatch → Extract → Understand → Route → Execute & Audit pipeline, streaming SHA-256 + magic-byte sniffing, Unicode/prompt-injection security, `LlamaServerManager`, JSON taxonomy, SQLite WAL audit ledger + verified rollback, `inotify` watcher daemon, and debounced `GraphifyUpdater` + localhost hardening proxy. |
 | **Target 3: `all-seeing-eye`** | **`v2.0.0`** | 100% native Memelang port of `all-seeing-eye` (zero Python): zero-lag IP Webcam MJPEG + V4L2 USB camera ingestion, real-time GPU-accelerated YOLOv8n person/vehicle detection + smart parked-vehicle rejection, all 12 procedural/sprite eyes rendered at 30–60 FPS on SIMD/GPU buffers, concurrent MJPEG/snapshot stream server (`:8000`), authenticated live web dashboard (`:8090`), optional SDL3 fullscreen HDMI output, effect-declared & contract-verified. |
 
@@ -53,16 +53,33 @@ Every release below closes concrete gaps from the live `memelang` and `auto-file
 - [x] Native IR embedding for `meme-tools lock` (shipped in `v0.7.2-beta` — verifier-backed, single-entry Pydantic-identical lock writer, 3-gate hardened)
 - [x] Ship **`meme-tui`**: single-binary, zero-GUI terminal IDE & compiler TUI written in Memelang — multi-file editor, live lex/parse/type-check/ambiguity-halt inspector, canonical-form preview, integrated build/run output, and embedded `memesh` pane (built on Wave S2)
 
-### `v0.8.1` — Systems Wave S3: Math, PRNG, Binary Buffers & File Stat
+### `v0.8.1` — Self-Hosted Monorepo Reorganization, CI/CD Pipelines, Release Criteria & Site-Linked Docs
+
+*Retires the Python-hosted umbrella sprawl before Waves S3–S6 so every subsequent feature lands once in a single, clean, self-hosted repository.*
+
+- [ ] **Self-hosted monorepo reorganization:** collapse the 23-submodule layout into a clean Memelang-first tree (`compiler/`, `bootstrap/`, `tools/`, `stdlib/`, `tests/`, `corpus/`, `docs/`):
+  - Merge the 4 active core toolchain repos (`meme-transpiler-c`, `meme-tools`, `memesh`, `meme-tui`) with history preserved and unify them onto one shared Memelang frontend (eliminating vendored duplicate copies of `lexer`/`expr`/`stmt`/`checker`)
+  - Archive the 7 superseded bootstrap-ladder rungs (`meme-tokenizer` through `meme-transpiler`) and detach the 12 standalone demo apps into an external showcase index
+  - Quarantine the legacy Python reference compiler (`src/memelang/`, `pyproject.toml`, `uv.lock`, pytest) under `legacy/python-workshop/` until `v1.0.0` retirement
+  - Eliminate stray root test artifacts (`*.json`, `*.log`, `*.txt`) by isolating all test and corpus runs into temp directories
+- [ ] **Rebuild CI/CD pipelines (`.github/workflows/`):**
+  - Add push/PR **`ci.yml`**: Stage 0 → Stage 1 → Stage 2 byte-identical reflexive fixed-point proof, native test & corpus suites, 4-platform build matrix (`linux-x86_64`, `linux-aarch64`, `macos-arm64`, `macos-x86_64`), ASan/UBSan checks on emitted C11, and automated compile/run verification of every code snippet in `docs/`
+  - Upgrade **`release.yml`**: upstream portable POSIX `memelang` driver + Darwin `O_NOFOLLOW`/tempdir fixes (removing all CI `sed` workarounds), bundle `memelang` + `memelang-compiler` + `memesh` + `meme-tui`, generate `SHA256SUMS` + build provenance/SBOM, and run a clean-container `install.sh` smoke test against the staged tarball
+- [ ] **Formalize enforceable Release Criteria (`docs/RELEASING.md`):** machine-checked release gates covering 4-platform CI green, Stage 1 == Stage 2 fixed-point hash, sanitizer pass, clean repo root, automated version-stamp sync across `README.md`/tags/tarballs, 3-gate Code → Streamline → Security sign-off, and live site sync verification
+- [ ] **Professional documentation & `memelang-site` (`memelang.hardytech.us`) integration:**
+  - Split the monolithic `WRITING_GUIDE.md` into structured, public-ready versioned docs (Quick Start, Language Tour, Language Reference, Standard Library, Toolchain Guide for `memelang`/`memesh`/`meme-tui`, Cookbook, Architecture, Security Model, Contributing — native-first with zero Python clutter)
+  - Wire automated repo → `memelang-site` (Cloudflare Workers) publishing via GitHub Actions so tagging a release or updating `docs/` automatically syncs versioned docs, `install.sh` latest version/checksums, download cards, and runnable examples on `memelang.hardytech.us`
+
+### `v0.8.2` — Systems Wave S3: Math, PRNG, Binary Buffers & File Stat
 
 *Unblocks `meme-nn`, `auto-file` (`detector.py`, `naming.py`, `security.py`), and lays the numeric/clock foundation for `all-seeing-eye`.*
 
-- [ ] Core & transcendental math builtins: `abs`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `int of`, `pi`, `sqrt`, `pow`, `exp`, `log`, `tanh`, `sin`, `cos`, `atan2`, `hypot`
+- [x] Core & transcendental math builtins: `abs`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `int of`, `math pi`, `sqrt`, `pow`, `exp`, `log`, `tanh`, `sin`, `cos`, `atan2`, `hypot` *(Wave S3A)*
 - [ ] Seeded PRNG + OS-backed CSPRNG: deterministic float/int RNG for `meme-nn` & rendering, plus cryptographic random hex/bytes for nonces and UUIDs
 - [ ] First-class binary buffers (`Bytes` and `FloatBuffer`): NUL-safe binary file read/write, chunked streaming reads, streaming `sha256 of file` (64 KB chunks), and `base64 encode` / `base64 decode`
 - [ ] Filesystem metadata & monotonic timing: `file stat` (`FileStat`: `size`, `mtime`, `ctime`, `is_file`, `is_dir`, `is_symlink`), `realpath` / symlink-containment verification, and high-resolution `monotonic ms` clock
 
-### `v0.8.2` — Systems Wave S4: Calendar Date/Time, Bounded Regex & Unicode Hardening
+### `v0.8.3` — Systems Wave S4: Calendar Date/Time, Bounded Regex & Unicode Hardening
 
 *Unblocks `auto-file` (`understander.py`, `naming.py`, `security.py`, `router.py`).*
 
@@ -70,7 +87,7 @@ Every release below closes concrete gaps from the live `memelang` and `auto-file
 - [ ] Bounded regular expressions (linear-time NFA / ReDoS-safe subset): match, search, capture groups, replace, and case-insensitive matching
 - [ ] Unicode & text-hardening builtins: codepoint-aware stripping of invisible Unicode tags (`U+E0000..U+E007F`), bidi overrides, zero-width formatters, and ASCII control chars, plus NFKD-to-ASCII folding for safe filename slugs and prompt-injection defense
 
-### `v0.8.3` — Systems Wave S5: Structured Concurrency, Signals, Managed Processes & File Watching
+### `v0.8.4` — Systems Wave S5: Structured Concurrency, Signals, Managed Processes & File Watching
 
 *Unblocks `auto-file` (`watcher.py`, `LlamaServerManager`, `GraphifyUpdater`) and provides the concurrency foundation for `all-seeing-eye`.*
 
@@ -79,7 +96,7 @@ Every release below closes concrete gaps from the live `memelang` and `auto-file
 - [ ] **Signal handling:** clean `SIGINT` / `SIGTERM` handler registration for graceful daemon shutdown and cleanup
 - [ ] **File watching:** Linux `inotify`-backed recursive directory watcher with debounce/stability primitives (plus portable `list files in` + `file stat` polling fallback)
 
-### `v0.8.4` — Systems Wave S6: Explicit C FFI, HTTP Client/Server, Dynamic JSON & Native SQLite
+### `v0.8.5` — Systems Wave S6: Explicit C FFI, HTTP Client/Server, Dynamic JSON & Native SQLite
 
 *Unblocks `auto-file` (`storage/audit.py`, `understander.py`, `graphing.py`) and provides the HTTP/FFI backbone for `all-seeing-eye`.*
 
@@ -108,7 +125,8 @@ Port decisions recorded: `folder_structure.yaml` migrates to `folder_structure.j
 
 - [ ] **Target 2 Gate (`auto-file`):** Runs in production as a single native Memelang binary with zero Python
 - [ ] **Target 1 Gate (`memelang` v1):** Single native toolchain shipping `memelang`, `memelang-compiler`, `memesh`, `meme-tui` (Coding Harness v1), and `meme-nn` v1, with Waves S1–S6 complete
-- [ ] **Release Gate:** Full 3-gate review (Code → Streamline → Security), full pytest + 6-target corpus + reflexive fixed-point proof + end-to-end live verification
+- [ ] **Pure-Memelang Repo & Public Launch:** remove/archive `legacy/python-workshop/` (zero Python remaining in the repository, CI, or releases) and publish full `v1.0.0` user documentation + one-line installer on `memelang.hardytech.us`
+- [ ] **Release Gate:** All native CI/CD release criteria green across 4 platforms (native test suite + corpus + reflexive fixed-point proof + sanitizers), 3-gate review (Code → Streamline → Security), and end-to-end live `auto-file` & `install.sh` verification
 
 ---
 
@@ -169,12 +187,12 @@ Extends Memelang across the remaining pillars of modern computing — data-orien
 
 - [ ] **Verified C11 codegen subset + CompCert (`ccomp`) backend path** via `MEMELANG_CC` (`--verified-build`), extending correctness guarantees from emitted C11 down to machine code without sacrificing cross-platform portability
 - [ ] **Verified-build parity gate:** confirm verified-subset C11 output compiles cleanly under CompCert and preserves byte-identical behavior against standard C11 and reference backends
-- [ ] **Optional `wasm32` / WASI target** from the flat IR for browser-hosted UIs and portable sandboxed plugins
+- [ ] **Optional `wasm32` / WASI target** from the flat IR for browser-hosted UIs, portable sandboxed plugins, and an interactive browser Memelang playground on `memelang.hardytech.us`
 
 ### `v1.9.0` — Target 3 Delivery: `all-seeing-eye` 100% Native Memelang Port & `auto-file` v2 Hardening
 
 - [ ] Port **`all-seeing-eye`** to 100% native Memelang (zero Python):
-  - Zero-lag background camera reader (IP Webcam MJPEG HTTP + V4L2 local USB) with automatic reconnect (`v0.8.3` + `v1.3.0`)
+  - Zero-lag background camera reader (IP Webcam MJPEG HTTP + V4L2 local USB) with automatic reconnect (`v0.8.4` + `v1.3.0`)
   - Real-time GPU YOLOv8n detection (`v1.5.0`) + multi-object tracking + smart parked-vehicle drift rejection, guarded by `v1.6.0` contracts
   - All 12 eye modes (`human`, `monster`, `zombie`, `dragon`, `snake`, `spider`, `bug`, `creepy_figure`, `joker`, `skull` multi-frame GIF + parallax warp, `dancing_skeleton`, `uga_logo`) rendered at 30–60 FPS on SIMD/GPU buffers
   - Concurrent MJPEG + snapshot display stream server (`:8000`) and authenticated live web tuning dashboard (`:8090`, including IP Webcam HTTP camera control proxy & live JSON settings persistence)
@@ -187,4 +205,4 @@ Extends Memelang across the remaining pillars of modern computing — data-orien
 - [ ] **Target 1 Gate (`memelang` v2):** Self-hosted flat-IR compiler, incremental daemon/MCP, explicit effects + Landlock sandboxing, SIMD/GPU `kernel function` compute, `meme-tui` proof-guided coding harness, custom low-VRAM BitNet/hybrid SSM-Transformer `meme-nn` v2, design-by-contract + SMT + proof kernel + `.meme.proof` sidecars, and CompCert verified C11 backend path
 - [ ] **Target 2 Gate (`auto-file` v2):** Running natively in Memelang with explicit effects, Landlock sandboxing, and verified safety/rollback contracts
 - [ ] **Target 3 Gate (`all-seeing-eye`):** Running natively in Memelang at 30–60 FPS with zero Python across camera ingestion, GPU YOLOv8n tracking, 12-eye procedural rendering, and concurrent stream/dashboard servers
-- [ ] **Release Gate:** Full 3-gate review (Code → Streamline → Security), full pytest + 6-target corpus + CompCert parity gate + reflexive fixed-point proof + live end-to-end verification of all 3 targets
+- [ ] **Release Gate:** Automated 4-platform native CI/CD gates green (reflexive fixed-point, sanitizers, Landlock, `memelang prove`, CompCert parity), full 3-gate review (Code → Streamline → Security), live end-to-end verification of all 3 targets, and synced `v2.0.0` docs/playground on `memelang.hardytech.us`

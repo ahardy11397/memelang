@@ -29,6 +29,7 @@ from memelang.ir.schema import (
     FuncDefStmt,
     IRExpr,
     IRStatement,
+    IntOfExpr,
     IsDigitExpr,
     IsLetterExpr,
     IsLowerExpr,
@@ -42,6 +43,8 @@ from memelang.ir.schema import (
     MapGetExpr,
     MapHasKeyExpr,
     MapLiteralExpr,
+    MathConstExpr,
+    MathFuncExpr,
     MemeType,
     NumberOfExpr,
     OptionalIsNothingExpr,
@@ -319,6 +322,16 @@ class BaseGen:
 
     def infer_type(self, expr: IRExpr, scope: dict[str, MemeType]) -> MemeType:
         if isinstance(expr, FloatOfExpr):
+            return "Float"
+        if isinstance(expr, IntOfExpr):
+            return "Int"
+        if isinstance(expr, MathConstExpr):
+            return "Float"
+        if isinstance(expr, MathFuncExpr):
+            if expr.func in ("floor", "ceil", "round"):
+                return "Int"
+            if expr.func in ("abs", "min", "max", "clamp") and expr.args:
+                return self.infer_type(expr.args[0], scope)
             return "Float"
         if isinstance(expr, NumberOfExpr):
             return "Int"

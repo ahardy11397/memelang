@@ -62,6 +62,9 @@ from memelang.ir.schema import (
     FormatIntExpr,
     FormatFloatExpr,
     FloatOfExpr,
+    IntOfExpr,
+    MathConstExpr,
+    MathFuncExpr,
     ForRangeStmt,
     FuncDefStmt,
     IRExpr,
@@ -164,6 +167,9 @@ _C_KEYWORDS = {
     "exit", "free", "malloc", "realloc", "calloc", "abs", "div", "rand",
     "read", "write", "remove", "rename", "open", "close", "stat", "time",
     "index", "link", "unlink", "signal", "printf", "puts", "strlen", "strcmp",
+    "fabs", "copysign", "isnan", "isinf", "isfinite", "signbit", "floor",
+    "ceil", "round", "sqrt", "log", "exp", "pow", "hypot", "tanh", "sin",
+    "cos", "atan2",
 }
 
 
@@ -328,6 +334,7 @@ class _CGen(BaseGen):
         self.uses_terminal_size = False
         self.uses_read_key = False
         self.uses_sleep_ms = False
+        self.uses_math_helpers = False
         self.json_records_read: set[str] = set()
         self.json_record_lists_read: set[str] = set()
         self.json_records_write: set[str] = set()
@@ -608,6 +615,34 @@ class _CGen(BaseGen):
 
         if isinstance(expr, FloatOfExpr):
             return f"((double)({self.gen_expr(expr.target, scope, 'Int')}))"
+
+        if isinstance(expr, IntOfExpr):
+            self.uses_math_helpers = True
+            return f"_meme_int_of({self.gen_expr(expr.target, scope, 'Float')})"
+
+        if isinstance(expr, MathConstExpr):
+            return "3.14159265358979323846"
+
+        if isinstance(expr, MathFuncExpr):
+            self.uses_math_helpers = True
+            fn = expr.func
+            arg_codes = [self.gen_expr(a, scope) for a in expr.args]
+            if fn == "abs":
+                at = self.infer_type(expr.args[0], scope)
+                return f"_meme_abs_int({arg_codes[0]})" if at == "Int" else f"_meme_abs_float({arg_codes[0]})"
+            if fn in ("min", "max"):
+                at = self.infer_type(expr.args[0], scope)
+                suffix = "int" if at == "Int" else "float"
+                return f"_meme_{fn}_{suffix}({arg_codes[0]}, {arg_codes[1]})"
+            if fn == "clamp":
+                at = self.infer_type(expr.args[0], scope)
+                suffix = "int" if at == "Int" else "float"
+                return f"_meme_clamp_{suffix}({arg_codes[0]}, {arg_codes[1]}, {arg_codes[2]})"
+            if fn in ("floor", "ceil", "round", "sqrt", "log", "exp", "tanh", "sin", "cos"):
+                return f"_meme_{fn}({arg_codes[0]})"
+            if fn in ("pow", "hypot", "atan2"):
+                return f"_meme_{fn}({arg_codes[0]}, {arg_codes[1]})"
+            raise ValueError(f"Unsupported math function: {fn}")
 
         if isinstance(expr, NumberOfExpr):
             self.uses_str_helpers = True
@@ -5385,6 +5420,84 @@ def generate_c(ir: ProgramIR) -> str:
             "    while (nanosleep(&req, &rem) < 0 && errno == EINTR) {",
             "        req = rem;",
             "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_math_helpers:
+        terminal_helpers.extend([
+            "static inline int64_t _meme_check_i64(double r, const char* name) {",
+            "    if (!isfinite(r) || r < -9223372036854775808.0 || r >= 9223372036854775808.0) {",
+            "        printf(\"Error: %s requires finite value in Int range\\n\", name);",
+            "        exit(1);",
+            "    }",
+            "    return (int64_t)r;",
+            "}",
+            "static inline int64_t _meme_int_of(double x) { return _meme_check_i64(x, \"int of\"); }",
+            "static inline int64_t _meme_floor(double x) { return _meme_check_i64(floor(x), \"floor\"); }",
+            "static inline int64_t _meme_ceil(double x) { return _meme_check_i64(ceil(x), \"ceil\"); }",
+            "static inline int64_t _meme_round(double x) { return _meme_check_i64(round(x), \"round\"); }",
+            "static inline int64_t _meme_abs_int(int64_t x) {",
+            "    if (x == INT64_MIN) { printf(\"Error: integer overflow in abs\\n\"); exit(1); }",
+            "    return x < 0 ? -x : x;",
+            "}",
+            "static inline int64_t _meme_min_int(int64_t a, int64_t b) { return a < b ? a : b; }",
+            "static inline int64_t _meme_max_int(int64_t a, int64_t b) { return a > b ? a : b; }",
+            "static inline double _meme_min_float(double a, double b) {",
+            "    if (isnan(a)) return a;",
+            "    if (isnan(b)) return b;",
+            "    if (a == 0.0 && b == 0.0) return signbit(a) ? a : b;",
+            "    return a < b ? a : b;",
+            "}",
+            "static inline double _meme_max_float(double a, double b) {",
+            "    if (isnan(a)) return a;",
+            "    if (isnan(b)) return b;",
+            "    if (a == 0.0 && b == 0.0) return signbit(a) ? b : a;",
+            "    return a > b ? a : b;",
+            "}",
+            "static inline double _meme_abs_float(double x) { return fabs(x); }",
+            "static inline double _meme_tanh(double x) { return tanh(x); }",
+            "static inline double _meme_sin(double x) { return sin(x); }",
+            "static inline double _meme_cos(double x) { return cos(x); }",
+            "static inline double _meme_atan2(double y, double x) { return atan2(y, x); }",
+            "static inline int64_t _meme_clamp_int(int64_t x, int64_t lo, int64_t hi) {",
+            "    if (lo > hi) { printf(\"Error: clamp requires low <= high\\n\"); exit(1); }",
+            "    if (x < lo) return lo;",
+            "    if (x > hi) return hi;",
+            "    return x;",
+            "}",
+            "static inline double _meme_clamp_float(double x, double lo, double hi) {",
+            "    if (isnan(lo) || isnan(hi) || lo > hi) { printf(\"Error: clamp requires low <= high\\n\"); exit(1); }",
+            "    if (x < lo) return lo;",
+            "    if (x > hi) return hi;",
+            "    return x;",
+            "}",
+            "static inline double _meme_sqrt(double x) {",
+            "    if (isnan(x) || x < 0.0) { printf(\"Error: sqrt requires non-negative value\\n\"); exit(1); }",
+            "    return sqrt(x);",
+            "}",
+            "static inline double _meme_log(double x) {",
+            "    if (isnan(x) || x <= 0.0) { printf(\"Error: log requires positive value\\n\"); exit(1); }",
+            "    return log(x);",
+            "}",
+            "static inline double _meme_pow(double a, double b) {",
+            "    if (isnan(a) || isnan(b) || (a == 0.0 && b < 0.0) || (a < 0.0 && (isinf(b) || floor(b) != b))) {",
+            "        printf(\"Error: pow domain or range error\\n\"); exit(1);",
+            "    }",
+            "    double r = pow(a, b);",
+            "    if (!isfinite(r)) { printf(\"Error: pow domain or range error\\n\"); exit(1); }",
+            "    return r;",
+            "}",
+            "static inline double _meme_exp(double x) {",
+            "    if (isnan(x)) { printf(\"Error: exp overflow or domain error\\n\"); exit(1); }",
+            "    double r = exp(x);",
+            "    if (!isfinite(r)) { printf(\"Error: exp overflow or domain error\\n\"); exit(1); }",
+            "    return r;",
+            "}",
+            "static inline double _meme_hypot(double a, double b) {",
+            "    double r = hypot(a, b);",
+            "    if (!isfinite(r)) { printf(\"Error: hypot overflow\\n\"); exit(1); }",
+            "    return r;",
             "}",
             "",
         ])

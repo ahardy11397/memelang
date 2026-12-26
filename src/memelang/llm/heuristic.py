@@ -54,6 +54,7 @@ from memelang.ir.schema import (
     IRStatement,
     IfStmt,
     ImportStmt,
+    IntOfExpr,
     IsDigitExpr,
     IsLetterExpr,
     IsUpperExpr,
@@ -68,11 +69,15 @@ from memelang.ir.schema import (
     ListRemoveStmt,
     ListSetIndexStmt,
     LiteralExpr,
+    MATH_FUNC_NAMES,
     MapEntry,
     MapGetExpr,
     MapHasKeyExpr,
     MapLiteralExpr,
     MapSetStmt,
+    MathConstExpr,
+    MathFuncExpr,
+    MathFuncName,
     MemeType,
     MoveFileStmt,
     NumberOfExpr,
@@ -884,6 +889,17 @@ class _ExprParser:
                 return TerminalSizeExpr()
 
             if (
+                self._is_unshadowed_keyword(t)
+                and t.val.lower() == "math"
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "pi"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                return MathConstExpr(name="pi")
+
+            if (
                 t.val.lower() == "is"
                 and t.val not in self.symbols
                 and self.pos + 1 < len(self.tokens)
@@ -942,6 +958,18 @@ class _ExprParser:
                 self.consume("IDENT")
                 tgt_e = self.parse_unary()
                 return FloatOfExpr(target=tgt_e)
+
+            if (
+                self._is_unshadowed_keyword(t)
+                and t.val.lower() == "int"
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() in ("of", "from")
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                tgt_e = self.parse_unary()
+                return IntOfExpr(target=tgt_e)
 
             if (
                 t.val.lower() == "number"
@@ -1508,6 +1536,8 @@ class _ExprParser:
                         self.consume("OP", ",")
                         args.append(self.parse_or())
                 self.consume("OP", ")")
+                if ident in MATH_FUNC_NAMES:
+                    return MathFuncExpr(func=cast(MathFuncName, ident), args=args)
                 return CallExpr(func_name=ident, args=args)
 
             return VarRefExpr(name=ident)
@@ -1979,6 +2009,16 @@ def _guess_expr_type(
             return f"List<{expr.record_name}>"
         return f"Optional<List<{expr.record_name}>>"
     if isinstance(expr, FloatOfExpr):
+        return "Float"
+    if isinstance(expr, IntOfExpr):
+        return "Int"
+    if isinstance(expr, MathConstExpr):
+        return "Float"
+    if isinstance(expr, MathFuncExpr):
+        if expr.func in ("floor", "ceil", "round"):
+            return "Int"
+        if expr.func in ("abs", "min", "max", "clamp") and expr.args:
+            return _infer_expr_type(expr.args[0], symbols, func_returns, records)
         return "Float"
     if isinstance(expr, CurrentEpochExpr):
         return "Int"

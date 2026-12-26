@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MemeType = str
@@ -346,6 +346,46 @@ class FloatOfExpr(IRNode):
     target: IRExpr
 
 
+class IntOfExpr(IRNode):
+    expr_type: Literal["int_of"] = "int_of"
+    target: IRExpr
+
+
+MathConstName = Literal["pi"]
+
+MathFuncName = Literal[
+    "abs",
+    "min",
+    "max",
+    "clamp",
+    "floor",
+    "ceil",
+    "round",
+    "sqrt",
+    "pow",
+    "exp",
+    "log",
+    "tanh",
+    "sin",
+    "cos",
+    "atan2",
+    "hypot",
+]
+
+MATH_FUNC_NAMES: frozenset[str] = frozenset(get_args(MathFuncName))
+
+
+class MathConstExpr(IRNode):
+    expr_type: Literal["math_const"] = "math_const"
+    name: MathConstName = "pi"
+
+
+class MathFuncExpr(IRNode):
+    expr_type: Literal["math_func"] = "math_func"
+    func: MathFuncName
+    args: list[IRExpr]
+
+
 class NumberOfExpr(IRNode):
     expr_type: Literal["number_of"] = "number_of"
     target: IRExpr
@@ -532,6 +572,9 @@ IRExpr = Annotated[
     | FormatIntExpr
     | FormatFloatExpr
     | FloatOfExpr
+    | IntOfExpr
+    | MathConstExpr
+    | MathFuncExpr
     | NumberOfExpr
     | CharacterOfExpr
     | Sha256Expr
@@ -1102,6 +1145,10 @@ TryChangeDirExpr.model_rebuild()
 ReadLineOptExpr.model_rebuild()
 IsTerminalExpr.model_rebuild()
 TerminalSizeExpr.model_rebuild()
+FloatOfExpr.model_rebuild()
+IntOfExpr.model_rebuild()
+MathConstExpr.model_rebuild()
+MathFuncExpr.model_rebuild()
 ReadKeyExpr.model_rebuild()
 VarDeclStmt.model_rebuild()
 AssignStmt.model_rebuild()

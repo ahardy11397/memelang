@@ -1,0 +1,1789 @@
+{
+  "lockfile_version": 1,
+  "entries": {
+    "examples/advanced/545_math_builtins.meme": {
+      "source_sha256": "fd8bb707adfee517901054fb606237ea498dbb3c7c4f33782e463b6dd547ff58",
+      "provider": "heuristic",
+      "resolutions": {},
+      "pending_ambiguities": [],
+      "draft_items": [
+        {
+          "op": "var_decl",
+          "name": "pi_val",
+          "var_type": "Float",
+          "value": {
+            "expr_type": "math_const",
+            "name": "pi"
+          },
+          "source_line": 2
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "pi:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "pi_val"
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 3
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "int_of pos:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "int_of",
+              "target": {
+                "expr_type": "literal",
+                "value": 3.9,
+                "data_type": "Float"
+              }
+            }
+          ],
+          "source_line": 5
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "int_of neg:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "int_of",
+              "target": {
+                "expr_type": "literal",
+                "value": -3.9,
+                "data_type": "Float"
+              }
+            }
+          ],
+          "source_line": 6
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "abs int:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "abs",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": -42,
+                  "data_type": "Int"
+                }
+              ]
+            }
+          ],
+          "source_line": 8
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "abs float:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "abs",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": -3.5,
+                    "data_type": "Float"
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 2,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 9
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "min int:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "min",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": 7,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 3,
+                  "data_type": "Int"
+                }
+              ]
+            }
+          ],
+          "source_line": 10
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "max int:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "max",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": 7,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 3,
+                  "data_type": "Int"
+                }
+              ]
+            }
+          ],
+          "source_line": 11
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "min float:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "min",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 2.5,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 1.25,
+                    "data_type": "Float"
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 2,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 12
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "max float:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "max",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 2.5,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 1.25,
+                    "data_type": "Float"
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 2,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 13
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "clamp int lo:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "clamp",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": -5,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 10,
+                  "data_type": "Int"
+                }
+              ]
+            }
+          ],
+          "source_line": 14
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "clamp int hi:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "clamp",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": 25,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 10,
+                  "data_type": "Int"
+                }
+              ]
+            }
+          ],
+          "source_line": 15
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "clamp int mid:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "clamp",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 10,
+                  "data_type": "Int"
+                }
+              ]
+            }
+          ],
+          "source_line": 16
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "clamp float:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "clamp",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 1.75,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 0.0,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 1.0,
+                    "data_type": "Float"
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 2,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 17
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "floor pos:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "floor",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": 2.9,
+                  "data_type": "Float"
+                }
+              ]
+            }
+          ],
+          "source_line": 19
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "floor neg:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "floor",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": -2.1,
+                  "data_type": "Float"
+                }
+              ]
+            }
+          ],
+          "source_line": 20
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "ceil pos:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "ceil",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": 2.1,
+                  "data_type": "Float"
+                }
+              ]
+            }
+          ],
+          "source_line": 21
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "ceil neg:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "ceil",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": -2.9,
+                  "data_type": "Float"
+                }
+              ]
+            }
+          ],
+          "source_line": 22
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "round pos tie:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "round",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": 2.5,
+                  "data_type": "Float"
+                }
+              ]
+            }
+          ],
+          "source_line": 23
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "round neg tie:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "round",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": -2.5,
+                  "data_type": "Float"
+                }
+              ]
+            }
+          ],
+          "source_line": 24
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "round below half:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "math_func",
+              "func": "round",
+              "args": [
+                {
+                  "expr_type": "literal",
+                  "value": 0.49999999999999994,
+                  "data_type": "Float"
+                }
+              ]
+            }
+          ],
+          "source_line": 25
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "sqrt:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "sqrt",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 2.0,
+                    "data_type": "Float"
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 27
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "pow:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "pow",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 2.0,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 10.0,
+                    "data_type": "Float"
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 2,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 28
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "exp:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "exp",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 1.0,
+                    "data_type": "Float"
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 29
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "log:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "log",
+                "args": [
+                  {
+                    "expr_type": "math_func",
+                    "func": "exp",
+                    "args": [
+                      {
+                        "expr_type": "literal",
+                        "value": 3.0,
+                        "data_type": "Float"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 30
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "tanh:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "tanh",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 0.0,
+                    "data_type": "Float"
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 31
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "sin:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "sin",
+                "args": [
+                  {
+                    "expr_type": "binary_op",
+                    "op": "/",
+                    "left": {
+                      "expr_type": "var_ref",
+                      "name": "pi_val"
+                    },
+                    "right": {
+                      "expr_type": "literal",
+                      "value": 2.0,
+                      "data_type": "Float"
+                    }
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 32
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "cos:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "cos",
+                "args": [
+                  {
+                    "expr_type": "var_ref",
+                    "name": "pi_val"
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 33
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "atan2:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "atan2",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 1.0,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 1.0,
+                    "data_type": "Float"
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 34
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "hypot:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "math_func",
+                "func": "hypot",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 3.0,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 4.0,
+                    "data_type": "Float"
+                  }
+                ]
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 35
+        },
+        {
+          "op": "var_decl",
+          "name": "floor",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 3,
+            "data_type": "Int"
+          },
+          "source_line": 38
+        },
+        {
+          "op": "var_decl",
+          "name": "pi",
+          "var_type": "Float",
+          "value": {
+            "expr_type": "literal",
+            "value": 3.14,
+            "data_type": "Float"
+          },
+          "source_line": 39
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "shadow ok:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "floor"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "pi"
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 2,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 40
+        }
+      ],
+      "canonical_meme": "define pi_val: Float as math pi\nprint \"pi:\", format pi_val with 6 decimals\nprint \"int_of pos:\", int of 3.9\nprint \"int_of neg:\", int of -3.9\nprint \"abs int:\", abs(-42)\nprint \"abs float:\", format abs(-3.5) with 2 decimals\nprint \"min int:\", min(7, 3)\nprint \"max int:\", max(7, 3)\nprint \"min float:\", format min(2.5, 1.25) with 2 decimals\nprint \"max float:\", format max(2.5, 1.25) with 2 decimals\nprint \"clamp int lo:\", clamp(-5, 0, 10)\nprint \"clamp int hi:\", clamp(25, 0, 10)\nprint \"clamp int mid:\", clamp(6, 0, 10)\nprint \"clamp float:\", format clamp(1.75, 0.0, 1.0) with 2 decimals\nprint \"floor pos:\", floor(2.9)\nprint \"floor neg:\", floor(-2.1)\nprint \"ceil pos:\", ceil(2.1)\nprint \"ceil neg:\", ceil(-2.9)\nprint \"round pos tie:\", round(2.5)\nprint \"round neg tie:\", round(-2.5)\nprint \"round below half:\", round(0.49999999999999994)\nprint \"sqrt:\", format sqrt(2.0) with 6 decimals\nprint \"pow:\", format pow(2.0, 10.0) with 2 decimals\nprint \"exp:\", format exp(1.0) with 6 decimals\nprint \"log:\", format log(exp(3.0)) with 6 decimals\nprint \"tanh:\", format tanh(0.0) with 6 decimals\nprint \"sin:\", format sin(pi_val / 2.0) with 6 decimals\nprint \"cos:\", format cos(pi_val) with 6 decimals\nprint \"atan2:\", format atan2(1.0, 1.0) with 6 decimals\nprint \"hypot:\", format hypot(3.0, 4.0) with 6 decimals\ndefine floor: Int as 3\ndefine pi: Float as 3.14\nprint \"shadow ok:\", floor, format pi with 2 decimals",
+      "ir": {
+        "statements": [
+          {
+            "op": "var_decl",
+            "name": "pi_val",
+            "var_type": "Float",
+            "value": {
+              "expr_type": "math_const",
+              "name": "pi"
+            },
+            "source_line": 2
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "pi:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "pi_val"
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 3
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "int_of pos:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "int_of",
+                "target": {
+                  "expr_type": "literal",
+                  "value": 3.9,
+                  "data_type": "Float"
+                }
+              }
+            ],
+            "source_line": 5
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "int_of neg:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "int_of",
+                "target": {
+                  "expr_type": "literal",
+                  "value": -3.9,
+                  "data_type": "Float"
+                }
+              }
+            ],
+            "source_line": 6
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "abs int:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "abs",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": -42,
+                    "data_type": "Int"
+                  }
+                ]
+              }
+            ],
+            "source_line": 8
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "abs float:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "abs",
+                  "args": [
+                    {
+                      "expr_type": "literal",
+                      "value": -3.5,
+                      "data_type": "Float"
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 2,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 9
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "min int:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "min",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 7,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 3,
+                    "data_type": "Int"
+                  }
+                ]
+              }
+            ],
+            "source_line": 10
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "max int:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "max",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 7,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 3,
+                    "data_type": "Int"
+                  }
+                ]
+              }
+            ],
+            "source_line": 11
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "min float:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "min",
+                  "args": [
+                    {
+                      "expr_type": "literal",
+                      "value": 2.5,
+                      "data_type": "Float"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 1.25,
+                      "data_type": "Float"
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 2,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 12
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "max float:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "max",
+                  "args": [
+                    {
+                      "expr_type": "literal",
+                      "value": 2.5,
+                      "data_type": "Float"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 1.25,
+                      "data_type": "Float"
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 2,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 13
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "clamp int lo:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "clamp",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": -5,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 10,
+                    "data_type": "Int"
+                  }
+                ]
+              }
+            ],
+            "source_line": 14
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "clamp int hi:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "clamp",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 25,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 10,
+                    "data_type": "Int"
+                  }
+                ]
+              }
+            ],
+            "source_line": 15
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "clamp int mid:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "clamp",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 6,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 10,
+                    "data_type": "Int"
+                  }
+                ]
+              }
+            ],
+            "source_line": 16
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "clamp float:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "clamp",
+                  "args": [
+                    {
+                      "expr_type": "literal",
+                      "value": 1.75,
+                      "data_type": "Float"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 0.0,
+                      "data_type": "Float"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 1.0,
+                      "data_type": "Float"
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 2,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 17
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "floor pos:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "floor",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 2.9,
+                    "data_type": "Float"
+                  }
+                ]
+              }
+            ],
+            "source_line": 19
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "floor neg:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "floor",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": -2.1,
+                    "data_type": "Float"
+                  }
+                ]
+              }
+            ],
+            "source_line": 20
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "ceil pos:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "ceil",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 2.1,
+                    "data_type": "Float"
+                  }
+                ]
+              }
+            ],
+            "source_line": 21
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "ceil neg:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "ceil",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": -2.9,
+                    "data_type": "Float"
+                  }
+                ]
+              }
+            ],
+            "source_line": 22
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "round pos tie:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "round",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 2.5,
+                    "data_type": "Float"
+                  }
+                ]
+              }
+            ],
+            "source_line": 23
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "round neg tie:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "round",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": -2.5,
+                    "data_type": "Float"
+                  }
+                ]
+              }
+            ],
+            "source_line": 24
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "round below half:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "math_func",
+                "func": "round",
+                "args": [
+                  {
+                    "expr_type": "literal",
+                    "value": 0.49999999999999994,
+                    "data_type": "Float"
+                  }
+                ]
+              }
+            ],
+            "source_line": 25
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "sqrt:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "sqrt",
+                  "args": [
+                    {
+                      "expr_type": "literal",
+                      "value": 2.0,
+                      "data_type": "Float"
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 27
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "pow:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "pow",
+                  "args": [
+                    {
+                      "expr_type": "literal",
+                      "value": 2.0,
+                      "data_type": "Float"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 10.0,
+                      "data_type": "Float"
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 2,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 28
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "exp:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "exp",
+                  "args": [
+                    {
+                      "expr_type": "literal",
+                      "value": 1.0,
+                      "data_type": "Float"
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 29
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "log:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "log",
+                  "args": [
+                    {
+                      "expr_type": "math_func",
+                      "func": "exp",
+                      "args": [
+                        {
+                          "expr_type": "literal",
+                          "value": 3.0,
+                          "data_type": "Float"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 30
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "tanh:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "tanh",
+                  "args": [
+                    {
+                      "expr_type": "literal",
+                      "value": 0.0,
+                      "data_type": "Float"
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 31
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "sin:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "sin",
+                  "args": [
+                    {
+                      "expr_type": "binary_op",
+                      "op": "/",
+                      "left": {
+                        "expr_type": "var_ref",
+                        "name": "pi_val"
+                      },
+                      "right": {
+                        "expr_type": "literal",
+                        "value": 2.0,
+                        "data_type": "Float"
+                      }
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 32
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "cos:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "cos",
+                  "args": [
+                    {
+                      "expr_type": "var_ref",
+                      "name": "pi_val"
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 33
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "atan2:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "atan2",
+                  "args": [
+                    {
+                      "expr_type": "literal",
+                      "value": 1.0,
+                      "data_type": "Float"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 1.0,
+                      "data_type": "Float"
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 34
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "hypot:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "math_func",
+                  "func": "hypot",
+                  "args": [
+                    {
+                      "expr_type": "literal",
+                      "value": 3.0,
+                      "data_type": "Float"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 4.0,
+                      "data_type": "Float"
+                    }
+                  ]
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 35
+          },
+          {
+            "op": "var_decl",
+            "name": "floor",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 3,
+              "data_type": "Int"
+            },
+            "source_line": 38
+          },
+          {
+            "op": "var_decl",
+            "name": "pi",
+            "var_type": "Float",
+            "value": {
+              "expr_type": "literal",
+              "value": 3.14,
+              "data_type": "Float"
+            },
+            "source_line": 39
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "shadow ok:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "floor"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "pi"
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 2,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 40
+          }
+        ],
+        "imported_definitions": [],
+        "module_files": {}
+      },
+      "module_files": {}
+    }
+  }
+}

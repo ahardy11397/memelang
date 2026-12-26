@@ -41,6 +41,7 @@ from memelang.ir.schema import (
     IRStatement,
     IfStmt,
     ImportStmt,
+    IntOfExpr,
     IsDigitExpr,
     IsLetterExpr,
     IsUpperExpr,
@@ -58,6 +59,8 @@ from memelang.ir.schema import (
     MapGetExpr,
     MapHasKeyExpr,
     MapLiteralExpr,
+    MathConstExpr,
+    MathFuncExpr,
     MapSetStmt,
     MoveFileStmt,
     NumberOfExpr,
@@ -337,6 +340,17 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
     if isinstance(expr, FloatOfExpr):
         res = f"float of {format_expr(expr.target, 6)}"
         return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, IntOfExpr):
+        res = f"int of {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, MathConstExpr):
+        return f"math {expr.name}"
+
+    if isinstance(expr, MathFuncExpr):
+        args_str = ", ".join(format_expr(a) for a in expr.args)
+        return f"{expr.func}({args_str})"
 
     if isinstance(expr, NumberOfExpr):
         res = f"number of {format_expr(expr.target, 6)}"

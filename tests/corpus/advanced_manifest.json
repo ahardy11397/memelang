@@ -1,6 +1,6 @@
 {
   "corpus_version": 1,
-  "total_scripts": 40,
+  "total_scripts": 41,
   "scripts": [
     {
       "id": 501,
@@ -676,6 +676,23 @@
       "stdin": "",
       "expected_status": "ok",
       "expected_stdout_contains": "div neg_l: -3",
+      "feature_tags": [],
+      "extensibility_gaps": {
+        "examples": [],
+        "language": []
+      }
+    },
+    {
+      "id": 541,
+      "slug": "545_math_builtins",
+      "path": "examples/advanced/545_math_builtins.meme",
+      "course": "advanced",
+      "topic": "math_builtins",
+      "title": "Core and Transcendental Math Builtins",
+      "style": "clean",
+      "stdin": "",
+      "expected_status": "ok",
+      "expected_stdout_contains": "hypot: 5.000000",
       "feature_tags": [],
       "extensibility_gaps": {
         "examples": [],

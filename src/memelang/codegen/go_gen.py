@@ -52,6 +52,9 @@ from memelang.ir.schema import (
     FormatIntExpr,
     FormatFloatExpr,
     FloatOfExpr,
+    IntOfExpr,
+    MathConstExpr,
+    MathFuncExpr,
     ForRangeStmt,
     FuncDefStmt,
     IRExpr,
@@ -240,6 +243,7 @@ class _GoGen(BaseGen):
         self.uses_terminal_size = False
         self.uses_read_key = False
         self.uses_sleep_ms = False
+        self.uses_math_helpers = False
         self.has_raw_mode = False
 
         self.uses_meme_fmt = False
@@ -331,7 +335,7 @@ class _GoGen(BaseGen):
                     self.uses_int_mod = True
                     return f"_meme_int_mod({left}, {right})"
                 self.uses_math = True
-                return f"math.Mod({left}, {right})"
+                return f"_meme_math.Mod({left}, {right})"
             if expr.op in ("==", "!="):
                 right_t = self.infer_type(expr.right, scope)
                 has_none = isinstance(expr.left, OptionalNoneExpr) or isinstance(expr.right, OptionalNoneExpr)
@@ -488,6 +492,54 @@ class _GoGen(BaseGen):
 
         if isinstance(expr, FloatOfExpr):
             return f"float64({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, IntOfExpr):
+            self.uses_math = True
+            self.uses_math_helpers = True
+            return f"_meme_int_of({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, MathConstExpr):
+            self.uses_math = True
+            return "_meme_math.Pi"
+
+        if isinstance(expr, MathFuncExpr):
+            self.uses_math = True
+            fn = expr.func
+            arg_codes = [self.gen_expr(a, scope) for a in expr.args]
+            if fn == "abs":
+                at = self.infer_type(expr.args[0], scope)
+                if at == "Int":
+                    self.uses_math_helpers = True
+                    return f"_meme_abs_int({arg_codes[0]})"
+                return f"_meme_math.Abs({arg_codes[0]})"
+            if fn in ("min", "max"):
+                self.uses_math_helpers = True
+                at = self.infer_type(expr.args[0], scope)
+                suffix = "int" if at == "Int" else "float"
+                return f"_meme_{fn}_{suffix}({arg_codes[0]}, {arg_codes[1]})"
+            if fn == "clamp":
+                self.uses_math_helpers = True
+                at = self.infer_type(expr.args[0], scope)
+                suffix = "int" if at == "Int" else "float"
+                return f"_meme_clamp_{suffix}({arg_codes[0]}, {arg_codes[1]}, {arg_codes[2]})"
+            if fn in ("floor", "ceil", "round", "sqrt", "log", "exp"):
+                self.uses_math_helpers = True
+                return f"_meme_{fn}({arg_codes[0]})"
+            if fn == "pow":
+                self.uses_math_helpers = True
+                return f"_meme_pow({arg_codes[0]}, {arg_codes[1]})"
+            if fn == "hypot":
+                self.uses_math_helpers = True
+                return f"_meme_hypot({arg_codes[0]}, {arg_codes[1]})"
+            if fn == "tanh":
+                return f"_meme_math.Tanh({arg_codes[0]})"
+            if fn == "sin":
+                return f"_meme_math.Sin({arg_codes[0]})"
+            if fn == "cos":
+                return f"_meme_math.Cos({arg_codes[0]})"
+            if fn == "atan2":
+                return f"_meme_math.Atan2({arg_codes[0]}, {arg_codes[1]})"
+            raise ValueError(f"Unsupported math function: {fn}")
 
         if isinstance(expr, NumberOfExpr):
             self.uses_number_of = True
@@ -1625,16 +1677,16 @@ def generate_go(ir: ProgramIR) -> str:
                 "    case int:",
                 "        return strconv.Itoa(v)",
                 "    case float64:",
-                "        if math.IsNaN(v) {",
+                "        if _meme_math.IsNaN(v) {",
                 '            return "NaN"',
                 "        }",
-                "        if math.IsInf(v, 1) {",
+                "        if _meme_math.IsInf(v, 1) {",
                 '            return "inf"',
                 "        }",
-                "        if math.IsInf(v, -1) {",
+                "        if _meme_math.IsInf(v, -1) {",
                 '            return "-inf"',
                 "        }",
-                "        if math.Trunc(v) == v && v >= -9007199254740992.0 && v <= 9007199254740992.0 {",
+                "        if _meme_math.Trunc(v) == v && v >= -9007199254740992.0 && v <= 9007199254740992.0 {",
                 "            return strconv.FormatInt(int64(v), 10)",
                 "        }",
                 "        return strconv.FormatFloat(v, 'g', -1, 64)",
@@ -1962,18 +2014,18 @@ def generate_go(ir: ProgramIR) -> str:
             [
                 "func _meme_format_float(v float64, n int64) string {",
                 "    neg := v < 0.0",
-                "    mag := math.Abs(v)",
+                "    mag := _meme_math.Abs(v)",
                 "    if n == 0 {",
-                "        r := math.Floor(mag + 0.5)",
+                "        r := _meme_math.Floor(mag + 0.5)",
                 "        if r == 0.0 { neg = false }",
                 "        if neg {",
                 "            return fmt.Sprintf(\"-%.0f\", r)",
                 "        }",
                 "        return fmt.Sprintf(\"%.0f\", r)",
                 "    }",
-                "    factor := math.Pow(10.0, float64(n))",
-                "    roundedTotal := math.Floor(mag*factor + 0.5)",
-                "    intPart := math.Floor(roundedTotal / factor)",
+                "    factor := _meme_math.Pow(10.0, float64(n))",
+                "    roundedTotal := _meme_math.Floor(mag*factor + 0.5)",
+                "    intPart := _meme_math.Floor(roundedTotal / factor)",
                 "    fracPart := uint64(roundedTotal - intPart*factor + 0.5)",
                 "    if intPart == 0.0 && fracPart == 0 {",
                 "        neg = false",
@@ -3442,6 +3494,98 @@ def generate_go(ir: ProgramIR) -> str:
             ]
         )
 
+    if gen.uses_math_helpers:
+        gen.uses_math = True
+        gen.uses_fmt = True
+        gen.uses_os = True
+        helpers.extend(
+            [
+                "func _meme_check_i64(r float64, name string) int64 {",
+                "    if _meme_math.IsNaN(r) || _meme_math.IsInf(r, 0) || r < -9223372036854775808.0 || r >= 9223372036854775808.0 {",
+                "        fmt.Printf(\"Error: %s requires finite value in Int range\\n\", name)",
+                "        os.Exit(1)",
+                "    }",
+                "    return int64(r)",
+                "}",
+                "func _meme_int_of(x float64) int64 { return _meme_check_i64(x, \"int of\") }",
+                "func _meme_floor(x float64) int64 { return _meme_check_i64(_meme_math.Floor(x), \"floor\") }",
+                "func _meme_ceil(x float64) int64 { return _meme_check_i64(_meme_math.Ceil(x), \"ceil\") }",
+                "func _meme_round(x float64) int64 { return _meme_check_i64(_meme_math.Round(x), \"round\") }",
+                "func _meme_abs_int(x int64) int64 {",
+                "    if x == _meme_math.MinInt64 {",
+                "        fmt.Println(\"Error: integer overflow in abs\")",
+                "        os.Exit(1)",
+                "    }",
+                "    if x < 0 {",
+                "        return -x",
+                "    }",
+                "    return x",
+                "}",
+                "func _meme_min_int(a int64, b int64) int64 { if a < b { return a }; return b }",
+                "func _meme_max_int(a int64, b int64) int64 { if a > b { return a }; return b }",
+                "func _meme_min_float(a float64, b float64) float64 {",
+                "    if _meme_math.IsNaN(a) { return a }",
+                "    if _meme_math.IsNaN(b) { return b }",
+                "    if a == 0.0 && b == 0.0 {",
+                "        if _meme_math.Signbit(a) { return a }",
+                "        return b",
+                "    }",
+                "    if a < b { return a }",
+                "    return b",
+                "}",
+                "func _meme_max_float(a float64, b float64) float64 {",
+                "    if _meme_math.IsNaN(a) { return a }",
+                "    if _meme_math.IsNaN(b) { return b }",
+                "    if a == 0.0 && b == 0.0 {",
+                "        if _meme_math.Signbit(a) { return b }",
+                "        return a",
+                "    }",
+                "    if a > b { return a }",
+                "    return b",
+                "}",
+                "func _meme_clamp_int(x int64, lo int64, hi int64) int64 {",
+                "    if lo > hi { fmt.Println(\"Error: clamp requires low <= high\"); os.Exit(1) }",
+                "    if x < lo { return lo }",
+                "    if x > hi { return hi }",
+                "    return x",
+                "}",
+                "func _meme_clamp_float(x float64, lo float64, hi float64) float64 {",
+                "    if _meme_math.IsNaN(lo) || _meme_math.IsNaN(hi) || lo > hi { fmt.Println(\"Error: clamp requires low <= high\"); os.Exit(1) }",
+                "    if x < lo { return lo }",
+                "    if x > hi { return hi }",
+                "    return x",
+                "}",
+                "func _meme_sqrt(x float64) float64 {",
+                "    if _meme_math.IsNaN(x) || x < 0.0 { fmt.Println(\"Error: sqrt requires non-negative value\"); os.Exit(1) }",
+                "    return _meme_math.Sqrt(x)",
+                "}",
+                "func _meme_log(x float64) float64 {",
+                "    if _meme_math.IsNaN(x) || x <= 0.0 { fmt.Println(\"Error: log requires positive value\"); os.Exit(1) }",
+                "    return _meme_math.Log(x)",
+                "}",
+                "func _meme_pow(a float64, b float64) float64 {",
+                "    if _meme_math.IsNaN(a) || _meme_math.IsNaN(b) || (a == 0.0 && b < 0.0) || (a < 0.0 && (_meme_math.IsInf(b, 0) || _meme_math.Floor(b) != b)) {",
+                "        fmt.Println(\"Error: pow domain or range error\"); os.Exit(1)",
+                "    }",
+                "    r := _meme_math.Pow(a, b)",
+                "    if _meme_math.IsNaN(r) || _meme_math.IsInf(r, 0) { fmt.Println(\"Error: pow domain or range error\"); os.Exit(1) }",
+                "    return r",
+                "}",
+                "func _meme_exp(x float64) float64 {",
+                "    if _meme_math.IsNaN(x) { fmt.Println(\"Error: exp overflow or domain error\"); os.Exit(1) }",
+                "    r := _meme_math.Exp(x)",
+                "    if _meme_math.IsNaN(r) || _meme_math.IsInf(r, 0) { fmt.Println(\"Error: exp overflow or domain error\"); os.Exit(1) }",
+                "    return r",
+                "}",
+                "func _meme_hypot(a float64, b float64) float64 {",
+                "    r := _meme_math.Hypot(a, b)",
+                "    if _meme_math.IsNaN(r) || _meme_math.IsInf(r, 0) { fmt.Println(\"Error: hypot overflow\"); os.Exit(1) }",
+                "    return r",
+                "}",
+                "",
+            ]
+        )
+
     # Collect required imports in sorted order
     imports: list[str] = []
     if gen.uses_bytes:
@@ -3460,7 +3604,7 @@ def generate_go(ir: ProgramIR) -> str:
     if gen.uses_fmt:
         imports.append('"fmt"')
     if gen.uses_math:
-        imports.append('"math"')
+        imports.append('_meme_math "math"')
     if gen.uses_rand:
         imports.append('"math/rand/v2"')
     if gen.uses_os:

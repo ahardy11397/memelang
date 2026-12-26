@@ -59,6 +59,9 @@ from memelang.ir.schema import (
     FormatIntExpr,
     FormatFloatExpr,
     FloatOfExpr,
+    IntOfExpr,
+    MathConstExpr,
+    MathFuncExpr,
     ForRangeStmt,
     FuncDefStmt,
     FuncParam,
@@ -162,7 +165,7 @@ _TS_KEYWORDS = {
     "private", "protected", "public", "readonly", "require", "return", "set",
     "static", "string", "super", "switch", "symbol", "this", "throw", "true",
     "try", "type", "typeof", "undefined", "unique", "unknown", "var", "void",
-    "while", "with", "yield",
+    "while", "with", "yield", "Math", "Number", "console", "process",
 }
 
 
@@ -254,6 +257,7 @@ class _TSGen(BaseGen):
         self.uses_terminal_size = False
         self.uses_read_key = False
         self.uses_sleep_ms = False
+        self.uses_math_helpers = False
 
     # TypeScript-specific type-inference fallbacks and refined binary-op
     # inference live here; everything else is inherited from BaseGen.
@@ -483,6 +487,44 @@ class _TSGen(BaseGen):
 
         if isinstance(expr, FloatOfExpr):
             return f"Number({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, IntOfExpr):
+            self.uses_math_helpers = True
+            return f"_meme_int_of({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, MathConstExpr):
+            return "Math.PI"
+
+        if isinstance(expr, MathFuncExpr):
+            fn = expr.func
+            arg_codes = [self.gen_expr(a, scope) for a in expr.args]
+            if fn == "abs":
+                at = self.infer_type(expr.args[0], scope)
+                if at == "Int":
+                    self.uses_math_helpers = True
+                    return f"_meme_abs_int({arg_codes[0]})"
+                return f"Math.abs({arg_codes[0]})"
+            if fn == "min":
+                return f"Math.min({arg_codes[0]}, {arg_codes[1]})"
+            if fn == "max":
+                return f"Math.max({arg_codes[0]}, {arg_codes[1]})"
+            if fn == "clamp":
+                self.uses_math_helpers = True
+                return f"_meme_clamp({arg_codes[0]}, {arg_codes[1]}, {arg_codes[2]})"
+            if fn in ("floor", "ceil", "round", "sqrt", "log", "exp"):
+                self.uses_math_helpers = True
+                return f"_meme_{fn}({arg_codes[0]})"
+            if fn == "pow":
+                self.uses_math_helpers = True
+                return f"_meme_pow({arg_codes[0]}, {arg_codes[1]})"
+            if fn == "hypot":
+                self.uses_math_helpers = True
+                return f"_meme_hypot({arg_codes[0]}, {arg_codes[1]})"
+            if fn in ("tanh", "sin", "cos"):
+                return f"Math.{fn}({arg_codes[0]})"
+            if fn == "atan2":
+                return f"Math.atan2({arg_codes[0]}, {arg_codes[1]})"
+            raise ValueError(f"Unsupported math function: {fn}")
 
         if isinstance(expr, NumberOfExpr):
             return f"_meme_number_of({self.gen_expr(expr.target, scope)})"
@@ -2904,6 +2946,95 @@ def generate_ts(ir: ProgramIR) -> str:
             "        rem -= step;",
             "        if (rem >= prev) break;",
             "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_math_helpers:
+        terminal_blocks.extend([
+            "function _meme_check_i64(r: number, name: string): number {",
+            "    if (!Number.isFinite(r) || r < -9223372036854775808.0 || r >= 9223372036854775808.0) {",
+            "        console.log(`Error: ${name} requires finite value in Int range`);",
+            "        process.exit(1);",
+            "    }",
+            "    const t = Math.trunc(r);",
+            "    return t === 0 ? 0 : t;",
+            "}",
+            "function _meme_int_of(x: number): number { return _meme_check_i64(x, \"int of\"); }",
+            "function _meme_floor(x: number): number { return _meme_check_i64(Math.floor(x), \"floor\"); }",
+            "function _meme_ceil(x: number): number { return _meme_check_i64(Math.ceil(x), \"ceil\"); }",
+            "function _meme_round(x: number): number {",
+            "    if (!Number.isFinite(x)) {",
+            "        console.log(\"Error: round requires finite value in Int range\");",
+            "        process.exit(1);",
+            "    }",
+            "    const ax = Math.abs(x);",
+            "    const f = Math.floor(ax);",
+            "    const r = (ax - f) >= 0.5 ? f + 1.0 : f;",
+            "    return _meme_check_i64(x < 0.0 ? -r : r, \"round\");",
+            "}",
+            "function _meme_abs_int(x: number): number {",
+            "    if (x === -9223372036854775808) {",
+            "        console.log(\"Error: integer overflow in abs\");",
+            "        process.exit(1);",
+            "    }",
+            "    const r = Math.abs(x);",
+            "    return r === 0 ? 0 : r;",
+            "}",
+            "function _meme_clamp(x: number, lo: number, hi: number): number {",
+            "    if (Number.isNaN(lo) || Number.isNaN(hi) || lo > hi) {",
+            "        console.log(\"Error: clamp requires low <= high\");",
+            "        process.exit(1);",
+            "    }",
+            "    if (x < lo) return lo;",
+            "    if (x > hi) return hi;",
+            "    return x;",
+            "}",
+            "function _meme_sqrt(x: number): number {",
+            "    if (Number.isNaN(x) || x < 0.0) {",
+            "        console.log(\"Error: sqrt requires non-negative value\");",
+            "        process.exit(1);",
+            "    }",
+            "    return Math.sqrt(x);",
+            "}",
+            "function _meme_log(x: number): number {",
+            "    if (Number.isNaN(x) || x <= 0.0) {",
+            "        console.log(\"Error: log requires positive value\");",
+            "        process.exit(1);",
+            "    }",
+            "    return Math.log(x);",
+            "}",
+            "function _meme_pow(a: number, b: number): number {",
+            "    if (Number.isNaN(a) || Number.isNaN(b) || (a === 0.0 && b < 0.0) || (a < 0.0 && (!Number.isFinite(b) || Math.floor(b) !== b))) {",
+            "        console.log(\"Error: pow domain or range error\");",
+            "        process.exit(1);",
+            "    }",
+            "    const r = Math.pow(a, b);",
+            "    if (!Number.isFinite(r)) {",
+            "        console.log(\"Error: pow domain or range error\");",
+            "        process.exit(1);",
+            "    }",
+            "    return r;",
+            "}",
+            "function _meme_exp(x: number): number {",
+            "    if (Number.isNaN(x)) {",
+            "        console.log(\"Error: exp overflow or domain error\");",
+            "        process.exit(1);",
+            "    }",
+            "    const r = Math.exp(x);",
+            "    if (!Number.isFinite(r)) {",
+            "        console.log(\"Error: exp overflow or domain error\");",
+            "        process.exit(1);",
+            "    }",
+            "    return r;",
+            "}",
+            "function _meme_hypot(a: number, b: number): number {",
+            "    const r = Math.hypot(a, b);",
+            "    if (!Number.isFinite(r)) {",
+            "        console.log(\"Error: hypot overflow\");",
+            "        process.exit(1);",
+            "    }",
+            "    return r;",
             "}",
             "",
         ])

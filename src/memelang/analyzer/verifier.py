@@ -51,6 +51,7 @@ from memelang.ir.schema import (
     IRStatement,
     IfStmt,
     ImportStmt,
+    IntOfExpr,
     IsDigitExpr,
     IsLetterExpr,
     IsUpperExpr,
@@ -65,10 +66,13 @@ from memelang.ir.schema import (
     ListRemoveStmt,
     ListSetIndexStmt,
     LiteralExpr,
+    MATH_FUNC_NAMES,
     MapGetExpr,
     MapHasKeyExpr,
     MapLiteralExpr,
     MapSetStmt,
+    MathConstExpr,
+    MathFuncExpr,
     MemeType,
     MoveFileStmt,
     NumberOfExpr,
@@ -677,6 +681,11 @@ class _StaticChecker:
                 "Error: do not define main() — Memelang programs are top-level statements; use 'call <fn>(...)' or top-level code",
                 stmt_idx,
             )
+        if stmt.name in MATH_FUNC_NAMES:
+            raise StaticVerificationError(
+                f"cannot redefine built-in math function: {stmt.name}",
+                stmt_idx,
+            )
         if stmt.name in self.functions:
             raise StaticVerificationError(
                 f"Duplicate function definition `{stmt.name}`", stmt_idx
@@ -1274,6 +1283,62 @@ class _StaticChecker:
                 expr.target, "Int", scope, stmt_idx, "`float of` requires Int target"
             )
             return "Float"
+
+        if isinstance(expr, IntOfExpr):
+            self._expect_type(
+                expr.target, "Float", scope, stmt_idx, "`int of` requires Float target"
+            )
+            return "Int"
+
+        if isinstance(expr, MathConstExpr):
+            return "Float"
+
+        if isinstance(expr, MathFuncExpr):
+            fn = expr.func
+            argc = len(expr.args)
+            if fn in ("abs", "min", "max", "clamp"):
+                expected_argc = 1 if fn == "abs" else (2 if fn in ("min", "max") else 3)
+                if argc != expected_argc:
+                    raise StaticVerificationError(
+                        f"`{fn}` expects {expected_argc} argument(s), got {argc}",
+                        stmt_idx,
+                    )
+                arg_types = [self.infer_expr_type(a, scope, stmt_idx) for a in expr.args]
+                first_t = arg_types[0]
+                if first_t not in ("Int", "Float"):
+                    raise StaticVerificationError(
+                        f"`{fn}` requires Int or Float arguments, got {first_t}",
+                        stmt_idx,
+                    )
+                for idx_a, at in enumerate(arg_types[1:], start=2):
+                    if at != first_t:
+                        raise StaticVerificationError(
+                            f"`{fn}` argument {idx_a} must match type {first_t}, got {at}",
+                            stmt_idx,
+                        )
+                return first_t
+            if fn in ("floor", "ceil", "round", "sqrt", "exp", "log", "tanh", "sin", "cos"):
+                if argc != 1:
+                    raise StaticVerificationError(
+                        f"`{fn}` expects 1 argument(s), got {argc}", stmt_idx
+                    )
+                self._expect_type(
+                    expr.args[0], "Float", scope, stmt_idx, f"`{fn}` requires Float argument"
+                )
+                return "Int" if fn in ("floor", "ceil", "round") else "Float"
+            if fn in ("pow", "atan2", "hypot"):
+                if argc != 2:
+                    raise StaticVerificationError(
+                        f"`{fn}` expects 2 argument(s), got {argc}", stmt_idx
+                    )
+                self._expect_type(
+                    expr.args[0], "Float", scope, stmt_idx, f"`{fn}` argument 1 requires Float"
+                )
+                self._expect_type(
+                    expr.args[1], "Float", scope, stmt_idx, f"`{fn}` argument 2 requires Float"
+                )
+                return "Float"
+            raise StaticVerificationError(f"unknown math function `{fn}`", stmt_idx)
 
         if isinstance(expr, NumberOfExpr):
             self._expect_type(

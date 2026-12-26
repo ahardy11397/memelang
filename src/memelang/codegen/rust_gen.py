@@ -50,6 +50,9 @@ from memelang.ir.schema import (
     FormatIntExpr,
     FormatFloatExpr,
     FloatOfExpr,
+    IntOfExpr,
+    MathConstExpr,
+    MathFuncExpr,
     ForRangeStmt,
     FuncDefStmt,
     IRExpr,
@@ -229,6 +232,7 @@ class _RustGen(BaseGen):
         self.uses_terminal_size = False
         self.uses_read_key = False
         self.uses_sleep_ms = False
+        self.uses_math_helpers = False
         self.json_records_read: set[str] = set()
         self.json_record_lists_read: set[str] = set()
         self.json_records_write: set[str] = set()
@@ -419,6 +423,48 @@ class _RustGen(BaseGen):
 
         if isinstance(expr, FloatOfExpr):
             return f"({self.gen_expr(expr.target, scope)} as f64)"
+
+        if isinstance(expr, IntOfExpr):
+            self.uses_math_helpers = True
+            return f"_meme_int_of({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, MathConstExpr):
+            return "std::f64::consts::PI"
+
+        if isinstance(expr, MathFuncExpr):
+            fn = expr.func
+            arg_codes = [self.gen_expr(a, scope) for a in expr.args]
+            if fn == "abs":
+                at = self.infer_type(expr.args[0], scope)
+                if at == "Int":
+                    self.uses_math_helpers = True
+                    return f"_meme_abs_int({arg_codes[0]})"
+                return f"({arg_codes[0]}).abs()"
+            if fn in ("min", "max"):
+                at = self.infer_type(expr.args[0], scope)
+                if at == "Int":
+                    return f"({arg_codes[0]}).{fn}({arg_codes[1]})"
+                self.uses_math_helpers = True
+                return f"_meme_{fn}_float({arg_codes[0]}, {arg_codes[1]})"
+            if fn == "clamp":
+                self.uses_math_helpers = True
+                at = self.infer_type(expr.args[0], scope)
+                suffix = "int" if at == "Int" else "float"
+                return f"_meme_clamp_{suffix}({arg_codes[0]}, {arg_codes[1]}, {arg_codes[2]})"
+            if fn in ("floor", "ceil", "round", "sqrt", "log", "exp"):
+                self.uses_math_helpers = True
+                return f"_meme_{fn}({arg_codes[0]})"
+            if fn == "pow":
+                self.uses_math_helpers = True
+                return f"_meme_pow({arg_codes[0]}, {arg_codes[1]})"
+            if fn == "hypot":
+                self.uses_math_helpers = True
+                return f"_meme_hypot({arg_codes[0]}, {arg_codes[1]})"
+            if fn in ("tanh", "sin", "cos"):
+                return f"({arg_codes[0]}).{fn}()"
+            if fn == "atan2":
+                return f"({arg_codes[0]}).atan2({arg_codes[1]})"
+            raise ValueError(f"Unsupported math function: {fn}")
 
         if isinstance(expr, NumberOfExpr):
             self.uses_number_of = True
@@ -3243,6 +3289,73 @@ def generate_rust(ir: ProgramIR) -> str:
             "        return;",
             "    }",
             "    std::thread::sleep(std::time::Duration::from_millis(ms as u64));",
+            "}",
+            "",
+        ])
+
+    if gen.uses_math_helpers:
+        terminal_helpers.extend([
+            "fn _meme_check_i64(r: f64, name: &str) -> i64 {",
+            "    if !r.is_finite() || r < -9223372036854775808.0 || r >= 9223372036854775808.0 {",
+            "        println!(\"Error: {} requires finite value in Int range\", name);",
+            "        std::process::exit(1);",
+            "    }",
+            "    r as i64",
+            "}",
+            "fn _meme_int_of(x: f64) -> i64 { _meme_check_i64(x, \"int of\") }",
+            "fn _meme_floor(x: f64) -> i64 { _meme_check_i64(x.floor(), \"floor\") }",
+            "fn _meme_ceil(x: f64) -> i64 { _meme_check_i64(x.ceil(), \"ceil\") }",
+            "fn _meme_round(x: f64) -> i64 { _meme_check_i64(x.round(), \"round\") }",
+            "fn _meme_abs_int(x: i64) -> i64 {",
+            "    if x == i64::MIN { println!(\"Error: integer overflow in abs\"); std::process::exit(1); }",
+            "    x.abs()",
+            "}",
+            "fn _meme_min_float(a: f64, b: f64) -> f64 {",
+            "    if a.is_nan() { return a; }",
+            "    if b.is_nan() { return b; }",
+            "    if a == 0.0 && b == 0.0 { return if a.is_sign_negative() { a } else { b }; }",
+            "    if a < b { a } else { b }",
+            "}",
+            "fn _meme_max_float(a: f64, b: f64) -> f64 {",
+            "    if a.is_nan() { return a; }",
+            "    if b.is_nan() { return b; }",
+            "    if a == 0.0 && b == 0.0 { return if a.is_sign_negative() { b } else { a }; }",
+            "    if a > b { a } else { b }",
+            "}",
+            "fn _meme_clamp_int(x: i64, lo: i64, hi: i64) -> i64 {",
+            "    if lo > hi { println!(\"Error: clamp requires low <= high\"); std::process::exit(1); }",
+            "    if x < lo { lo } else if x > hi { hi } else { x }",
+            "}",
+            "fn _meme_clamp_float(x: f64, lo: f64, hi: f64) -> f64 {",
+            "    if lo.is_nan() || hi.is_nan() || lo > hi { println!(\"Error: clamp requires low <= high\"); std::process::exit(1); }",
+            "    if x < lo { lo } else if x > hi { hi } else { x }",
+            "}",
+            "fn _meme_sqrt(x: f64) -> f64 {",
+            "    if x.is_nan() || x < 0.0 { println!(\"Error: sqrt requires non-negative value\"); std::process::exit(1); }",
+            "    x.sqrt()",
+            "}",
+            "fn _meme_log(x: f64) -> f64 {",
+            "    if x.is_nan() || x <= 0.0 { println!(\"Error: log requires positive value\"); std::process::exit(1); }",
+            "    x.ln()",
+            "}",
+            "fn _meme_pow(a: f64, b: f64) -> f64 {",
+            "    if a.is_nan() || b.is_nan() || (a == 0.0 && b < 0.0) || (a < 0.0 && (b.is_infinite() || b.floor() != b)) {",
+            "        println!(\"Error: pow domain or range error\"); std::process::exit(1);",
+            "    }",
+            "    let r = a.powf(b);",
+            "    if !r.is_finite() { println!(\"Error: pow domain or range error\"); std::process::exit(1); }",
+            "    r",
+            "}",
+            "fn _meme_exp(x: f64) -> f64 {",
+            "    if x.is_nan() { println!(\"Error: exp overflow or domain error\"); std::process::exit(1); }",
+            "    let r = x.exp();",
+            "    if !r.is_finite() { println!(\"Error: exp overflow or domain error\"); std::process::exit(1); }",
+            "    r",
+            "}",
+            "fn _meme_hypot(a: f64, b: f64) -> f64 {",
+            "    let r = a.hypot(b);",
+            "    if !r.is_finite() { println!(\"Error: hypot overflow\"); std::process::exit(1); }",
+            "    r",
             "}",
             "",
         ])

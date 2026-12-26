@@ -50,6 +50,9 @@ from memelang.ir.schema import (
     FormatIntExpr,
     FormatFloatExpr,
     FloatOfExpr,
+    IntOfExpr,
+    MathConstExpr,
+    MathFuncExpr,
     ForRangeStmt,
     FuncDefStmt,
     IRExpr,
@@ -187,6 +190,7 @@ class _PyGen(BaseGen):
         self.uses_terminal_size = False
         self.uses_read_key = False
         self.uses_sleep_ms = False
+        self.uses_math_helpers = False
         self.json_records_read: set[str] = set()
         self.json_record_lists_read: set[str] = set()
         self.json_records_write: set[str] = set()
@@ -364,6 +368,51 @@ class _PyGen(BaseGen):
 
         if isinstance(expr, FloatOfExpr):
             return f"_meme_builtins.float({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, IntOfExpr):
+            self.uses_math = True
+            self.uses_math_helpers = True
+            return f"_meme_int_of({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, MathConstExpr):
+            self.uses_math = True
+            return "_meme_math.pi"
+
+        if isinstance(expr, MathFuncExpr):
+            self.uses_math = True
+            fn = expr.func
+            arg_codes = [self.gen_expr(a, scope) for a in expr.args]
+            if fn == "abs":
+                at = self.infer_type(expr.args[0], scope)
+                if at == "Int":
+                    self.uses_math_helpers = True
+                    return f"_meme_abs_int({arg_codes[0]})"
+                return f"_meme_builtins.abs({arg_codes[0]})"
+            if fn in ("min", "max"):
+                at = self.infer_type(expr.args[0], scope)
+                if at == "Int":
+                    return f"_meme_builtins.{fn}({arg_codes[0]}, {arg_codes[1]})"
+                self.uses_math_helpers = True
+                return f"_meme_{fn}_float({arg_codes[0]}, {arg_codes[1]})"
+            if fn == "clamp":
+                self.uses_math_helpers = True
+                at = self.infer_type(expr.args[0], scope)
+                helper = "_meme_clamp_int" if at == "Int" else "_meme_clamp_float"
+                return f"{helper}({arg_codes[0]}, {arg_codes[1]}, {arg_codes[2]})"
+            if fn in ("floor", "ceil", "round", "sqrt", "log", "exp"):
+                self.uses_math_helpers = True
+                return f"_meme_{fn}({arg_codes[0]})"
+            if fn == "pow":
+                self.uses_math_helpers = True
+                return f"_meme_pow({arg_codes[0]}, {arg_codes[1]})"
+            if fn == "hypot":
+                self.uses_math_helpers = True
+                return f"_meme_hypot({arg_codes[0]}, {arg_codes[1]})"
+            if fn in ("tanh", "sin", "cos"):
+                return f"_meme_math.{fn}({arg_codes[0]})"
+            if fn == "atan2":
+                return f"_meme_math.atan2({arg_codes[0]}, {arg_codes[1]})"
+            raise ValueError(f"Unsupported math function: {fn}")
 
         if isinstance(expr, NumberOfExpr):
             self.uses_number_of = True
@@ -2226,6 +2275,134 @@ def generate_python(ir: ProgramIR) -> str:
                 "        _chunk = 86400000 if _rem > 86400000 else _rem",
                 "        _meme_time.sleep(_chunk / 1000.0)",
                 "        _rem -= _chunk",
+                "",
+            ]
+        )
+    if gen.uses_math_helpers:
+        header.extend(
+            [
+                "def _meme_check_i64(r: float, name: str) -> int:",
+                "    if not _meme_math.isfinite(r) or r < -9223372036854775808.0 or r >= 9223372036854775808.0:",
+                "        _meme_builtins.print(f'Error: {name} requires finite value in Int range')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    return _meme_builtins.int(r)",
+                "",
+                "def _meme_int_of(x: float) -> int:",
+                "    return _meme_check_i64(x, 'int of')",
+                "",
+                "def _meme_floor(x: float) -> int:",
+                "    if not _meme_math.isfinite(x) or x < -9223372036854775808.0 or x >= 9223372036854775808.0:",
+                "        _meme_builtins.print('Error: floor requires finite value in Int range')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    return _meme_check_i64(_meme_builtins.float(_meme_math.floor(x)), 'floor')",
+                "",
+                "def _meme_ceil(x: float) -> int:",
+                "    if not _meme_math.isfinite(x) or x < -9223372036854775808.0 or x >= 9223372036854775808.0:",
+                "        _meme_builtins.print('Error: ceil requires finite value in Int range')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    return _meme_check_i64(_meme_builtins.float(_meme_math.ceil(x)), 'ceil')",
+                "",
+                "def _meme_round(x: float) -> int:",
+                "    if not _meme_math.isfinite(x) or x < -9223372036854775808.0 or x >= 9223372036854775808.0:",
+                "        _meme_builtins.print('Error: round requires finite value in Int range')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    _ax = _meme_builtins.abs(x)",
+                "    _f = _meme_builtins.float(_meme_math.floor(_ax))",
+                "    _r = _f + 1.0 if (_ax - _f) >= 0.5 else _f",
+                "    if x < 0.0:",
+                "        _r = -_r",
+                "    return _meme_check_i64(_r, 'round')",
+                "",
+                "def _meme_abs_int(x: int) -> int:",
+                "    if x == -9223372036854775808:",
+                "        _meme_builtins.print('Error: integer overflow in abs')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    return -x if x < 0 else x",
+                "",
+                "def _meme_min_float(a: float, b: float) -> float:",
+                "    if _meme_math.isnan(a):",
+                "        return a",
+                "    if _meme_math.isnan(b):",
+                "        return b",
+                "    if a == 0.0 and b == 0.0:",
+                "        return a if _meme_math.copysign(1.0, a) < 0.0 else b",
+                "    return a if a < b else b",
+                "",
+                "def _meme_max_float(a: float, b: float) -> float:",
+                "    if _meme_math.isnan(a):",
+                "        return a",
+                "    if _meme_math.isnan(b):",
+                "        return b",
+                "    if a == 0.0 and b == 0.0:",
+                "        return b if _meme_math.copysign(1.0, a) < 0.0 else a",
+                "    return a if a > b else b",
+                "",
+                "def _meme_clamp_int(x: int, lo: int, hi: int) -> int:",
+                "    if lo > hi:",
+                "        _meme_builtins.print('Error: clamp requires low <= high')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    if x < lo:",
+                "        return lo",
+                "    if x > hi:",
+                "        return hi",
+                "    return x",
+                "",
+                "def _meme_clamp_float(x: float, lo: float, hi: float) -> float:",
+                "    if _meme_math.isnan(lo) or _meme_math.isnan(hi) or lo > hi:",
+                "        _meme_builtins.print('Error: clamp requires low <= high')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    if x < lo:",
+                "        return lo",
+                "    if x > hi:",
+                "        return hi",
+                "    return x",
+                "",
+                "def _meme_sqrt(x: float) -> float:",
+                "    if _meme_math.isnan(x) or x < 0.0:",
+                "        _meme_builtins.print('Error: sqrt requires non-negative value')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    return _meme_math.sqrt(x)",
+                "",
+                "def _meme_log(x: float) -> float:",
+                "    if _meme_math.isnan(x) or x <= 0.0:",
+                "        _meme_builtins.print('Error: log requires positive value')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    return _meme_math.log(x)",
+                "",
+                "def _meme_pow(a: float, b: float) -> float:",
+                "    if _meme_math.isnan(a) or _meme_math.isnan(b) or (a == 0.0 and b < 0.0) or (a < 0.0 and (_meme_math.isinf(b) or _meme_math.floor(b) != b)):",
+                "        _meme_builtins.print('Error: pow domain or range error')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    try:",
+                "        _r = _meme_math.pow(a, b)",
+                "    except (_meme_builtins.OverflowError, _meme_builtins.ValueError):",
+                "        _meme_builtins.print('Error: pow domain or range error')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    if not _meme_math.isfinite(_r):",
+                "        _meme_builtins.print('Error: pow domain or range error')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    return _r",
+                "",
+                "def _meme_exp(x: float) -> float:",
+                "    if _meme_math.isnan(x):",
+                "        _meme_builtins.print('Error: exp overflow or domain error')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    try:",
+                "        _r = _meme_math.exp(x)",
+                "    except _meme_builtins.OverflowError:",
+                "        _meme_builtins.print('Error: exp overflow or domain error')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    if not _meme_math.isfinite(_r):",
+                "        _meme_builtins.print('Error: exp overflow or domain error')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    return _r",
+                "",
+                "def _meme_hypot(a: float, b: float) -> float:",
+                "    _r = _meme_math.hypot(a, b)",
+                "    if not _meme_math.isfinite(_r):",
+                "        _meme_builtins.print('Error: hypot overflow')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    return _r",
                 "",
             ]
         )
