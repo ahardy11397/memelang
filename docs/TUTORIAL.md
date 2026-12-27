@@ -35,6 +35,7 @@ directory.
 Create `simple_math.meme` — a reusable module with a record and a helper
 function:
 
+<!-- meme:module=simple_math.meme -->
 ```meme
 # simple_math.meme – a reusable module
 record Point:
@@ -53,6 +54,7 @@ top-level executable statements.
 
 Create `tutorial.meme` in the same directory:
 
+<!-- meme:check-only -->
 ```meme
 # tutorial.meme – the application entry point
 use simple_math
@@ -177,6 +179,7 @@ The cross-target test runner (`meme test`) lives in the Python toolchain (see
 the Writing Guide appendix), but assertions are part of the language and run
 with your program. Add an invariant check to the bottom of `tutorial.meme`:
 
+<!-- meme:fragment -->
 ```meme
 assert distance_squared(Point(x=3, y=4)) == 25
 assert distance_squared(Point(x=0, y=0)) == 0

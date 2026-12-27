@@ -1,218 +1,123 @@
 # Releasing Memelang
 
-This document defines the release artifact contract, automated CI workflows,
-and manual release boundaries for `ahardy11397/memelang`.
+This document defines the release asset contract, automated CI/CD workflows,
+and **machine-checked release criteria** for `ahardy11397/memelang`.
 
 ---
 
-## 1. Release asset contract
+## 1. Release Asset Contract
 
-Every tagged GitHub Release (`v<VER>`, e.g. `v0.7.0-beta`) publishes one tarball
-per supported platform plus a unified `SHA256SUMS` manifest:
+Every tagged GitHub Release (`v<VER>`, e.g. `v0.8.1`) publishes:
 
 ```text
-memelang-v<VER>-<platform>.tar.gz
+memelang-v<VER>-linux-x86_64.tar.gz
+memelang-v<VER>-linux-aarch64.tar.gz
+memelang-v<VER>-macos-arm64.tar.gz
+memelang-v<VER>-macos-x86_64.tar.gz
 SHA256SUMS
+memelang-v<VER>-sbom.cdx.json
+memelang-v<VER>-sbom.cdx.json.sha256
 ```
 
-- **`<VER>`**: git tag without the leading `v` (e.g. `v0.7.0-beta` → `0.7.0-beta`).
-- **`<platform>`**: one of:
-  - `linux-x86_64`
-  - `linux-aarch64`
-  - `macos-arm64`
-  - `macos-x86_64`
-- **Tarball layout** (files sit directly at the archive root, with no wrapper
-  directory):
-  - `memelang` — executable bash driver (`run` / `build` / `transpile` / `check`)
-  - `memelang-compiler` — native self-hosted Memelang compiler binary
-  - `memesh` — native Memeshell hybrid interactive shell and script runner
-  - `README.txt` — version- and platform-matched quick-start text generated
-    from the release tag in CI so releases never ship a stale version string
-- **`SHA256SUMS`**: standard GNU `sha256sum` format (`<64-hex>  <filename>`),
-  sorted with `LC_ALL=C`, one line per tarball. Native-only since the Python
-  wheel/sdist stopped being published (see section 4).
+Plus GitHub SLSA build provenance attestations (`actions/attest-build-provenance`)
+for every tarball, `SHA256SUMS`, and the CycloneDX 1.5 SBOM.
+
+- **`<VER>`**: canonical version from root `VERSION` (git tag without the leading `v`, e.g. `v0.8.1` → `0.8.1`).
+- **Tarball layout** (files sit directly at archive root, no wrapper directory):
+  - `memelang` — portable POSIX/macOS compiler driver (`run` / `build` / `transpile` / `check`)
+  - `memelang-compiler` — self-hosted Memelang-to-C11 compiler binary
+  - `memesh` — Memeshell hybrid interactive shell and `.meme`/`.msh` script runner
+  - `meme-tui` — terminal IDE and compiler inspector TUI
+  - `README.txt` — version- and platform-matched quick-start text generated from the tag in CI
+- **`SHA256SUMS`**: GNU `sha256sum` format (`<64-hex>  <filename>`), sorted with `LC_ALL=C`, covering all four platform tarballs.
+
+> **Installer contract:** `https://memelang.hardytech.us/install.sh` depends on
+> the exact filenames, platform strings (`linux-x86_64`, `linux-aarch64`,
+> `macos-arm64`, `macos-x86_64`), archive root layout, and `SHA256SUMS` format.
+> Never change any of these without updating `memelang-site/public/install.sh`
+> in lockstep.
 
 ---
 
-## 2. Native release matrix (`.github/workflows/release.yml`)
+## 2. Enforceable Release Criteria (Gates)
 
-### Triggers
+Every release tag **must** pass all gates below before publishing:
 
-- **Tag push**: pushing any tag matching `v*`.
-- **Manual dispatch (`workflow_dispatch`)**: supply `tag` (e.g. `v0.7.0-beta`)
-  to build that exact git ref and upload/backfill its assets.
-
-### Build matrix
-
-| Runner | Platform string | Static linking |
-|---|---|---|
-| `ubuntu-24.04` | `linux-x86_64` | Yes (`-static`) |
-| `ubuntu-24.04-arm` | `linux-aarch64` | Yes (`-static`) |
-| `macos-15` | `macos-arm64` | No (Apple does not support fully static userland binaries) |
-| `macos-15-intel` | `macos-x86_64` | No |
-
-> **Runner note:** GitHub retired `macos-13`; the Intel entry uses the
-> `macos-15-intel` label. If GitHub renames that runner, update the matrix
-> entry to its current Intel macOS label.
-
-### Per-platform build steps
-
-1. **Checkout**: `actions/checkout@v4` with `submodules: recursive` and
-   `fetch-depth: 0` at the target tag ref.
-2. **Stage-1 compiler (`memelang-compiler`)**: compiled from
-   `projects/meme-transpiler-c/selfhost/main.c` using:
-   - Linux: `cc -std=c11 -O2 -static projects/meme-transpiler-c/selfhost/main.c -o stage/memelang-compiler -lm && strip stage/memelang-compiler`
-   - macOS: `cc -std=c11 -O2 -D_DARWIN_C_SOURCE projects/meme-transpiler-c/selfhost/main.c -o stage/memelang-compiler -lm && strip stage/memelang-compiler`
-   - *Why `-D_DARWIN_C_SOURCE`:* the generated C prelude uses `O_NOFOLLOW`,
-     which Darwin's headers hide when `_POSIX_C_SOURCE` is defined. Passing
-     `-D_DARWIN_C_SOURCE` exposes the BSD extension without changing the
-     constant. **Follow-up:** guard/define `O_NOFOLLOW` in the C prelude
-     upstream so generated programs compile on macOS without the extra flag.
-   - *Why `main.c`:* Memelang's C transpiler inlines all 8 sibling modules
-     (`ast`, `cgen`, `cgen_prelude`, `checker`, `expr`, `keywords`, `lexer`,
-     `stmt`) into `selfhost/main.c`; the other `selfhost/*.c` files are
-     standalone per-module emissions with `static` linkage. Compiling `main.c`
-     directly produces the complete compiler without compiling 8 unused
-     translation units.
-3. **Compiler smoke test**: confirms `./stage/memelang-compiler --help` emits
-   `Usage: transpile` (note: usage exits `1` by design) and
-   `./stage/memelang-compiler check examples/hello.meme` exits `0`.
-4. **Driver staging (`memelang`) & macOS `readlink -f` workaround**:
-   - `projects/meme-transpiler-c/dist/memelang` currently resolves its own
-     directory using `readlink -f "${BASH_SOURCE[0]}"`, which older macOS bash
-     environments do not support.
-   - Without modifying the submodule, the workflow stages a copy of the driver
-     and replaces that line with a portable POSIX/bash symlink-resolution loop
-     (`while [ -L "$SOURCE" ] ... readlink "$SOURCE" ... cd -P ... pwd`).
-   - **Follow-up:** apply this portable `DIR` resolution upstream in
-     `ahardy11397/meme-transpiler-c` (`dist/memelang`) and bump the submodule
-     pointer in this umbrella repo. Once `readlink -f` is gone upstream, the CI
-     patch branch becomes a no-op and copies the driver verbatim.
-   - The macOS driver copy also gets `-D_DARWIN_C_SOURCE` appended to its
-     default `MEMELANG_CFLAGS` (same `O_NOFOLLOW` reason as step 2), so
-     `memelang run` / `build` work on macOS until the prelude fix lands.
-   - On macOS the staged driver canonicalizes every `mktemp -d` directory with
-     `pwd -P`: the compiler refuses write paths with a symlink ancestor, and
-     macOS `TMPDIR` (`/var/folders/...`) resolves through `/var` ->
-     `/private/var`. **Follow-up:** make the compiler/driver canonicalize
-     platform temp dirs (or exempt `/var`, `/tmp`, `/etc` symlinks) upstream;
-     macOS users compiling from a path under a symlinked directory will hit
-     the same check.
-5. **Memeshell (`memesh`)**: built via the staged driver from
-   `projects/memesh/main.meme`:
-   - Linux: `MEMELANG_CFLAGS="-std=c11 -O2 -static" ./stage/memelang build projects/memesh/main.meme -o stage/memesh`
-   - macOS: `MEMELANG_CFLAGS="-std=c11 -O2 -D_DARWIN_C_SOURCE" ./stage/memelang build projects/memesh/main.meme -o stage/memesh`
-   - Followed by `strip stage/memesh`, `./stage/memesh --version`, and
-     `./stage/memesh -c 'print "ok"'`.
-6. **Packaging**: generates version-matched `stage/README.txt`, packs the four
-   files at the tarball root with `COPYFILE_DISABLE=1 tar -czf ...` (preventing
-   macOS `._*` AppleDouble files), writes a per-platform `.sha256`, and uploads
-   both as a workflow artifact.
-
-### Release upload job (`release`)
-
-- Runs on `ubuntu-24.04` after all four matrix jobs finish, with
-  `permissions: contents: write`.
-- Downloads all `dist-*` artifacts, verifies each per-platform `.sha256`, and
-  generates a single sorted `SHA256SUMS` file across all tarballs.
-- Checks `gh release view "$TAG"`. If the release does not exist yet, creates it
-  with `gh release create "$TAG" --verify-tag --title "Memelang $TAG" --generate-notes`.
-- Uploads all tarballs and `SHA256SUMS` using `gh release upload "$TAG" ... --clobber`.
-  This is safe to re-run and preserves any existing release title, body/notes,
-  and assets not being replaced.
+| # | Gate | Enforced By | Automated? |
+|---|---|---|---|
+| 1 | 4-platform native CI build green (`linux-x86_64`, `linux-aarch64`, `macos-arm64`, `macos-x86_64`) | `.github/workflows/ci.yml` (`native-matrix`) & `release.yml` (`build`) | Yes |
+| 2 | Stage 0 → Stage 1 → Stage 2 byte-identical reflexive fixed point (`seed == stage1 == stage2`) | `./scripts/build.sh` | Yes |
+| 3 | ASan + UBSan clean over representative corpus programs and self-hosted tools | `./scripts/run_sanitizers.sh` | Yes |
+| 4 | Automated compile/run verification of every fenced ```` ```meme ```` snippet in `docs/*.md` | `python3 ./scripts/verify_doc_snippets.py` | Yes |
+| 5 | Clean repo root (zero stray `*.json`, `*.log`, `*.txt`, `build.lock`) & single shared frontend invariant | `./scripts/check_release_gates.sh` | Yes |
+| 6 | Version-stamp sync across `VERSION`, `README.md`, `tools/memesh`, `tools/meme-tui`, `legacy/python-workshop`, and release tag `v<VER>` | `./scripts/sync_version.sh --check --tag v<VER>` | Yes |
+| 7 | 3-gate independent review sign-off in order: **Code → Streamline → Security** | `AGENTS.md` Milestone Release Gate | Sign-off |
+| 8 | Clean-container tarball & `SHA256SUMS` install smoke test (`memelang`, `memelang-compiler`, `memesh`, `meme-tui`) | `release.yml` (`smoke-install` via `./scripts/smoke_install_tarball.sh`) | Yes |
+| 9 | CycloneDX 1.5 SBOM + SLSA build provenance attestation published alongside assets | `scripts/generate_sbom.py` & `actions/attest-build-provenance` in `release.yml` | Yes |
+| 10 | Post-release live site sync verification (`healthz` + `install.sh` version match) | `./scripts/check_release_gates.sh --release-tag v<VER> --check-live-site` | Optional post-release |
 
 ---
 
-## 3. Backfilling `v0.7.0-beta` and verifying checksums
+## 3. CI/CD Workflows (`.github/workflows/`)
 
-To backfill multi-platform tarballs and `SHA256SUMS` onto the already-published
-`v0.7.0-beta` release without altering its release notes:
+### Continuous Integration (`ci.yml`)
 
-1. In GitHub Actions, run the **Release** workflow (`workflow_dispatch`) with
-   `tag = v0.7.0-beta`, or via CLI:
-   ```bash
-   gh workflow run release.yml -f tag=v0.7.0-beta
-   ```
-2. Wait for all 4 build jobs and the `release` job to succeed.
-3. Verify the uploaded assets and checksums:
-   ```bash
-   curl -fsSLO https://github.com/ahardy11397/memelang/releases/download/v0.7.0-beta/SHA256SUMS
-   curl -fsSLO https://github.com/ahardy11397/memelang/releases/download/v0.7.0-beta/memelang-v0.7.0-beta-linux-x86_64.tar.gz
+Triggered on every push to `main`, every pull request targeting `main`, and manual dispatch:
 
-   # Linux:
-   sha256sum -c SHA256SUMS --ignore-missing
+- **`native-matrix`**: 4-platform matrix (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `macos-15-intel`). Runs `./scripts/build.sh` (full 3-stage fixed point + all 4 binaries, zero `sed`/Darwin hacks), smoke-tests every binary, and type-checks `corpus/hello.meme`, `corpus/fizzbuzz.meme`, and `corpus/advanced/*.meme` (skipping the documented `532_2d_lists.meme` gap).
+- **`native-verification`** (`ubuntu-24.04`): runs `tests/memesh/run_memesh_oracle.sh`, `tests/meme-tui/run_meme_tui_oracle.sh`, `meme-tools` smoke checks, `./scripts/run_sanitizers.sh`, `python3 ./scripts/verify_doc_snippets.py`, and `./scripts/check_release_gates.sh --ci --skip-build`.
+- **`compiler-oracle-and-legacy`** (`ubuntu-24.04`): installs the quarantined `legacy/python-workshop` venv via `uv`, builds the native toolchain, runs the full `tests/compiler/run_oracle_tests.sh` 2-way oracle, and runs the core legacy pytest suites (`test_doc_snippets`, `test_corpus_manifest`, `test_modules`, `test_v080_parity_closeout`, `test_wave_s3a_math`).
 
-   # macOS:
-   shasum -a 256 -c SHA256SUMS --ignore-missing
-   ```
+### Release Pipeline (`release.yml`)
+
+Triggered on tag push (`v*`) or `workflow_dispatch` with `tag`:
+
+1. **`release-gate`**: runs `./scripts/check_release_gates.sh --release-tag "$TAG"` (Gates 2–6). Fails fast before any platform release build runs.
+2. **`build`** (`needs: release-gate`): builds all 4 platforms cleanly via `./scripts/build.sh` (static `-static` on Linux, native Mach-O on macOS — Darwin `_DARWIN_C_SOURCE` and `pwd -P` tempdir canonicalization are built upstream into `cgen_prelude.meme` and `compiler/driver/memelang`), strips binaries, smoke-tests all 4 tools, writes version-matched `README.txt`, and packages `memelang-v<VER>-<platform>.tar.gz` + `.sha256`.
+3. **`smoke-install`** (`needs: build`): runs `./scripts/smoke_install_tarball.sh` inside a fresh `ubuntu:24.04` container with only `gcc`, `ca-certificates`, `curl`, and `tar` installed (zero repo checkout, zero Python) to prove the published tarball works from scratch.
+4. **`release`** (`needs: [build, smoke-install]`): verifies all 4 `.sha256` files, generates `LC_ALL=C`-sorted `SHA256SUMS`, generates `memelang-v<VER>-sbom.cdx.json` + `.sha256`, emits SLSA build provenance attestations (`actions/attest-build-provenance`), creates the GitHub Release if missing, and uploads all assets with `--clobber`.
 
 ---
 
-## 4. Python toolchain: source-only, not published
-
-As of this contract change, the release pipeline publishes **native tarballs
-only**. The Python wheel and sdist are no longer built by CI and no longer
-attached to GitHub Releases, so users never receive an unmaintained-looking
-duplicate distribution of the toolchain. The `build-python` job was removed
-from `.github/workflows/release.yml` and `SHA256SUMS` covers the four
-tarballs only.
-
-The Python reference toolchain (`memelang` import package, `meme` CLI) stays
-in the repository as the development reference implementation and optional
-LLM-dictation workbench, and is run from a clone only:
+## 4. How to Cut a Release
 
 ```bash
-git clone https://github.com/ahardy11397/memelang.git
-cd memelang && uv sync
-uv run meme --help
+# 1. Bump and synchronize all version stamps across the monorepo
+./scripts/sync_version.sh 0.8.1
+
+# 2. Run all machine-checked release gates locally
+./scripts/check_release_gates.sh --release-tag v0.8.1
+
+# 3. Complete the full native oracle suite
+./tests/run_all_native.sh
+
+# 4. Complete the 3-gate review (Code -> Streamline -> Security) per AGENTS.md
+
+# 5. Commit version bump & fixes, tag, and push
+git tag -a v0.8.1 -m "Memelang v0.8.1"
+git push origin main --tags
+
+# 6. After release.yml + site sync complete, verify live site & checksums
+./scripts/check_release_gates.sh --release-tag v0.8.1 --skip-build --check-live-site
 ```
 
-It is **not published to PyPI** (PyPI rejects `memelang` as "too similar to
-an existing project" — `meme-lang`, an unrelated 2022 package — and `meme`
-is already taken). The distribution name stays `memelang` everywhere. Keep
-`version` in `pyproject.toml` and `__version__` in `src/memelang/__init__.py`
-synchronized in PEP 440 form (e.g. `0.7.0b0` for `v0.7.0-beta`) for as long as
-the source tree is released via tags.
+---
 
-If a PyPI listing is ever wanted later, a distinct distribution name must be
-chosen, set as `[project] name` in `pyproject.toml`, and configured as a PyPI
-Trusted Publisher (owner `ahardy11397`, repo `memelang`, workflow
-`release.yml`, environment chosen at that time). The old `publish.yml`
-workflow and `pypi` GitHub environment were removed when PyPI was skipped.
-Per the v1.0 roadmap, the Python reference implementation is scheduled for
-full removal once native parity (meme-nn dictation, native test harness)
-lands — see `docs/roadmap.md`.
+## 5. Legacy Python Workshop (Source-Only)
+
+The quarantined Python reference compiler (`legacy/python-workshop/`) is **not**
+published to GitHub Releases or PyPI. It stays in the repository solely as a
+development oracle and optional LLM-dictation workbench until retirement at
+`v1.0.0`. Its version is kept synchronized automatically by
+`scripts/sync_version.sh` in PEP 440 format (e.g. `0.8.1-beta` → `0.8.1b0`).
 
 ---
 
-## 5. Website install-script contract
+## 6. Manual Distribution Channels
 
-The one-line installer at `https://memelang.hardytech.us/install.sh` lives in
-the separate website repository (`ahardy11397/memelang-site`) and relies on the
-exact release contract above:
-
-- Maps `uname -s` / `uname -m` to:
-  - `Linux` + `x86_64` → `linux-x86_64`
-  - `Linux` + `aarch64`/`arm64` → `linux-aarch64`
-  - `Darwin` + `arm64` → `macos-arm64`
-  - `Darwin` + `x86_64` → `macos-x86_64`
-- Downloads `memelang-v<VER>-<platform>.tar.gz` and `SHA256SUMS` from GitHub
-  Releases, verifies the tarball's SHA-256 digest against `SHA256SUMS`, and
-  extracts `memelang`, `memelang-compiler`, and `memesh` from the archive root.
-
-Do not change asset filenames, `<platform>` identifiers, tarball root layout, or
-`SHA256SUMS` formatting without updating `install.sh` in lockstep.
-
----
-
-## 6. What is NOT automated
-
-The following distribution channels and steps remain manual:
+The following remain outside `release.yml`:
 
 - **Homebrew tap** formula updates.
 - **AUR (`PKGBUILD`)** publishing.
-- **Website deployment** for `https://memelang.hardytech.us`
-  (`ahardy11397/memelang-site`).
-- **macOS code signing / notarization** (unsigned Mach-O binaries downloaded via
-  a browser may require removing the quarantine attribute via
-  `xattr -d com.apple.quarantine ...`).
+- **Website deployment** for `https://memelang.hardytech.us` (`ahardy11397/memelang-site`) — automated sync is scheduled for `v0.8.1` Batch 3.
+- **macOS code signing / notarization** (browser-downloaded unsigned binaries may need `xattr -d com.apple.quarantine ...`).

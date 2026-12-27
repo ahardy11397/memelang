@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Git tag to build and attach assets to (e.g. v0.7.0-beta)'
+        description: 'Git tag to build and attach assets to (e.g. v0.8.1)'
         required: true
         type: string
 
@@ -15,8 +15,39 @@ permissions:
   contents: read
 
 jobs:
+  release-gate:
+    name: Enforce Release Gates
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Resolve release tag and version
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ || "$TAG" == *".."* ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Checkout release tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run machine-checked release gates
+        shell: bash
+        run: ./scripts/check_release_gates.sh --release-tag "$TAG"
+
   build:
     name: Build (${{ matrix.platform }})
+    needs: [release-gate]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -53,104 +84,37 @@ jobs:
           echo "VER=$VER" >> "$GITHUB_ENV"
           echo "TARBALL=memelang-v${VER}-${{ matrix.platform }}.tar.gz" >> "$GITHUB_ENV"
 
-      - name: Checkout repository and submodules
+      - name: Checkout release tag
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ env.TAG }}
-          submodules: recursive
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Build memelang-compiler from selfhost C
+      - name: Build self-hosted toolchain & prove fixed point
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p stage out
-          CFLAGS=(-std=c11 -O2)
           if [ "${{ matrix.static }}" = "true" ]; then
-            CFLAGS+=(-static)
+            MEMELANG_CFLAGS="-std=c11 -O2 -static" OUT_DIR="$PWD/stage" ./scripts/build.sh
           else
-            # Darwin hides BSD extensions (O_NOFOLLOW) under _POSIX_C_SOURCE.
-            CFLAGS+=(-D_DARWIN_C_SOURCE)
+            MEMELANG_CFLAGS="-std=c11 -O2" OUT_DIR="$PWD/stage" ./scripts/build.sh
           fi
-          # projects/meme-transpiler-c/selfhost/main.c inlines all 8 sibling modules;
-          # the remaining selfhost/*.c files are standalone per-module emissions with
-          # static linkage.
-          cc "${CFLAGS[@]}" projects/meme-transpiler-c/selfhost/main.c -o stage/memelang-compiler -lm
-          strip stage/memelang-compiler
+          rm -f stage/meme-tools
+          strip stage/memelang-compiler stage/memesh stage/meme-tui
 
-      - name: Smoke-test memelang-compiler
+      - name: Smoke-test staged binaries
         shell: bash
         run: |
           set -euo pipefail
           usage_out="$(./stage/memelang-compiler --help 2>&1 || true)"
-          echo "$usage_out"
           grep -Fq "Usage: transpile" <<< "$usage_out"
-          ./stage/memelang-compiler check examples/hello.meme
-
-      - name: Stage portable memelang driver
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Workaround: projects/meme-transpiler-c/dist/memelang uses `readlink -f`,
-          # which is unavailable in older macOS environments. Replace with a portable
-          # symlink-resolving loop until fixed upstream in meme-transpiler-c.
-          src_driver="projects/meme-transpiler-c/dist/memelang"
-          if grep -Fq 'readlink -f' "$src_driver"; then
-            awk '
-              $0 == "DIR=\"$(dirname \"$(readlink -f \"${BASH_SOURCE[0]}\")\")\"" {
-                print "SOURCE=\"${BASH_SOURCE[0]}\""
-                print "while [ -L \"$SOURCE\" ]; do"
-                print "  DIR=\"$(cd -P \"$(dirname \"$SOURCE\")\" >/dev/null 2>&1 && pwd)\""
-                print "  SOURCE=\"$(readlink \"$SOURCE\")\""
-                print "  [[ \"$SOURCE\" != /* ]] && SOURCE=\"$DIR/$SOURCE\""
-                print "done"
-                print "DIR=\"$(cd -P \"$(dirname \"$SOURCE\")\" >/dev/null 2>&1 && pwd)\""
-                next
-              }
-              { print }
-            ' "$src_driver" > stage/memelang
-            if grep -Fq 'readlink -f' stage/memelang; then
-              echo "Failed to patch readlink -f in staged memelang driver" >&2
-              exit 1
-            fi
-          else
-            cp "$src_driver" stage/memelang
-          fi
-          if [[ "${{ matrix.platform }}" == macos-* ]]; then
-            # Generated C uses O_NOFOLLOW; Darwin headers only expose it with
-            # _DARWIN_C_SOURCE. Patch the staged driver's default CFLAGS so the
-            # shipped macOS driver compiles user programs; upstream fix belongs
-            # in the C prelude / codegen (documented in docs/RELEASING.md).
-            sed 's|MEMELANG_CFLAGS:--std=c11 -O2|MEMELANG_CFLAGS:--std=c11 -O2 -D_DARWIN_C_SOURCE|' stage/memelang > stage/memelang.tmp
-            mv stage/memelang.tmp stage/memelang
-            grep -Fq -- "-D_DARWIN_C_SOURCE" stage/memelang
-            # The compiler rejects write paths with a symlink ancestor. macOS
-            # TMPDIR (/var/folders/...) resolves through /var -> /private/var,
-            # so canonicalize mktemp directories with pwd -P before use.
-            sed 's|\$(mktemp -d)|$(cd "$(mktemp -d)"; pwd -P)|g' stage/memelang > stage/memelang.tmp
-            mv stage/memelang.tmp stage/memelang
-            grep -Fq 'pwd -P' stage/memelang
-          fi
-          chmod +x stage/memelang
-          # The driver exits 1 when invoked with no command (usage path); capture
-          # and assert the usage text rather than trusting the bare exit code.
-          driver_usage="$(./stage/memelang 2>&1 || true)"
-          grep -Fq "usage:" <<< "$driver_usage"
-          ./stage/memelang check examples/hello.meme
-
-      - name: Build memesh via driver
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "${{ matrix.static }}" = "true" ]; then
-            MEMELANG_CFLAGS="-std=c11 -O2 -static" ./stage/memelang build projects/memesh/main.meme -o stage/memesh
-          else
-            MEMELANG_CFLAGS="-std=c11 -O2 -D_DARWIN_C_SOURCE" ./stage/memelang build projects/memesh/main.meme -o stage/memesh
-          fi
-          strip stage/memesh
-          ./stage/memesh --version
-          test "$(./stage/memesh -c 'print "ok"')" = "ok"
+          ./stage/memelang check corpus/hello.meme
+          test "$(./stage/memelang run corpus/hello.meme)" = "Hello, World!"
+          test "$(./stage/memesh --version)" = "memesh ${VER}"
+          test "$(./stage/memesh -c ': 6 * 7')" = "42"
+          test "$(./stage/meme-tui --version)" = "meme-tui ${VER}"
+          ./stage/meme-tui --inspect corpus/hello.meme | grep -Fq "STATUS: OK"
 
       - name: Generate version-matched README.txt
         shell: bash
@@ -179,32 +143,30 @@ jobs:
             ./memelang run fizzbuzz.meme
             ./memelang build fizzbuzz.meme -o fizzbuzz   # native executable
             ./memesh                                     # interactive Memeshell REPL
+            ./meme-tui hello.meme                        # terminal IDE & inspector
 
           Requirements:
           - any C compiler as \`cc\` on PATH (gcc or clang; the compiler emits C11)
           - ${PLATFORM_REQ}
 
           What you get:
-          - memelang           the driver (run / build / transpile / check)
-          - memelang-compiler  the compiler itself — 100% compiled Memelang: a
-                               Memelang-authored lexer, parser, type-checker and
-                               C11 code generator, transpiled to C by its own
-                               transpiler, then compiled with cc. No interpreter,
-                               no VM, no Python, no dependencies.
-          - memesh             Memeshell — hybrid interactive shell and .meme / .msh
-                               script runner, written in 100% Memelang.
+          - memelang           portable POSIX/macOS compiler driver
+          - memelang-compiler  self-hosted Memelang-to-C11 compiler (zero Python)
+          - memesh             Memeshell hybrid shell & .meme / .msh script runner
+          - meme-tui           terminal IDE and compiler inspector TUI
           - README.txt         this file.
 
           Website:            https://memelang.hardytech.us
           Learn the language: https://github.com/ahardy11397/memelang
-          Report issues:      https://github.com/ahardy11397/meme-transpiler-c/issues
+          Report issues:      https://github.com/ahardy11397/memelang/issues
           EOF
 
       - name: Package tarball and checksum
         shell: bash
         run: |
           set -euo pipefail
-          COPYFILE_DISABLE=1 tar -czf "out/${TARBALL}" -C stage memelang memelang-compiler memesh README.txt
+          mkdir -p out
+          COPYFILE_DISABLE=1 tar -czf "out/${TARBALL}" -C stage memelang memelang-compiler memesh meme-tui README.txt
           tar -tzf "out/${TARBALL}"
           (
             cd out
@@ -225,15 +187,67 @@ jobs:
             out/${{ env.TARBALL }}.sha256
           if-no-files-found: error
 
+  smoke-install:
+    name: Clean-Container Install Smoke Test
+    needs: [build]
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Resolve release tag and version
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ || "$TAG" == *".."* ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          VER="${TAG#v}"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+
+      - name: Checkout smoke-test script only
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.TAG }}
+          sparse-checkout: scripts/smoke_install_tarball.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download linux-x86_64 artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist-linux-x86_64
+          path: smoke-dist
+
+      - name: Verify tarball inside clean ubuntu:24.04 container
+        shell: bash
+        run: |
+          set -euo pipefail
+          TB="memelang-v${VER}-linux-x86_64.tar.gz"
+          cp "smoke-dist/${TB}.sha256" smoke-dist/SHA256SUMS
+          docker run --rm \
+            -e TB="$TB" \
+            -e VER="$VER" \
+            -v "$PWD/smoke-dist:/dist:ro" \
+            -v "$PWD/scripts/smoke_install_tarball.sh:/smoke_install_tarball.sh:ro" \
+            ubuntu:24.04 \
+            bash -lc 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gcc libc6-dev tar >/dev/null && bash /smoke_install_tarball.sh "/dist/$TB" /dist/SHA256SUMS "$VER"'
+
   release:
     name: Publish GitHub Release assets
-    needs: [build]
+    needs: [build, smoke-install]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
 
     steps:
-      - name: Resolve release tag
+      - name: Resolve release tag and version
         shell: bash
         env:
           INPUT_TAG: ${{ inputs.tag }}
@@ -246,6 +260,13 @@ jobs:
             exit 1
           fi
           echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "VER=${TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Checkout release tag (for SBOM metadata)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
 
       - name: Download platform artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -254,7 +275,7 @@ jobs:
           path: dist-artifacts
           merge-multiple: true
 
-      - name: Verify checksums and assemble SHA256SUMS
+      - name: Verify checksums, assemble SHA256SUMS, and generate SBOM
         shell: bash
         run: |
           set -euo pipefail
@@ -262,12 +283,35 @@ jobs:
           sha256sum -c ./*.sha256
           shopt -s nullglob
           files=( memelang-v*.tar.gz )
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "error: no release artifacts to checksum - refusing to publish partial SHA256SUMS" >&2
+          expected_platforms=( linux-x86_64 linux-aarch64 macos-arm64 macos-x86_64 )
+          for plat in "${expected_platforms[@]}"; do
+            if [ ! -f "memelang-v${VER}-${plat}.tar.gz" ]; then
+              echo "error: missing expected release artifact memelang-v${VER}-${plat}.tar.gz - refusing to publish partial SHA256SUMS" >&2
+              exit 1
+            fi
+          done
+          if [ "${#files[@]}" -ne 4 ]; then
+            echo "error: expected exactly 4 release tarballs, found ${#files[@]} - refusing to publish partial SHA256SUMS" >&2
             exit 1
           fi
           printf '%s\n' "${files[@]}" | LC_ALL=C sort -u | xargs -r -d '\n' sha256sum -- > SHA256SUMS
           cat SHA256SUMS
+
+          SBOM_NAME="memelang-v${VER}-sbom.cdx.json"
+          python3 "$GITHUB_WORKSPACE/scripts/generate_sbom.py" \
+            --version "$VER" \
+            --dist-dir "$PWD" \
+            --output "$PWD/$SBOM_NAME"
+          sha256sum "$SBOM_NAME" > "${SBOM_NAME}.sha256"
+          cat "${SBOM_NAME}.sha256"
+
+      - name: Attest SLSA build provenance
+        uses: actions/attest-build-provenance@173725a1209d09b31e93730fe7f1ff3ec2cae742 # v2.2.0
+        with:
+          subject-path: |
+            dist-artifacts/memelang-v*.tar.gz
+            dist-artifacts/SHA256SUMS
+            dist-artifacts/memelang-v*-sbom.cdx.json
 
       - name: Create release if missing and upload assets
         shell: bash
@@ -285,4 +329,6 @@ jobs:
           gh release upload "$TAG" \
             dist-artifacts/memelang-v*.tar.gz \
             dist-artifacts/SHA256SUMS \
+            dist-artifacts/memelang-v*-sbom.cdx.json \
+            dist-artifacts/memelang-v*-sbom.cdx.json.sha256 \
             --clobber

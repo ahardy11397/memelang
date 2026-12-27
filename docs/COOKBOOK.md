@@ -37,6 +37,7 @@ print pad_id(42)   # → 000042
 
 ## 3. Validate user input (integer prompt) — native
 
+<!-- meme:check-only -->
 ```meme
 define val: Int as read Int with prompt "Enter a positive integer: "
 print "You entered: " + text of val
@@ -117,6 +118,7 @@ route && ./route serve`.
 
 ## 8. Exit-code contracts — native
 
+<!-- meme:check-only -->
 ```meme
 # Exit with a specific status code (0-255 range)
 if false:
@@ -134,6 +136,7 @@ shell: `./memelang run contract.meme; echo $?` → `2`.
 
 Create `utils.meme`:
 
+<!-- meme:module=utils.meme -->
 ```meme
 # utils.meme – reusable helpers
 function greet(name: String) -> String:
@@ -196,6 +199,7 @@ and sort the copy (`sort ys ascending`).
 
 ## 12. Match on a status code — native
 
+<!-- meme:fragment -->
 ```meme
 match status_code:
     when 200:
@@ -213,6 +217,7 @@ match status_code:
 Pass an explicit `List<String>` argv array to `run command` — Memelang invokes
 the binary directly without a shell, eliminating shell injection:
 
+<!-- meme:check-only -->
 ```meme
 define pdf_path: String as "report.pdf"
 define res_opt: Optional<ProcessResult> as run command ["pdftotext", pdf_path, "-"]

@@ -71,6 +71,7 @@ for i from 1 to 20:
 
 Looser English with a class/function layout:
 
+<!-- meme:fragment -->
 ```meme
 this runs in the shell
 
@@ -118,6 +119,7 @@ class bank-account
 <details>
 <summary>Anatomy of a <em>conversational</em> program (Python toolchain only)</summary>
 
+<!-- meme:fragment -->
 ```meme
 this runs in the shell          ← optional header: program reads stdin
 
@@ -156,12 +158,14 @@ define n: Int as 42                              # explicitly typed
 
 Mutate an existing variable with `set <name> to <expr>` — always `set ... to`, never `set ... as`:
 
+<!-- meme:fragment -->
 ```meme
 set count to count + 1
 ```
 
 Compound assignment statements on `Int` or `Float` variables:
 
+<!-- meme:fragment -->
 ```meme
 add 5 to count              # count += 5
 subtract 2 from count       # count -= 2
@@ -207,6 +211,7 @@ $ echo $?
 
 ## 4. Expressions and Operators
 
+<!-- meme:fragment -->
 ```meme
 define total as a + b - c * d          # arithmetic: + - * / %
 define even as n % 2 == 0              # comparisons: == != < <= > >=
@@ -216,6 +221,7 @@ define negated as not flag             # unary: - not
 
 Printing:
 
+<!-- meme:fragment -->
 ```meme
 print "Hello, World!"
 print total
@@ -225,6 +231,7 @@ print error "fatal: bad config"         # this line goes to stderr
 
 Reading input:
 
+<!-- meme:check-only -->
 ```meme
 define answer: Float as read Float with prompt "Pick a number? "
 define name: String as read String with prompt "Your name? "
@@ -249,6 +256,7 @@ equivalent (**Python toolchain only**).
 
 **`if` / `else if` / `else`** — indentation is the block:
 
+<!-- meme:fragment -->
 ```meme
 if score >= 90:
     print "A"
@@ -268,6 +276,7 @@ for i from 1 to 20:          # i = 1, 2, ..., 20 (not 19!)
 **For-each loop** — must be two words `for each`; single-word `foreach` is
 **Python toolchain only**:
 
+<!-- meme:fragment -->
 ```meme
 for each n in numbers:
     print n
@@ -287,6 +296,7 @@ intermediate variable binding:
 
 **While loop:**
 
+<!-- meme:fragment -->
 ```meme
 while digit_buffer > 0:
     define extracted_digit as digit_buffer % 10
@@ -295,6 +305,7 @@ while digit_buffer > 0:
 
 **Loop control (`break` / `continue`):**
 
+<!-- meme:fragment -->
 ```meme
 for each n in numbers:
     if n < 0:
@@ -313,6 +324,7 @@ for each n in numbers:
 
 **Match / Switch statements** (native):
 
+<!-- meme:fragment -->
 ```meme
 match status_code:
     when 200:
@@ -331,6 +343,7 @@ match status_code:
 
 ## 6. Lists
 
+<!-- meme:fragment -->
 ```meme
 define xs: List<Int> as [3, 1, 2]
 define ys: List<Int> as empty List<Int>    # explicit type on an empty list
@@ -344,6 +357,7 @@ remove last item from xs                   # pop the final element
 
 **Sorting and filtering** (native):
 
+<!-- meme:fragment -->
 ```meme
 sort numbers ascending                     # in-place
 sort numbers descending
@@ -371,6 +385,7 @@ supported natively. (The single-line `sort A into B` copy-sort phrasing is
 
 **Length:**
 
+<!-- meme:fragment -->
 ```meme
 for k from 1 to length of numbers:
     ...
@@ -382,6 +397,7 @@ define n as length of string identifier
 
 ## 7. Strings
 
+<!-- meme:fragment -->
 ```meme
 define s as "Hello World"
 define c as char at 0 of s                 # 0-based single-char String (fails exit 1 if out of range)
@@ -454,20 +470,21 @@ function withdraw(balance: Float, amount: Float) -> Float:
     if amount <= balance:
         return balance - amount
     else:
-        return balance - amount - 10
+        return balance - amount - 10.0
 
 # Call from top-level code (do not define main()):
-define result2: Float as withdraw(100, 30)
+define result2: Float as withdraw(100.0, 30.0)
 print result2
 ```
 
-(A function defined `-> Float` is called with `withdraw(100, 30)` in canonical
+(A function defined `-> Float` is called with `withdraw(100.0, 30.0)` in canonical
 voice; the `withdraw from 100, 30` phrasing is conversational — **Python
 toolchain only**.)
 
 - A function has **one static return type**. If one branch returns a number and
   another returns an error string, write the error branch as a failure:
 
+<!-- meme:module=wg_load_file.meme -->
 ```meme
 function loadFile(filepath: String) -> List<Float>:
     if filepath ends with ".json":
@@ -486,6 +503,7 @@ only**.
 
 To exit immediately with an arbitrary integer status code (without printing):
 
+<!-- meme:fragment -->
 ```meme
 if errors > 0:
     exit with code 2
@@ -512,6 +530,7 @@ Functions support **forward references** and **mutual recursion** — a function
 can call another function defined later in the same file (or imported module)
 without forward-declaration boilerplate:
 
+<!-- meme:module=wg_mutual_rec.meme -->
 ```meme
 function is_even(n: Int) -> Bool:
     if n == 0:
@@ -588,6 +607,7 @@ Memelang supports typed user-defined records (structs) and key-value maps
 
 Define a record type with typed fields:
 
+<!-- meme:module=wg_user_record.meme -->
 ```meme
 record User:
     id: Int
@@ -611,12 +631,14 @@ pointer/heap indirection preventing infinite struct size.
 
 Construct a record with `RecordName(field1=val1, field2=val2)`:
 
+<!-- meme:fragment -->
 ```meme
 define admin as User(id=1, name="Alice", email="alice@corp.internal", is_active=true)
 ```
 
 Access fields with dot notation; mutate them with `set <target>.<field> to`:
 
+<!-- meme:fragment -->
 ```meme
 print admin.name, admin.email
 set admin.is_active to false
@@ -624,6 +646,7 @@ set admin.is_active to false
 
 Record types work as function parameters and return types:
 
+<!-- meme:fragment -->
 ```meme
 record AuthResponse:
     success: Bool
@@ -693,6 +716,7 @@ print contents
 
 ### File Management (11b.1)
 
+<!-- meme:check-only -->
 ```meme
 copy file "raw/card.jpg" to "photos/card.jpg"
 move file "old.csv" to "archive.csv"
@@ -713,6 +737,7 @@ define names: List<String> as list files in "photos"
 
 ### Safe Conversion & Character Checks (11b.2)
 
+<!-- meme:fragment -->
 ```meme
 define qty: Int as integer value of text or else 0
 if is digit first_char:
@@ -734,6 +759,7 @@ if is digit first_char:
 
 ### Line-by-Line File Reading (11b.4)
 
+<!-- meme:check-only -->
 ```meme
 define lines: List<String> as read lines from file "cards.csv"
 for each line in lines:
@@ -760,6 +786,7 @@ call greet("world")
 
 ### Character Predicates (11b.6)
 
+<!-- meme:fragment -->
 ```meme
 if is letter c:
     print "Alphabetic character"
@@ -796,6 +823,7 @@ else:
 
 ### Standard Error Output (11b.7)
 
+<!-- meme:fragment -->
 ```meme
 print error "fatal: configuration file not found"
 print error "failed at index:", idx, "with code:", err_code
@@ -857,6 +885,7 @@ print unwrapped  # prints 42
 
 Multi-file program decomposition via `use <module>`:
 
+<!-- meme:fragment -->
 ```meme
 # math_ops.meme
 function square(n: Int) -> Int:
@@ -1098,6 +1127,7 @@ for each item in fruits:                # always sorted order
 
 ## 11l. Two-Dimensional Lists (List<List<T>>)
 
+<!-- meme:skip-native reason="nested 2D indexed assignment (set grid[1][0] to 9)" -->
 ```meme
 define grid: List<List<Int>> as [[1, 2], [3, 4]]
 print grid[0][1]

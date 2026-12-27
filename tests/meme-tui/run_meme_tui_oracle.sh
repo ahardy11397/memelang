@@ -44,7 +44,8 @@ notty_rc=$?
 insp_ok_rc=$?
 set -e
 
-if [ "$ver_rc" -eq 0 ] && [ "$ver_out" = "meme-tui 0.8.0-beta" ]; then
+EXPECTED_VER="$(tr -d ' \r\n' < "$ROOT_DIR/VERSION")"
+if [ "$ver_rc" -eq 0 ] && [ "$ver_out" = "meme-tui $EXPECTED_VER" ]; then
     pass_case "cli:version"
 else
     fail_case "cli:version" "rc=$ver_rc out='$ver_out'"

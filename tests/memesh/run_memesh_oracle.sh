@@ -53,7 +53,7 @@ run_parity_case() {
         fail_case "parity:$name" "transpile failed: $(cat "$case_dir/transpile.log")"
         return 0
     fi
-    if ! gcc -std=c11 -O2 "$case_dir/prog.c" -lm -o "$case_dir/prog_bin" >"$case_dir/gcc.log" 2>&1; then
+    if ! "${CC:-cc}" -std=c11 -O2 "$case_dir/prog.c" -lm -o "$case_dir/prog_bin" >"$case_dir/gcc.log" 2>&1; then
         fail_case "parity:$name" "gcc failed: $(cat "$case_dir/gcc.log")"
         return 0
     fi
@@ -125,7 +125,8 @@ ver_rc=$?
 help_out="$("$MEMESH_BIN" --help 2>"$TMP_DIR/help.err")"
 help_rc=$?
 set -e
-if [ "$ver_rc" -eq 0 ] && [ "$ver_out" = "memesh 0.7.0-beta" ]; then
+EXPECTED_VER="$(tr -d ' \r\n' < "$ROOT_DIR/VERSION")"
+if [ "$ver_rc" -eq 0 ] && [ "$ver_out" = "memesh $EXPECTED_VER" ]; then
     pass_case "cli:version"
 else
     fail_case "cli:version" "rc=$ver_rc out='$ver_out'"

@@ -51,7 +51,7 @@ function print_usage(to_err: Bool) -> Void:
         print l8
 
 function print_repl_help() -> Void:
-    print "memesh 0.7.0-beta - Hybrid Memelang + POSIX shell"
+    print "memesh 0.8.1 - Hybrid Memelang + POSIX shell"
     print "Prefixes:"
     print "  : <stmt|expr>   Force Memelang statement or expression evaluation"
     print "  ! <cmd>         Force POSIX /bin/sh command execution"
@@ -666,7 +666,7 @@ if argc <= 1:
 
 define arg1: String as argument 1
 if arg1 == "--version":
-    print "memesh 0.7.0-beta"
+    print "memesh 0.8.1"
     exit with code 0
 
 if arg1 == "--help" or arg1 == "-h":

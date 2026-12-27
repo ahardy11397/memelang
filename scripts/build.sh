@@ -12,8 +12,16 @@ LDFLAGS_RAW="${MEMELANG_LDFLAGS:--lm}"
 read -r -a CFLAGS <<< "$CFLAGS_RAW"
 read -r -a LDFLAGS <<< "$LDFLAGS_RAW"
 
+hash_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
+
 mkdir -p "$OUT_DIR"
-WORK_DIR="$(cd "$(mktemp -d -t memelang_build_XXXXXX)" && pwd -P)"
+WORK_DIR="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/memelang_build.XXXXXX")" && pwd -P)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 cd "$ROOT_DIR"
@@ -31,9 +39,9 @@ echo "==> [2/5] Stage 1: transpiling compiler/main.meme -> memelang-compiler"
 echo "==> [3/5] Stage 2: verifying reflexive fixed point"
 "$OUT_DIR/memelang-compiler" transpile compiler/main.meme -o "$WORK_DIR/stage2.c"
 
-seed_sha="$(sha256sum "$SEED" | awk '{print $1}')"
-s1_sha="$(sha256sum "$WORK_DIR/stage1.c" | awk '{print $1}')"
-s2_sha="$(sha256sum "$WORK_DIR/stage2.c" | awk '{print $1}')"
+seed_sha="$(hash_file "$SEED")"
+s1_sha="$(hash_file "$WORK_DIR/stage1.c")"
+s2_sha="$(hash_file "$WORK_DIR/stage2.c")"
 echo "    seed   sha256: $seed_sha"
 echo "    stage1 sha256: $s1_sha"
 echo "    stage2 sha256: $s2_sha"

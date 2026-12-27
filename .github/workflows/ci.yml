@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-matrix:
+    name: Build & Check (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+            static: true
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+            static: true
+          - runner: macos-15
+            platform: macos-arm64
+            static: false
+          - runner: macos-15-intel
+            platform: macos-x86_64
+            static: false
+
+    steps:
+      - name: Checkout monorepo
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build toolchain & prove Stage 0 -> 1 -> 2 fixed point
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.static }}" = "true" ]; then
+            MEMELANG_CFLAGS="-std=c11 -O2 -static" ./scripts/build.sh
+          else
+            MEMELANG_CFLAGS="-std=c11 -O2" ./scripts/build.sh
+          fi
+
+      - name: Smoke-test binaries & check corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="$(tr -d ' \r\n' < VERSION)"
+          ./build/bin/memelang check corpus/hello.meme corpus/fizzbuzz.meme
+          test "$(./build/bin/memelang run corpus/hello.meme)" = "Hello, World!"
+          test "$(./build/bin/memesh --version)" = "memesh ${VER}"
+          test "$(./build/bin/memesh -c ': 6 * 7')" = "42"
+          test "$(./build/bin/meme-tui --version)" = "meme-tui ${VER}"
+          ./build/bin/meme-tui --inspect corpus/hello.meme | grep -Fq "STATUS: OK"
+          ./build/bin/meme-tools hash corpus/hello.meme | grep -Eq '^[0-9a-f]{64}$'
+
+          CHECK_FILES=("corpus/hello.meme" "corpus/fizzbuzz.meme")
+          for f in corpus/advanced/*.meme; do
+            if [ "$f" = "corpus/advanced/532_2d_lists.meme" ]; then
+              continue
+            fi
+            CHECK_FILES+=("$f")
+          done
+          ./build/bin/memelang check "${CHECK_FILES[@]}"
+
+  native-verification:
+    name: Oracles, Sanitizers, Docs & Gates
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout monorepo
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build toolchain & prove Stage 0 -> 1 -> 2 fixed point
+        shell: bash
+        run: ./scripts/build.sh
+
+      - name: Run memesh oracle suite
+        shell: bash
+        run: ./tests/memesh/run_memesh_oracle.sh
+
+      - name: Run meme-tui oracle suite
+        shell: bash
+        run: ./tests/meme-tui/run_meme_tui_oracle.sh
+
+      - name: Run meme-tools CLI smoke suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOOLS_BIN="./build/bin/meme-tools"
+          TMP_TOOLS="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/meme_tools_ci.XXXXXX")" && pwd -P)"
+          trap 'rm -rf "$TMP_TOOLS"' EXIT
+          "$TOOLS_BIN" hash corpus/hello.meme | grep -Eq '^[0-9a-f]{64}$'
+          "$TOOLS_BIN" check corpus/hello.meme
+          "$TOOLS_BIN" parse corpus/hello.meme | grep -Fq 'print'
+          "$TOOLS_BIN" emit corpus/hello.meme | grep -Fq 'print "Hello, World!"'
+          cp corpus/hello.meme "$TMP_TOOLS/hello.meme"
+          "$TOOLS_BIN" lock "$TMP_TOOLS/hello.meme"
+          test -f "$TMP_TOOLS/hello.meme.lock"
+
+      - name: Run ASan/UBSan, doc snippets & CI release gates
+        shell: bash
+        run: ./scripts/check_release_gates.sh --ci --skip-build
+
+  compiler-oracle-and-legacy:
+    name: Compiler 2-Way Oracle & Legacy Pytest
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout monorepo
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install uv and sync legacy python-workshop
+        shell: bash
+        run: |
+          set -euo pipefail
+          pipx install uv==0.12.23
+          uv sync --frozen --project legacy/python-workshop
+
+      - name: Build native toolchain
+        shell: bash
+        run: ./scripts/build.sh
+
+      - name: Run compiler 2-way oracle suite
+        shell: bash
+        run: ./tests/compiler/run_oracle_tests.sh
+
+      - name: Run core legacy Python regression tests
+        shell: bash
+        run: |
+          uv run --frozen --project legacy/python-workshop python -m pytest -q \
+            legacy/python-workshop/tests/test_doc_snippets.py \
+            legacy/python-workshop/tests/test_corpus_manifest.py \
+            legacy/python-workshop/tests/test_modules.py \
+            legacy/python-workshop/tests/test_v080_parity_closeout.py \
+            legacy/python-workshop/tests/test_wave_s3a_math.py

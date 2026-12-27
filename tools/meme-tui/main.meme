@@ -123,7 +123,7 @@ while arg_i < argc:
     else if arg == "--":
         set after_double_dash to true
     else if arg == "--version":
-        print "meme-tui 0.8.0-beta"
+        print "meme-tui 0.8.1"
         exit with code 0
     else if arg == "--help" or arg == "-h":
         call tui_print_usage()
