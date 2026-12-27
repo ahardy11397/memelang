@@ -306,7 +306,7 @@ jobs:
           cat "${SBOM_NAME}.sha256"
 
       - name: Attest SLSA build provenance
-        uses: actions/attest-build-provenance@173725a1209d09b31e93730fe7f1ff3ec2cae742 # v2.2.0
+        uses: actions/attest-build-provenance@520d128f165991a6c774bcb264f323e3d70747f4 # v2.2.0
         with:
           subject-path: |
             dist-artifacts/memelang-v*.tar.gz
