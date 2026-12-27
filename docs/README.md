@@ -1,8 +1,25 @@
 # Memelang Documentation
 
-Welcome to the official documentation for **Memelang** — a
+Welcome to the official documentation for **Memelang** (`v0.8.1`) — a
 statically-typed, self-hosted programming language written in plain English
 that compiles to standalone native binaries via C11.
+
+At a glance:
+
+- **Plain English in, native binaries out.** A `.meme` file is lexed, parsed,
+  and statically checked by a deterministic (zero-LLM) compiler, then emitted
+  as one C11 file and compiled with `cc`.
+- **Self-hosted monorepo.** `compiler/` (shared frontend + C11 backend),
+  `bootstrap/selfhost/main.c` (Stage-0 seed), `tools/` (`memesh`, `meme-tui`,
+  `meme-tools`), `corpus/` (548 locked examples), and `tests/` (native oracles).
+- **Five native tools:** `memelang`, `memelang-compiler`, `memesh`, `meme-tui`,
+  and `meme-tools`; release tarballs ship the first four for four platforms.
+- **User-locked invariants:** deterministic parser as single source of truth,
+  `Optional<T>` as the error channel, `g++ -std=c++20` C++ contract, and the
+  7-artifact rule per language feature.
+
+New here? Start with the [Writing Guide](WRITING_GUIDE.md) for a project map
+and reading paths, or jump straight into [Quick Start](quick-start.md).
 
 Every runnable ```` ```meme ```` example across these pages is compiled and
 executed automatically against the shipped native compiler by
@@ -35,4 +52,6 @@ executed automatically against the shipped native compiler by
 | [Showcase](SHOWCASE.md) | Detached standalone demo apps and archived self-hosting bootstrap rungs |
 | [Roadmap](roadmap.md) | Completed milestones and upcoming systems waves |
 
-> Looking for the old single-file Writing Guide? See [WRITING_GUIDE.md](WRITING_GUIDE.md) for the redirect index.
+> Looking for the old single-file Writing Guide? In `v0.8.1` it was split into
+> the pages above; [WRITING_GUIDE.md](WRITING_GUIDE.md) is now the project map
+> and documentation index.

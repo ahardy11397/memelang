@@ -16,7 +16,7 @@ Every design decision must pass three tests:
 - Error channel is `Optional<T>`, never `Result<T, E>`.
 - Reference C++ contract is `g++ -std=c++20`.
 - Keep the plain-English canonical surface (no symbol-dense operator soup) and nominal `record` types (paired with field-level JSON diagnostics, not structural typing).
-- Every genuinely new language construct ships under the **7-artifact rule** (schema, verifier, canonical decompiler, all 6 codegens, parity/security tests, parser/prompt/GBNF rules, docs + locked example) **plus** native parity in `projects/meme-transpiler-c` and `projects/meme-transpiler`. This transitions to the single unified monorepo layout (`compiler/`, `stdlib/`, `tests/`, `docs/`) in `v0.8.1`, with `legacy/python-workshop/` retired at `v1.0.0`.
+- Every genuinely new language construct ships under the **7-artifact rule** (schema, verifier, canonical decompiler, all 6 codegens, parity/security tests, parser/prompt/GBNF rules, docs + locked example) **plus** native parity in the single shared frontend and C11 backend (`compiler/frontend/`, `compiler/backend/`) and the locked `corpus/`. The `v0.8.1` monorepo consolidation unified the former `projects/meme-transpiler-c` and `projects/meme-transpiler` parity targets into this tree; `legacy/python-workshop/` is retired at `v1.0.0`.
 - Major milestones pass the **3-gate release review** in order: Code → Streamline → Security.
 
 ### The Three North-Star Targets (NLT `v2.0.0`)
@@ -38,7 +38,7 @@ Instead of a big-bang rewrite, the compiler grew out of Python one shipped compo
 - [x] **`v0.5.0-beta` — Single-Binary Native Toolchain:** Shipped static `memelang` driver + `memelang-compiler` binary (requires only `cc`).
 - [x] **`v0.5.1-beta` — Security Hardening:** Identifier/JSON injection & bounds checks, `O_NOFOLLOW` atomic file I/O across all 6 targets, symlink/traversal validation, depth limits, rebuilt static self-hosted compiler (27/27 oracle), and hardening across 16 submodules.
 - [x] **`v0.6.0-beta` — Track 1 Native Parity (Batches C1–C3) & Systems Wave S1:** Full native parity (bounds checking, string/char builtins, `Map<K, V>`, `Set<T>` removal, `sort`/`filter`, `match`/`when`/`otherwise`, JSON list I/O, filesystem/env/time ops, keyword-named functions) plus Wave S1 (`run command` / `ProcessResult`, `run interactive`, `current directory` / `change directory` / `try change directory`, `set environment variable`, EOF-aware `read line or else`).
-- [x] **`v0.7.0-beta` — Memeshell (`memesh`):** Single static native binary hybrid interactive shell and `.meme`/`.msh` script runner written in 100% Memelang (`projects/memesh`, `5/5` unit suites + `46/46` parity/integration oracle, 3-gate hardened).
+- [x] **`v0.7.0-beta` — Memeshell (`memesh`):** Single static native binary hybrid interactive shell and `.meme`/`.msh` script runner written in 100% Memelang (now `tools/memesh/`; `5/5` unit suites + `46/46` parity/integration oracle, 3-gate hardened).
 - [x] **`v0.7.1-beta` — Systems Wave S2 (Terminal Control, Key Input & Timing):** `enter raw mode`, `exit raw mode`, `is terminal`, `terminal size` (`TerminalSize`), decoded `read key` / `read key within <ms> milliseconds`, `print without newline`, `sleep <ms> milliseconds` across all 6 targets + native transpilers, 3-gate hardened.
 
 ---

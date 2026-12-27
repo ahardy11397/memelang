@@ -30,6 +30,7 @@ FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 
 DOCS_CATALOG: list[dict[str, str]] = [
+    {"slug": "writing-guide", "section": "Get Started", "path": "docs/WRITING_GUIDE.md"},
     {"slug": "quick-start", "section": "Get Started", "path": "docs/quick-start.md"},
     {"slug": "language-tour", "section": "Get Started", "path": "docs/language-tour.md"},
     {"slug": "cookbook", "section": "Get Started", "path": "docs/cookbook.md"},

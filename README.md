@@ -57,10 +57,10 @@ The tarball contains five files:
 ./memelang check prog.meme [more.meme]    # static type-check only
 ```
 
-- `run` and `build` transpile to C, invoke `cc -O2 -lm` (override the compiler with `MEMELANG_CC`, flags with `MEMELANG_CFLAGS`), and execute — all in one step.
+- `run` and `build` transpile to C, invoke `cc` with `-std=c11 -O2` and link `-lm` (override the compiler with `MEMELANG_CC`, compile flags with `MEMELANG_CFLAGS`, and linker flags with `MEMELANG_LDFLAGS`; custom flags replace the defaults entirely), and execute — all in one step.
 - Programs run in **your current directory**, so relative file paths behave the way you expect.
 - `exit with code N` in your program becomes the process exit code.
-- `check` takes multiple files; `transpile` additionally emits one `.c` file per imported module next to the output.
+- `check` takes multiple files; `transpile` resolves `use` module chains recursively into **one** amalgamated `.c` file.
 
 ### A 60-second tour
 
@@ -94,6 +94,7 @@ A program with records, modules, JSON, and file I/O — see the [Quick Start & T
 
 | Guide | Description |
 |---|---|
+| [Writing Guide](docs/WRITING_GUIDE.md) | Project overview, reading paths, and the map of the full documentation set |
 | [Quick Start](docs/quick-start.md) | Install, Hello World, FizzBuzz, and your first multi-file app |
 | [Language Tour](docs/language-tour.md) | Guided walkthrough of Canonical Structured English |
 | [Language Reference](docs/language-reference.md) | Grammar, types, operators, static rules, modules, and Quick Rules Card |
@@ -104,7 +105,10 @@ A program with records, modules, JSON, and file I/O — see the [Quick Start & T
 | [Security Model](docs/security.md) | Bounds caps, `O_NOFOLLOW` atomic I/O, symlink refusal, and supply-chain gates |
 | [Contributing](docs/contributing.md) | Building, verification suites, invariants, and 3-gate reviews |
 | [Releasing](docs/RELEASING.md) | Asset contract, 10 release gates, CI/CD, and `memelang-site` sync |
+| [Roadmap](docs/roadmap.md) | Completed milestones, 7-artifact rule, and upcoming systems waves |
 | [Showcase](docs/SHOWCASE.md) | Detached standalone demo apps and archived bootstrap rungs |
+
+Full index: [docs/README.md](docs/README.md).
 
 ---
 
@@ -116,7 +120,6 @@ The native toolchain covers the **core language**, and the docs are honest about
 
 - **Program shape:** top-level statements, typed and inferred `define`, `set ... to`, compound assignments (`add`, `subtract`, `multiply`, `divide ... by`), comments
 - **Control flow:** `if` / `else if` / `else`, `match` / `when` / `otherwise`, `while`, `for i from a to b`, `for each x in ...` (with optional 0-based index forms), `break`, `continue`
-- **Values & operators:** `Int` / `Float` / `Bool` / `String` arithmetic and comparisons (`+ - * / %`, unary `-`), string concatenation
 - **Lists:** literals, bounds-checked indexing (`Error: list index out of range`, exit 1), copy-on-write refcounted value semantics, 2D lists (`List<List<T>>`), `add` / `append` to a list, `remove last item from`, `length of`, `sort <list> ascending` / `descending`, `filter <list> where ...`, sorted iteration
 - **Sets & Maps:** set literals (`{5, 1, 5}`), `empty Set<T>` + `add` + `remove <item> from set` + `contains` + deterministic sorted iteration; `Map<K, V>` literals, indexing, assignment, `contains`, sorted key iteration, and map-aware JSON
 - **Values & operators:** `Int` / `Float` / `Bool` / `String` arithmetic and comparisons (`+ - * / // %`, unary `-`), string concatenation; explicit `//` integer division (rejects `Float` statically)
@@ -129,7 +132,7 @@ The native toolchain covers the **core language**, and the docs are honest about
 - **Functions:** typed parameters and returns (including keyword-named functions), `call <fn>(...)`, forward references and mutual recursion
 - **Modules:** `use <module>` for sibling and multi-segment parent-relative (`use ../common-lib/helpers`) files recursively (symlink segments in module paths are rejected); each module contains only functions, records, and `use` statements
 
-**Not yet native** (use the Python toolchain in the [appendix](#appendix-the-python-toolchain) for these):
+**Not yet native** (the quarantined Python reference toolchain in [`legacy/python-workshop/`](legacy/python-workshop/) and the [appendix](#appendix-the-python-toolchain) cover these):
 
 - **LLM dictation voice** — conversational programs (`class bank-account`, `define function ... with ...`) require the Python toolchain with an LLM provider. Native accepts **Canonical Structured English** only.
 - **Nested 2D list indexed assignment** — `set grid[i][j] to v` (use row-variable reassignment natively; see [Language Reference](docs/language-reference.md))
@@ -201,7 +204,7 @@ Instead of a big-bang rewrite, the compiler grew out of Python one component at 
 | 10–11 | Python-target and C-target transpilers | stdout byte-identical to the reference backends on the canonical suite |
 | 12 | **The reflexive proof** | the C transpiler transpiles its own 9 modules; the self-hosted binary emits byte-identical C; the shipped `memelang-compiler` is that binary |
 
-The end state — a compiler shippable as a single native file — is shipped as of v0.5.0-beta. See [docs/roadmap.md](docs/roadmap.md) for the full history and [docs/SHOWCASE.md](docs/SHOWCASE.md) for the archived bootstrap rungs and standalone demo apps.
+The end state — a compiler shippable as a single native file — shipped in v0.5.0-beta. In **v0.8.1**, all active tools were merged into one self-hosted monorepo on a **single shared frontend** (`compiler/frontend/`): `memelang`, `memelang-compiler`, `memesh`, `meme-tui`, and `meme-tools` are all built from source by [`scripts/build.sh`](scripts/build.sh). See [docs/roadmap.md](docs/roadmap.md) for the full history and [docs/SHOWCASE.md](docs/SHOWCASE.md) for the archived bootstrap rungs and standalone demo apps.
 
 ---
 
@@ -211,25 +214,34 @@ Core toolchain code lives directly in this monorepo (`compiler/` and `tools/`), 
 
 | Path | What it is |
 |---|---|
-| [`compiler/`](compiler/) | Single shared Memelang frontend (`compiler/frontend/`), C11 backend (`compiler/backend/`), portable driver, and compiler CLI |
+| [`compiler/`](compiler/) | Single shared Memelang frontend (`compiler/frontend/`), C11 backend (`compiler/backend/`), portable driver (`compiler/driver/memelang`), and compiler CLI (`compiler/main.meme`) |
 | [`bootstrap/`](bootstrap/) | Committed Stage-0 C11 bootstrap seed (`bootstrap/selfhost/main.c`) |
 | [`tools/meme-tools/`](tools/meme-tools/) | Unified native source pipeline (`parse`, `emit`, `check`, `hash`, `lock`) |
 | [`tools/memesh/`](tools/memesh/) | Memeshell hybrid interactive shell & `.meme`/`.msh` script runner |
 | [`tools/meme-tui/`](tools/meme-tui/) | Terminal IDE and live compiler inspector TUI |
-| [`corpus/`](corpus/) | Unified locked example corpus (`hello.meme`, `fizzbuzz.meme`, `advanced/`, `cs101/`–`cs106/`) |
+| [`stdlib/`](stdlib/) | Reserved home for pure-Memelang standard library modules |
+| [`corpus/`](corpus/) | 548 locked `.meme` programs (`hello.meme`, `fizzbuzz.meme`, `advanced/`, `cs101/`–`cs106/`, `fixtures/`, `manifests/`) |
+| [`tests/`](tests/) | Native verification suites and oracles (`tests/run_all_native.sh`) |
+| [`scripts/`](scripts/) | Build, sanitizers, version sync, doc snippet verification, site export, release gates |
+| [`docs/`](docs/) | Public and engineering documentation (index: [docs/README.md](docs/README.md)) |
 | [`legacy/python-workshop/`](legacy/python-workshop/) | Quarantined Python reference compiler (slated for `v1.0.0` retirement) |
+
+Build and verify everything from source with `./scripts/build.sh` and `./tests/run_all_native.sh` (see [Contributing](docs/contributing.md)).
 
 ---
 
 ## The examples corpus
 
-The [`corpus/`](corpus/) tree is the language's living idiom bank: locked `.meme` programs spanning basics (`hello.meme`, `fizzbuzz.meme`), a six-course stress corpus (`corpus/cs101..cs106`), and 40+ advanced examples (`corpus/advanced/`).
+The [`corpus/`](corpus/) tree is the language's living idiom bank: 548 locked `.meme` programs spanning basics (`hello.meme`, `fizzbuzz.meme`, `random_sort_ambiguous.meme`), a six-course stress corpus (`corpus/cs101`–`cs106`), 46 advanced examples (`corpus/advanced/`), `corpus/524_build/`, and shared `fixtures/` + `manifests/`.
 
 ---
 
 ## Release history
 
-- **v0.7.0-beta (2026-12-15) — Track 2 Memeshell (`memesh`).** Shipped [projects/memesh](projects/memesh), a single static native binary hybrid interactive shell and `.meme` / `.msh` script runner written in 100% Memelang (vendored frontend byte-identical to `meme-transpiler-c`, JSON runtime, checked `int64` arithmetic, bounded-depth AST/value evaluators with `< 16 KB/level` `-O2` stack frames, `/usr/bin/env` + `/bin/sh -c --` bridge, and history persistence), verified across 3-gate + independent Code & Security hardening (`5/5` Memelang unit test suites, `46/46` compiled-vs-interpreted parity & interactive oracle checks). Umbrella suite: `962/962` non-`ts` tests passing (`959` sandboxed + `20/20` `test_llm_providers.py` unsandboxed; zero compiler source changes since `v0.6.0-beta`, `146` `[ts]` tests blocked on host `node` `libsimdjson.so.39`).
+- **v0.8.1 (2026-12-27) — Self-hosted monorepo, CI/CD & site-linked docs.** Collapsed the 23-submodule layout into one Memelang-first repository (`compiler/`, `bootstrap/`, `tools/`, `stdlib/`, `corpus/`, `tests/`, `docs/`) unified on a single shared frontend (`compiler/frontend/`), quarantined the Python reference compiler under `legacy/python-workshop/`, rebuilt `.github/workflows/{ci,release,sync-site}.yml` with 10 machine-checked release gates, and split the monolithic writing guide into 12 versioned, snippet-verified public docs synced automatically to `memelang.hardytech.us`.
+- **v0.8.0-beta (2026-12-26) — Terminal IDE & Wave S3A math.** Shipped `meme-tui` (single-binary terminal IDE & compiler inspector built on Wave S2 primitives) and Wave S3A core/transcendental math builtins (`abs`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `int of`, `math pi`, `sqrt`, `pow`, `exp`, `log`, `tanh`, `sin`, `cos`, `atan2`, `hypot`), 3-gate hardened.
+- **v0.7.2-beta (2026-12-24) — Native IR embedding & v0.8.0 Batch 1 parity closeout.** Verifier-backed IR embedding in `meme-tools lock`; closed native parity for set literals (`{5, 1, 5}`), explicit integer division (`//`), and negative literal index rejection across all native and reference targets.
+- **v0.7.0-beta (2026-12-15) — Track 2 Memeshell (`memesh`).** Shipped Memeshell (now [`tools/memesh/`](tools/memesh/)), a single static native binary hybrid interactive shell and `.meme` / `.msh` script runner written in 100% Memelang (vendored frontend byte-identical to `meme-transpiler-c`, JSON runtime, checked `int64` arithmetic, bounded-depth AST/value evaluators with `< 16 KB/level` `-O2` stack frames, `/usr/bin/env` + `/bin/sh -c --` bridge, and history persistence), verified across 3-gate + independent Code & Security hardening (`5/5` Memelang unit test suites, `46/46` compiled-vs-interpreted parity & interactive oracle checks). Umbrella suite: `962/962` non-`ts` tests passing (`959` sandboxed + `20/20` `test_llm_providers.py` unsandboxed; zero compiler source changes since `v0.6.0-beta`, `146` `[ts]` tests blocked on host `node` `libsimdjson.so.39`).
 - **v0.6.0-beta (2026-12-08) — Track 1 native parity, Wave S1 systems primitives & 3-gate hardening.** Closed native compiler parity across Batches C1–C3 (bounds checking, string/char builtins, `Map<K, V>`, `Set<T>` removal, list `sort`/`filter`, `match`/`when`/`otherwise`, JSON list I/O, filesystem/env/time ops, keyword-named functions), shipped Wave S1 process control (`run command` / `ProcessResult`, `run interactive`, cwd/env control, EOF-aware `read line or else`), and passed Code → Streamline → Security release gates (C CoW refcounting fixes, recursive nested JSON record decoding, symlink/umask/signal/FIFO hardening, `O(N)` lexer + single-parse speedup reducing Stage 1/2 bootstrap to `0.718s`/`0.735s` and all 9 `selfhost/*.c` files to `1.806s`; `121/121` oracle green). Health: `1,108/1,108` tests green (`1,088` sandboxed + `20/20` `test_llm_providers.py` with CUDA libs).
 - **v0.5.1-beta (2026-12-03) — security hardening.** Hardened identifier escaping, JSON schema/bounds validation, UTF-8 indexing, and atomic `O_NOFOLLOW` file I/O across the reference compiler and all six targets; rebuilt the static self-hosted `memelang-compiler` (9-module fixed point, 27/27 oracle green); tightened path scoping, SHA-256 lock verification, depth caps, and validation across 16 tooling and ecosystem submodules. Health: 961/961 tests verified green across the full run and targeted re-runs; release gate 230 × 6 targets + `meme test`, 0 failures.
 - **v0.5.0-beta (2026-11-28) — download and go.** First release shipping the compiler as a static native binary: `memelang` driver + self-hosted `memelang-compiler`, beta-tested from a clean untar (30/30 stress loop). Health: 940 tests green; release gate 230 × 6 targets, 0 failures.
@@ -240,17 +252,17 @@ The [`corpus/`](corpus/) tree is the language's living idiom bank: locked `.meme
 
 # Appendix: the Python toolchain
 
-The native compiler above is the *product*. The Python toolchain is the *workshop* — the reference implementation in which the language is developed, the full grammar surface lives, and the extra capabilities (all six codegen backends, the test runner, lockfiles, LLM dictation) are implemented. If you only want to *use* Memelang, you never need this. If you want to extend the language, tune the verifier, or use any of the features listed as "not yet native", this is where they live.
+The native compiler above is the *product*. The Python toolchain in [`legacy/python-workshop/`](legacy/python-workshop/) is the *workshop* — the quarantined reference implementation in which the language is developed, the full grammar surface lives, and the extra capabilities (all six codegen backends, the test runner, lockfiles, LLM dictation) are implemented. It is slated for retirement at `v1.0.0` and is not attached to releases. If you only want to *use* Memelang, you never need this. If you want to extend the language, tune the verifier, or use any of the features listed as "not yet native", this is where they live.
 
 ### Install
 
 ```bash
 git clone https://github.com/ahardy11397/memelang.git
 cd memelang
-uv sync    # core install — Python 3.13+, zero-model; core deps are just pydantic and httpx
+uv sync --project legacy/python-workshop  # Python 3.13+; core deps are just pydantic and httpx
 ```
 
-Optional extras: `uv sync --extra local-gguf` (in-process GGUF dictation), `uv sync --extra gemini` (Gemini cloud dictation).
+Optional extras: `uv sync --project legacy/python-workshop --extra local-gguf` (in-process GGUF dictation), `uv sync --project legacy/python-workshop --extra gemini` (Gemini cloud dictation).
 
 ### The full CLI
 
@@ -267,10 +279,10 @@ Optional extras: `uv sync --extra local-gguf` (in-process GGUF dictation), `uv s
 All commands work offline with `--provider heuristic` (the deterministic parser — the single source of truth; no network, no model). `meme build` and `meme test` default to it; `meme compile` / `run` / `check` / `explain` default to `--provider auto` (LLM first, heuristic fallback).
 
 ```bash
-uv run meme run examples/fizzbuzz.meme --provider heuristic --target python
-uv run meme compile examples/hello.meme --provider heuristic --target rust -o hello.rs
-rustc -O hello.rs -o hello && ./hello
-uv run meme test tests/meme --target go
+uv run --project legacy/python-workshop meme run corpus/fizzbuzz.meme --provider heuristic --target python
+uv run --project legacy/python-workshop meme compile corpus/hello.meme --provider heuristic --target rust -o /tmp/opencode/hello.rs
+rustc -O /tmp/opencode/hello.rs -o /tmp/opencode/hello && /tmp/opencode/hello
+uv run --project legacy/python-workshop meme test legacy/python-workshop/tests/meme --target go
 ```
 
 ### Six targets, one program
@@ -290,17 +302,17 @@ Every program compiles to all six backends with **byte-identical stdout**:
 
 ```bash
 # Local GGUF (recommended — ~2 GB VRAM / CPU):
-uv run meme pull
-uv run meme run examples/calc.meme --target rust
+uv run --project legacy/python-workshop meme pull
+uv run --project legacy/python-workshop meme run corpus/calc.meme --target rust
 
 # Ollama:
-uv run meme run examples/fizzbuzz.meme --provider ollama:qwen2.5-coder:3b --target rust
+uv run --project legacy/python-workshop meme run corpus/fizzbuzz.meme --provider ollama:qwen2.5-coder:3b --target rust
 
 # OpenAI-compatible local server (llama-server, LM Studio, vLLM):
-OPENAI_BASE_URL=http://127.0.0.1:8080/v1 uv run meme compile app.meme --provider openai-local:qwen2.5-coder-3b --target cpp
+OPENAI_BASE_URL=http://127.0.0.1:8080/v1 uv run --project legacy/python-workshop meme compile app.meme --provider openai-local:qwen2.5-coder-3b --target cpp
 
 # Cloud (Gemini):
-GEMINI_API_KEY=... uv run meme compile app.meme --provider gemini:gemini-2.5-flash --target rust
+GEMINI_API_KEY=... uv run --project legacy/python-workshop meme compile app.meme --provider gemini:gemini-2.5-flash --target rust
 ```
 
 ### Ambiguity: the compiler halts instead of guessing
@@ -320,7 +332,7 @@ If an English sentence has two readings, `meme` exits with code `2`, prints numb
 ```
 
 ```bash
-uv run meme compile examples/random_sort_ambiguous.meme --target rust --resolve 2=3
+uv run --project legacy/python-workshop meme compile corpus/random_sort_ambiguous.meme --target rust --resolve 2=3
 ```
 
 ### Lockfiles: zero-LLM rebuilds
@@ -330,14 +342,16 @@ Compiling writes `build.lock`: a SHA-256 of the source plus the fully-resolved I
 ### Release gate (for contributors)
 
 ```bash
-uv run pytest -q                                  # v0.7.0-beta: 962/962 non-ts tests passing (146 [ts] tests blocked on host node libsimdjson.so.39)
-uv run python scripts/run_corpus.py --all-targets # release gate: 230 locked programs × 6 targets
+uv run --project legacy/python-workshop python -m pytest -q
+uv run --project legacy/python-workshop python legacy/python-workshop/scripts/run_corpus.py --all-targets
 ```
+
+For the native release gates, see [Contributing](docs/contributing.md) and [Releasing](docs/RELEASING.md).
 
 ### Extensibility: three axes
 
-1. **`examples/` axis** — `.meme` files with verified `.meme.lock` sidecars teach the compiler new phrasings (the BM25 retriever uses locked examples as few-shot demonstrations). To add an idiom: write the example, then `uv run meme check examples/.../my_idiom.meme --lockfile examples/.../my_idiom.meme.lock`.
-2. **`src/` language axis** — the typed IR (`src/memelang/ir/`), verifier (`src/memelang/analyzer/`), and codegen backends (`src/memelang/codegen/`) define the core primitives and the six target languages.
+1. **`corpus/` axis** — `.meme` files with verified `.meme.lock` sidecars teach the compiler new phrasings (the BM25 retriever uses locked examples as few-shot demonstrations). To add an idiom: write the example, then `uv run --project legacy/python-workshop meme check corpus/.../my_idiom.meme --lockfile corpus/.../my_idiom.meme.lock`.
+2. **Language axis** — in the native toolchain, `compiler/frontend/` and `compiler/backend/cgen.meme` define the parser, static verifier, canonical emitter, and C11 codegen; in the legacy workshop, the typed IR (`legacy/python-workshop/src/memelang/ir/`), verifier (`.../analyzer/`), and six codegen backends (`.../codegen/`) define the reference primitives and targets.
 3. **Compiler LLM axis** — every frontend implements the same `LLMProvider` protocol and emits JSON-schema-constrained `SynthesisResult`, so a stronger model can be dropped in without touching the verifier, lockfile, or any backend.
 
 Learn the language: start at [docs/quick-start.md](docs/quick-start.md) (index: [docs/README.md](docs/README.md)). Report issues: [github.com/ahardy11397/memelang/issues](https://github.com/ahardy11397/memelang/issues).
