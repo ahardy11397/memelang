@@ -35,6 +35,10 @@ SCRATCH_DIR="$WORK_DIR/scratch"
 mkdir -p "$INSTALL_DIR" "$SCRATCH_DIR"
 
 echo "==> Extracting tarball into clean prefix"
+if tar -tvzf "$TARBALL" 2>/dev/null | grep -Eq '^[lh]'; then
+    echo "FAIL: refusing tarball containing symlink or hardlink entries" >&2
+    exit 1
+fi
 tar -xzf "$TARBALL" -C "$INSTALL_DIR"
 
 for entry in memelang memelang-compiler memesh meme-tui; do

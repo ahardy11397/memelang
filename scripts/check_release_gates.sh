@@ -112,7 +112,14 @@ else
     fail_gate "docs/*.md meme snippet verification failed"
 fi
 
-# Gate 7 (optional post-release): Live site health and install.sh version sync
+# Gate 7: Site bundle export & documentation link integrity
+if python3 "$ROOT_DIR/scripts/export_site_bundle.py" --check; then
+    pass_gate "memelang-site bundle export & doc links"
+else
+    fail_gate "memelang-site bundle export & doc links failed"
+fi
+
+# Gate 8 (optional post-release): Live site health and install.sh version sync
 if [ "$CHECK_LIVE_SITE" -eq 1 ]; then
     VER="$(tr -d ' \r\n' < "$ROOT_DIR/VERSION")"
     ver_re="v${VER//./\\.}([^0-9A-Za-z._-]|$)"

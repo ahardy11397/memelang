@@ -1,26 +1,24 @@
-# Memelang Cookbook — Practical Recipes
+# Cookbook — Practical Native Recipes
 
-Ready-to-copy Memelang snippets for common tasks. Every recipe tagged
-**native** uses Canonical Structured English supported by both the native
-compiler (`./memelang run recipe.meme`) and all six targets of the Python
-toolchain (see the
-[Writing Guide](WRITING_GUIDE.md#appendix-the-python-toolchain)).
+Ready-to-copy Memelang recipes written in Canonical Structured English. Every
+runnable recipe is compiled and executed natively by
+`scripts/verify_doc_snippets.py`.
 
 ---
 
-## 1. Parse a CSV line into fields — native
+## 1. Parse a CSV line into fields
 
 ```meme
 define line as "2023,Apple,10"
 define parts as split line by ","
-print parts[0]   # → 2023
-print parts[1]   # → Apple
-print parts[2]   # → 10
+print parts[0]   # -> 2023
+print parts[1]   # -> Apple
+print parts[2]   # -> 10
 ```
 
 ---
 
-## 2. Generate a zero-padded ID — native
+## 2. Generate a zero-padded ID
 
 ```meme
 function pad_id(n: Int) -> String:
@@ -30,12 +28,12 @@ function pad_id(n: Int) -> String:
         set padded to "0" + padded
     return padded
 
-print pad_id(42)   # → 000042
+print pad_id(42)   # -> 000042
 ```
 
 ---
 
-## 3. Validate user input (integer prompt) — native
+## 3. Validate integer input
 
 <!-- meme:check-only -->
 ```meme
@@ -47,29 +45,23 @@ if val <= 0:
 print "accepted"
 ```
 
-Note: with the native compiler the prompt text is read but not displayed
-(stdin is read silently). A non-integer line fails with
-`Error parsing integer: <input>` and exit code 1.
+Note: natively, the prompt text is accepted without displaying it (stdin is
+read silently). Invalid integers fail with `Error parsing integer: <input>` and
+exit `1`.
 
 ---
 
-## 4. Safe numeric handling with fallback — native
+## 4. Safe optional handling with lazy fallback
 
 ```meme
-# Optional value with a default
-
-define maybe as optional 42   # could also be `nothing`
-
+define maybe: Optional<Int> as optional 42
 define result: Int as value of maybe or else 100
-print text of result   # → 42 (or 100 if `nothing`)
+print text of result   # -> 42 (or 100 if nothing)
 ```
 
 ---
 
-## 5. Key-value store with maps — native
-
-Maps (`Map<K, V>`) are first-class natively with literals, `empty Map<K, V>`,
-lookup with defaults, membership checks, and deterministic sorted-key iteration:
+## 5. Key-value store with maps
 
 ```meme
 define roles: Map<String, String> as {"alice": "admin", "bob": "editor"}
@@ -87,7 +79,7 @@ for each user in roles:                        # sorted key order
 
 ---
 
-## 6. File existence check — native
+## 6. File existence check
 
 ```meme
 define path as "config.yaml"
@@ -99,7 +91,7 @@ else:
 
 ---
 
-## 7. Command-line argument routing — native
+## 7. Command-line argument routing
 
 ```meme
 define argc as argument count
@@ -110,29 +102,26 @@ else:
     print "No subcommand supplied"
 ```
 
-Run it: `./memelang run route.meme serve` (argv after the `.meme` file is
-forwarded to the program), or build first: `./memelang build route.meme -o
-route && ./route serve`.
+Run with `./memelang run route.meme serve` or build with
+`./memelang build route.meme -o route && ./route serve`.
 
 ---
 
-## 8. Exit-code contracts — native
+## 8. Exit-code contracts
 
 <!-- meme:check-only -->
 ```meme
-# Exit with a specific status code (0-255 range)
 if false:
     exit with code 0
 else:
-    exit with code 2   # signals an error condition
+    exit with code 2
 ```
 
-Exit codes wrap modulo 256 (`exit with code 258` exits `2`). Verify from the
-shell: `./memelang run contract.meme; echo $?` → `2`.
+Exit codes wrap modulo 256 (`exit with code 258` exits `2`).
 
 ---
 
-## 9. Multi-module layout — native
+## 9. Multi-module layout
 
 Create `utils.meme`:
 
@@ -149,16 +138,15 @@ Main program `app.meme`:
 use utils
 
 define msg as greet("World")
-print msg   # → Hello, World
+print msg   # -> Hello, World
 ```
 
-Run or build the main file; the compiler automatically pulls in `utils.meme`
-(and modules it imports, transitively). Remember: a module may contain only
-`function` definitions, `record` definitions, and `use` statements.
+A module may contain only `function` definitions, `record` definitions, and
+`use` statements.
 
 ---
 
-## 10. Typed JSON record persistence — native
+## 10. Typed JSON record persistence
 
 ```meme
 record Item:
@@ -169,19 +157,17 @@ define it: Item as Item(name="coin", price=25)
 write it as json to file "item.json"
 define back as read json record Item from file "item.json" or else nothing
 if back is not nothing:
-    print (value of back).price    # → 25
+    print (value of back).price    # -> 25
 if back is nothing:
     print "could not load item"
 ```
 
-The JSON is a real typed record — schema mismatches and missing files return
-`nothing` instead of crashing. Lists of records (`read json records Item ...`
-and `write items as json to file ...`) and primitive lists
-(`read json file "nums.json" as List<Int>`) are also supported natively.
+Schema mismatches, missing files, and out-of-range integers return `nothing`
+instead of crashing.
 
 ---
 
-## 11. Sort and filter a list — native
+## 11. Sort and filter a list
 
 ```meme
 define xs: List<Int> as [3, 1, 2]
@@ -191,16 +177,15 @@ for each n in xs:
     print n
 ```
 
-`sort ... ascending` / `descending` and `filter ... where ...` mutate the list
-in place. To keep the original list intact, copy it first (`define ys: List<Int> as xs`)
-and sort the copy (`sort ys ascending`).
+`sort` and `filter` mutate in place. To keep the original intact, copy first
+(`define ys: List<Int> as xs`) and sort the copy.
 
 ---
 
-## 12. Match on a status code — native
+## 12. Match on a status code
 
-<!-- meme:fragment -->
 ```meme
+define status_code: Int as 200
 match status_code:
     when 200:
         print "Success"
@@ -212,10 +197,7 @@ match status_code:
 
 ---
 
-## 13. Run an external command safely (pdftotext / exiftool) — native
-
-Pass an explicit `List<String>` argv array to `run command` — Memelang invokes
-the binary directly without a shell, eliminating shell injection:
+## 13. Run an external command safely (argv list, zero shell)
 
 <!-- meme:check-only -->
 ```meme
@@ -233,17 +215,13 @@ if res.exit_code != 0:
 print res.stdout
 ```
 
-The same pattern works for `exiftool`, `git`, `rg`, or any CLI utility returning
-text on stdout. Always check `is nothing` first to handle missing binaries or
-permission errors cleanly.
+Passing a `List<String>` argv array invokes the binary directly without a
+shell, eliminating shell injection. Always handle `is nothing` for missing
+binaries or permission errors.
 
 ---
 
-## 14. Interactive shell / REPL loop — native
-
-Combine `current directory`, `read line or else nothing` (to exit cleanly on EOF),
-`try change directory`, `set environment variable`, and `run interactive` (which
-inherits stdin/stdout/stderr):
+## 14. Interactive shell / REPL loop
 
 ```meme
 while true:
@@ -274,11 +252,7 @@ while true:
 
 ---
 
-## 15. ANSI colors & inline progress with non-newline output
-
-Combine `is terminal`, `print without newline`, `character of 27` (ASCII `ESC`),
-and `sleep <ms> milliseconds` to render clean ANSI colors on interactive TTYs
-while keeping piped stdout plain:
+## 15. ANSI colors & inline progress
 
 ```meme
 define tty: Bool as is terminal
@@ -301,10 +275,6 @@ print ""
 
 ## 16. Raw-TTY key input loop (TUI starter)
 
-Use `enter raw mode`, `terminal size`, `read key within <ms> milliseconds`,
-and `exit raw mode` to build a non-blocking terminal event loop. Raw mode
-automatically restores the terminal on exit, `fail with`, or runtime errors:
-
 ```meme
 if not (is terminal):
     print "not a terminal"
@@ -326,8 +296,21 @@ while true:
 exit raw mode
 ```
 
+Raw mode restores the terminal automatically on normal exit, `exit with code`,
+`fail with`, assertions, and runtime errors.
+
 ---
 
-All recipes use Canonical Structured English supported across the native compiler
-and all six Python toolchain targets. Copy, adapt, and combine them to build
-richer applications.
+## 17. Math & deterministic formatting (Wave S3A)
+
+```meme
+define dx: Float as 3.0
+define dy: Float as 4.0
+define dist: Float as hypot(dx, dy)
+define angle_deg: Float as atan2(dy, dx) * 180.0 / math pi
+define pct: Int as clamp(round(dist * 20.0), 0, 100)
+
+print "distance:", format dist with 2 decimals
+print "angle:", format angle_deg with 1 decimals
+print "clamped pct:", pct
+```

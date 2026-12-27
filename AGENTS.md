@@ -24,8 +24,9 @@ A self-hosted Memelang monorepo (reorganized in `v0.8.1`):
 - `legacy/python-workshop/` — quarantined Python reference compiler (`src/memelang/`, `pyproject.toml`, `uv.lock`, `scripts/run_corpus.py`, `tests/`), slated for retirement at `v1.0.0`.
 - `docs/` — public & engineering documentation, `docs/roadmap.md`, `docs/SHOWCASE.md` (detached demo apps & archived bootstrap rungs).
 
-Key docs: `docs/WRITING_GUIDE.md` (the language surface — read before
-writing any `.meme` code or agent brief), `docs/roadmap.md`, `docs/SHOWCASE.md`,
+Key docs: `docs/language-reference.md`, `docs/standard-library.md`,
+`docs/architecture.md`, `docs/RELEASING.md`, `docs/roadmap.md`,
+`docs/SHOWCASE.md` (`docs/WRITING_GUIDE.md` is now a redirect index),
 `docs/superpowers/specs/` + `docs/superpowers/plans/` (approved designs,
 hardening catalog).
 

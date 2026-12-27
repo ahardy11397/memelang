@@ -30,8 +30,8 @@ The shipped toolchain is **fully native**: the compiler itself is written in Mem
   releases — the published toolchain is native-only):
   ```bash
   git clone https://github.com/ahardy11397/memelang.git
-  cd memelang && uv sync
-  uv run meme --help
+  cd memelang && uv sync --project legacy/python-workshop
+  uv run --project legacy/python-workshop meme --help
   ```
   (Not on PyPI: PyPI rejects `memelang` as too similar to the existing
   `meme-lang` project, and `meme` is taken.)
@@ -86,7 +86,25 @@ Run it, build it, ship it:
 ./fizzbuzz                          # a real native binary — no runtime beyond libc
 ```
 
-A program with records, modules, JSON, and file I/O — see the [Tutorial](docs/TUTORIAL.md) for the full walkthrough.
+A program with records, modules, JSON, and file I/O — see the [Quick Start & Tutorial](docs/quick-start.md) for the full walkthrough.
+
+---
+
+## Documentation
+
+| Guide | Description |
+|---|---|
+| [Quick Start](docs/quick-start.md) | Install, Hello World, FizzBuzz, and your first multi-file app |
+| [Language Tour](docs/language-tour.md) | Guided walkthrough of Canonical Structured English |
+| [Language Reference](docs/language-reference.md) | Grammar, types, operators, static rules, modules, and Quick Rules Card |
+| [Standard Library](docs/standard-library.md) | Builtins for strings, collections, math, files, JSON, CLI, subprocesses, and terminals |
+| [Toolchain Guide](docs/toolchain.md) | `memelang`, `memelang-compiler`, `memesh`, `meme-tui`, and `meme-tools` |
+| [Cookbook](docs/cookbook.md) | 17 ready-to-copy verified native recipes |
+| [Architecture](docs/architecture.md) | Self-hosted monorepo layout, fixed-point bootstrap, and C11 runtime |
+| [Security Model](docs/security.md) | Bounds caps, `O_NOFOLLOW` atomic I/O, symlink refusal, and supply-chain gates |
+| [Contributing](docs/contributing.md) | Building, verification suites, invariants, and 3-gate reviews |
+| [Releasing](docs/RELEASING.md) | Asset contract, 10 release gates, CI/CD, and `memelang-site` sync |
+| [Showcase](docs/SHOWCASE.md) | Detached standalone demo apps and archived bootstrap rungs |
 
 ---
 
@@ -100,26 +118,26 @@ The native toolchain covers the **core language**, and the docs are honest about
 - **Control flow:** `if` / `else if` / `else`, `match` / `when` / `otherwise`, `while`, `for i from a to b`, `for each x in ...` (with optional 0-based index forms), `break`, `continue`
 - **Values & operators:** `Int` / `Float` / `Bool` / `String` arithmetic and comparisons (`+ - * / %`, unary `-`), string concatenation
 - **Lists:** literals, bounds-checked indexing (`Error: list index out of range`, exit 1), copy-on-write refcounted value semantics, 2D lists (`List<List<T>>`), `add` / `append` to a list, `remove last item from`, `length of`, `sort <list> ascending` / `descending`, `filter <list> where ...`, sorted iteration
-- **Sets & Maps:** `empty Set<T>` + `add` + `remove <item> from set` + `contains` + deterministic sorted iteration; `Map<K, V>` literals, indexing, assignment, `contains`, sorted key iteration, and map-aware JSON
+- **Sets & Maps:** set literals (`{5, 1, 5}`), `empty Set<T>` + `add` + `remove <item> from set` + `contains` + deterministic sorted iteration; `Map<K, V>` literals, indexing, assignment, `contains`, sorted key iteration, and map-aware JSON
+- **Values & operators:** `Int` / `Float` / `Bool` / `String` arithmetic and comparisons (`+ - * / // %`, unary `-`), string concatenation; explicit `//` integer division (rejects `Float` statically)
 - **Records:** user-defined typed records (including nested and self-referential `Optional<Record>` ones), constructors, field access and mutation, records as function parameters and returns
 - **Optional values:** `nothing` / `optional <expr>` / `is nothing` / `value of x` / `value of x or else <default>`, `Optional` function returns
 - **Strings & characters:** `length of string`, `char at`, `slice`, `split`, `join`, `index of`, `contains`, `starts with`, `ends with`, `upper`, `lower`, `replace`, `trim`, `text of` (`Int` → `String`), `integer value of` (+ `or else`, `String` → `Int`), `is letter`, `is digit`, `is upper`, `is lower`, `number of`, `character of`
-- **I/O & process control:** `print`, `print error` (stderr), `read <Type> with prompt "..."` and EOF-aware `read line or else ...` for stdin, `argument count` / `argument N` (argv), `run command` / `ProcessResult` / `run interactive`, `current directory`, `change directory`, `try change directory`, `environment variable`, `set environment variable`, `current epoch seconds`, `exit with code N`, `fail with`, `assert`
+- **I/O, process & terminal control:** `print`, `print error` (stderr), `print without newline`, `read <Type> with prompt "..."` and EOF-aware `read line or else ...` for stdin, `argument count` / `argument N` (argv), `run command` / `ProcessResult` / `run interactive`, `current directory`, `change directory`, `try change directory`, `environment variable`, `set environment variable`, `current epoch seconds`, `enter raw mode`, `exit raw mode`, `is terminal`, `terminal size` / `TerminalSize`, `read key` / `read key within <ms> milliseconds`, `sleep <ms> milliseconds`, `exit with code N`, `fail with`, `assert`
 - **Files & JSON:** `write file`, `append ... to file`, `read string from file` (including `or else nothing` fallbacks), `read lines from file`, `file exists`, `delete file`, `copy` / `move` / `rename file`, `create directory`, `list files in`, `write <record|list-of-records> as json`, `read json record <T> from file ... or else nothing`, `read json records <T> ...`, `read json file ... as List<T>` (writes use atomic temp files with `O_NOFOLLOW` refusing symlink destinations; JSON integer parsing enforces finite 64-bit bounds)
-- **Math & hashing:** `float of` (`Int` → `Float`), `format <float> with N decimals` (deterministic half-away-from-zero), `sha256 of <text>`
+- **Math & hashing (Wave S3A):** `float of`, `int of`, `math pi`, `abs`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `sqrt`, `exp`, `log`, `tanh`, `sin`, `cos`, `pow`, `atan2`, `hypot`, `format <float> with N decimals` (deterministic half-away-from-zero), `sha256 of <text>`
 - **Functions:** typed parameters and returns (including keyword-named functions), `call <fn>(...)`, forward references and mutual recursion
-- **Modules:** `use <module>` for sibling and parent-relative (`use ../<module>`) files recursively (symlink segments in module paths are rejected); each module contains only functions, records, and `use` statements
+- **Modules:** `use <module>` for sibling and multi-segment parent-relative (`use ../common-lib/helpers`) files recursively (symlink segments in module paths are rejected); each module contains only functions, records, and `use` statements
 
 **Not yet native** (use the Python toolchain in the [appendix](#appendix-the-python-toolchain) for these):
 
 - **LLM dictation voice** — conversational programs (`class bank-account`, `define function ... with ...`) require the Python toolchain with an LLM provider. Native accepts **Canonical Structured English** only.
-- **Set literals** — `{5, 1, 5}` is statically refused natively (use `empty Set<T>` + `add`)
-- **Explicit integer division** — `//` operator
+- **Nested 2D list indexed assignment** — `set grid[i][j] to v` (use row-variable reassignment natively; see [Language Reference](docs/language-reference.md))
 - **Codegen beyond C** — Python/Rust/C++/Go/TypeScript backends, `meme test` test runner, `build.lock` lockfiles, ambiguity diagnostics with `--resolve`, and `meme explain` all live in the Python toolchain
 
-Out-of-range list accesses are bounds-checked natively (`Error: list index out of range`, exit 1); in the Python toolchain, negative literal indices are also rejected statically at check time.
+Out-of-range list accesses are bounds-checked natively (`Error: list index out of range`, exit 1); negative literal indices are also rejected statically at check time in both toolchains.
 
-New to the language? Start with **[docs/WRITING_GUIDE.md](docs/WRITING_GUIDE.md)** — a practical guide to writing Memelang in canonical voice. There is also a **[Tutorial](docs/TUTORIAL.md)** (build your first real app with modules, stdin, records, and file I/O) and a **[Cookbook](docs/COOKBOOK.md)** (copy-paste recipes, each tagged native-ready or Python-toolchain-only).
+New to the language? Start with **[docs/quick-start.md](docs/quick-start.md)**, explore the **[Language Tour](docs/language-tour.md)**, or browse copy-paste recipes in the **[Cookbook](docs/cookbook.md)** (full index at [docs/README.md](docs/README.md)).
 
 ---
 
@@ -156,7 +174,7 @@ program in plain English.
 [cc -O2 -lm]  →  native executable (no runtime beyond libc)
 ```
 
-Every arrow above runs through compiled Memelang — the compiler binary transpiled itself to C and compiled itself with `cc`. The full reflexive proof (self-hosted transpiler emits byte-identical C to the reference toolchain, verified on the canonical benchmark suite) is described in the [v0.4.0 release notes](#release-history) and [projects/meme-transpiler-c](projects/meme-transpiler-c).
+Every arrow above runs through compiled Memelang — the compiler binary transpiled itself to C and compiled itself with `cc`. The full reflexive proof (self-hosted transpiler emits byte-identical C across Stage 0 → 1 → 2) is documented in [docs/architecture.md](docs/architecture.md) and implemented under [`compiler/`](compiler/).
 
 ---
 
@@ -167,7 +185,7 @@ Memelang accepts two dialects:
 - **Canonical Structured English** — typed, colon-terminated blocks (`function name(param: Type) -> RetType:`). This is the voice the **native compiler accepts**, fully offline, no model required.
 - **Conversational Memelang** — looser English (`this runs in the shell`, `class bank-account`, `define function ... with ...`). Requires the **Python toolchain** with an LLM provider (local GGUF, Ollama, OpenAI-compatible server, or Gemini).
 
-You can mix them in one file when using the Python toolchain; the native compiler accepts the canonical voice only. The [writing guide](docs/WRITING_GUIDE.md) covers the full surface of both voices and marks every construct accordingly.
+You can mix them in one file when using the Python toolchain; the native compiler accepts the canonical voice only. The [Language Reference](docs/language-reference.md) documents the full native surface.
 
 ---
 
@@ -183,36 +201,29 @@ Instead of a big-bang rewrite, the compiler grew out of Python one component at 
 | 10–11 | Python-target and C-target transpilers | stdout byte-identical to the reference backends on the canonical suite |
 | 12 | **The reflexive proof** | the C transpiler transpiles its own 9 modules; the self-hosted binary emits byte-identical C; the shipped `memelang-compiler` is that binary |
 
-The end state — a compiler shippable as a single native file — is shipped as of v0.5.0-beta. See [docs/roadmap.md](docs/roadmap.md) for the full history and [projects/](projects/) for each rung's repository.
+The end state — a compiler shippable as a single native file — is shipped as of v0.5.0-beta. See [docs/roadmap.md](docs/roadmap.md) for the full history and [docs/SHOWCASE.md](docs/SHOWCASE.md) for the archived bootstrap rungs and standalone demo apps.
 
 ---
 
-## Project ecosystem (`projects/`)
+## Repository layout (`v0.8.1` monorepo)
 
-Real programs built with Memelang, each its own git repository (linked here as a submodule), each with a test suite green on all six reference targets:
+Core toolchain code lives directly in this monorepo (`compiler/` and `tools/`), while the 12 standalone demo apps and 7 archived bootstrap rungs are indexed in [docs/SHOWCASE.md](docs/SHOWCASE.md):
 
-| Project | What it is |
+| Path | What it is |
 |---|---|
-| [projects/card-inventory](projects/card-inventory) | Trading-card inventory CLI (CSV, shell parity harness) |
-| [projects/ledger](projects/ledger) | Banking ledger: accounts, transfers, JSON persistence, statements |
-| [projects/library-system](projects/library-system) | Library management: loans, holds queues, overdue fines |
-| [projects/payroll](projects/payroll) | Payroll: marginal tax brackets, overtime, payslips |
-| [projects/flight-reservation](projects/flight-reservation) | Seat-grid reservations, best-seat search, FIFO waitlists |
-| [projects/spreadsheet-engine](projects/spreadsheet-engine) | Formula evaluation, topological re-eval, cycle detection |
-| [projects/maze-solver](projects/maze-solver) | BFS shortest path + recursive DFS on 2D grids |
-| [projects/huffman-compressor](projects/huffman-compressor) | Canonical Huffman file compression with exact round-trip |
-| [projects/markdown-to-html](projects/markdown-to-html) | Markdown parser/renderer with inline markup and escaping |
-| [projects/expense-splitter](projects/expense-splitter) | Shared expenses: equal/exact/shares splits, min-cash-flow settle |
-| [projects/project-tracker](projects/project-tracker) | DAG tasks: topo order, critical path, cycle rejection |
-| [projects/csv-analytics](projects/csv-analytics) | RFC-4180 CSV engine: joins, group-by, aggregations |
-| [projects/meme-tokenizer](projects/meme-tokenizer) ... [projects/meme-transpiler-c](projects/meme-transpiler-c) | The 9 self-hosting toolchain repos (rungs 1–12 of the ladder above) |
-| [projects/memesh](projects/memesh) | Memeshell (`memesh`): hybrid plain-English interactive shell & `.meme`/`.msh` runner |
+| [`compiler/`](compiler/) | Single shared Memelang frontend (`compiler/frontend/`), C11 backend (`compiler/backend/`), portable driver, and compiler CLI |
+| [`bootstrap/`](bootstrap/) | Committed Stage-0 C11 bootstrap seed (`bootstrap/selfhost/main.c`) |
+| [`tools/meme-tools/`](tools/meme-tools/) | Unified native source pipeline (`parse`, `emit`, `check`, `hash`, `lock`) |
+| [`tools/memesh/`](tools/memesh/) | Memeshell hybrid interactive shell & `.meme`/`.msh` script runner |
+| [`tools/meme-tui/`](tools/meme-tui/) | Terminal IDE and live compiler inspector TUI |
+| [`corpus/`](corpus/) | Unified locked example corpus (`hello.meme`, `fizzbuzz.meme`, `advanced/`, `cs101/`–`cs106/`) |
+| [`legacy/python-workshop/`](legacy/python-workshop/) | Quarantined Python reference compiler (slated for `v1.0.0` retirement) |
 
 ---
 
 ## The examples corpus
 
-The `examples/` tree is the language's living idiom bank: **544 `.meme` programs**, including a 491-script six-course stress corpus (`examples/cs101..cs106`: conditionals, I/O & math, lists, loops, classes, files & JSON, recursion, search & sort, stacks & queues, maps, trees, graphs, text parsing, validation, and small libraries) and 32 advanced module examples (`examples/advanced/`). These also serve as few-shot demonstrations for the LLM dictation layer in the Python toolchain.
+The [`corpus/`](corpus/) tree is the language's living idiom bank: locked `.meme` programs spanning basics (`hello.meme`, `fizzbuzz.meme`), a six-course stress corpus (`corpus/cs101..cs106`), and 40+ advanced examples (`corpus/advanced/`).
 
 ---
 
@@ -329,7 +340,7 @@ uv run python scripts/run_corpus.py --all-targets # release gate: 230 locked pro
 2. **`src/` language axis** — the typed IR (`src/memelang/ir/`), verifier (`src/memelang/analyzer/`), and codegen backends (`src/memelang/codegen/`) define the core primitives and the six target languages.
 3. **Compiler LLM axis** — every frontend implements the same `LLMProvider` protocol and emits JSON-schema-constrained `SynthesisResult`, so a stronger model can be dropped in without touching the verifier, lockfile, or any backend.
 
-Learn the language: start at [docs/WRITING_GUIDE.md](docs/WRITING_GUIDE.md). Report issues: [github.com/ahardy11397/meme-transpiler-c/issues](https://github.com/ahardy11397/meme-transpiler-c/issues).
+Learn the language: start at [docs/quick-start.md](docs/quick-start.md) (index: [docs/README.md](docs/README.md)). Report issues: [github.com/ahardy11397/memelang/issues](https://github.com/ahardy11397/memelang/issues).
 
 ### License
 

@@ -9,8 +9,10 @@ CC="${MEMELANG_CC:-${CC:-cc}}"
 CFLAGS_RAW="${MEMELANG_CFLAGS:--std=c11 -O2}"
 LDFLAGS_RAW="${MEMELANG_LDFLAGS:--lm}"
 
+set -f
 read -r -a CFLAGS <<< "$CFLAGS_RAW"
 read -r -a LDFLAGS <<< "$LDFLAGS_RAW"
+set +f
 
 hash_file() {
     if command -v sha256sum >/dev/null 2>&1; then

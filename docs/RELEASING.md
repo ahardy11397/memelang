@@ -48,7 +48,7 @@ Every release tag **must** pass all gates below before publishing:
 | 1 | 4-platform native CI build green (`linux-x86_64`, `linux-aarch64`, `macos-arm64`, `macos-x86_64`) | `.github/workflows/ci.yml` (`native-matrix`) & `release.yml` (`build`) | Yes |
 | 2 | Stage 0 → Stage 1 → Stage 2 byte-identical reflexive fixed point (`seed == stage1 == stage2`) | `./scripts/build.sh` | Yes |
 | 3 | ASan + UBSan clean over representative corpus programs and self-hosted tools | `./scripts/run_sanitizers.sh` | Yes |
-| 4 | Automated compile/run verification of every fenced ```` ```meme ```` snippet in `docs/*.md` | `python3 ./scripts/verify_doc_snippets.py` | Yes |
+| 4 | Automated compile/run verification of every fenced ```` ```meme ```` snippet in `docs/*.md` + site bundle export & relative link check | `python3 ./scripts/verify_doc_snippets.py` & `python3 ./scripts/export_site_bundle.py --check` | Yes |
 | 5 | Clean repo root (zero stray `*.json`, `*.log`, `*.txt`, `build.lock`) & single shared frontend invariant | `./scripts/check_release_gates.sh` | Yes |
 | 6 | Version-stamp sync across `VERSION`, `README.md`, `tools/memesh`, `tools/meme-tui`, `legacy/python-workshop`, and release tag `v<VER>` | `./scripts/sync_version.sh --check --tag v<VER>` | Yes |
 | 7 | 3-gate independent review sign-off in order: **Code → Streamline → Security** | `AGENTS.md` Milestone Release Gate | Sign-off |
@@ -76,6 +76,56 @@ Triggered on tag push (`v*`) or `workflow_dispatch` with `tag`:
 2. **`build`** (`needs: release-gate`): builds all 4 platforms cleanly via `./scripts/build.sh` (static `-static` on Linux, native Mach-O on macOS — Darwin `_DARWIN_C_SOURCE` and `pwd -P` tempdir canonicalization are built upstream into `cgen_prelude.meme` and `compiler/driver/memelang`), strips binaries, smoke-tests all 4 tools, writes version-matched `README.txt`, and packages `memelang-v<VER>-<platform>.tar.gz` + `.sha256`.
 3. **`smoke-install`** (`needs: build`): runs `./scripts/smoke_install_tarball.sh` inside a fresh `ubuntu:24.04` container with only `gcc`, `ca-certificates`, `curl`, and `tar` installed (zero repo checkout, zero Python) to prove the published tarball works from scratch.
 4. **`release`** (`needs: [build, smoke-install]`): verifies all 4 `.sha256` files, generates `LC_ALL=C`-sorted `SHA256SUMS`, generates `memelang-v<VER>-sbom.cdx.json` + `.sha256`, emits SLSA build provenance attestations (`actions/attest-build-provenance`), creates the GitHub Release if missing, and uploads all assets with `--clobber`.
+
+### Site Sync Pipeline (`sync-site.yml`)
+
+Triggered on pushes to `main` touching `docs/**`, `VERSION`,
+`scripts/export_site_bundle.py`, or `.github/workflows/sync-site.yml`, on
+published GitHub Releases (`release: [published]`), and via `workflow_dispatch`
+(with optional `tag` input):
+
+1. Verifies version stamps via `./scripts/sync_version.sh --check` (plus
+   `--tag "$SYNC_TAG"` for release/tag syncs).
+2. On release/tag syncs, fetches the published `SHA256SUMS` file and passes it
+   to `scripts/export_site_bundle.py --sha256sums SHA256SUMS`.
+3. Exports `site-bundle/` (`docs/v<VER>/`, `docs/latest/`, `release.json`,
+   `examples.json`, `manifest.json`), validates all H1 titles, heading anchors,
+   and relative doc links, and uploads `memelang-site-bundle` (`site-bundle.tar.gz`
+   + `.sha256`).
+4. Sends a `repository_dispatch` event (`event_type: "memelang-site-sync"`) to
+   `ahardy11397/memelang-site` using `secrets.MEMELANG_SITE_TOKEN` (a
+   fine-grained PAT with `contents: write` on `ahardy11397/memelang-site`). When
+   the secret is not yet configured, the workflow emits a notice/warning and
+   exits `0` while keeping the uploaded bundle artifact.
+
+`client_payload` schema:
+
+```json
+{
+  "version": "0.8.1",
+  "tag": "v0.8.1",
+  "ref": "refs/tags/v0.8.1",
+  "sha": "<commit-sha>",
+  "event_name": "release",
+  "source_repo": "ahardy11397/memelang",
+  "workflow_run_id": "<run-id>",
+  "artifact_name": "memelang-site-bundle",
+  "bundle_sha256": "<64-hex>",
+  "release": { "...": "contents of site-bundle/release.json" }
+}
+```
+
+The receiver workflow in `ahardy11397/memelang-site`
+(`.github/workflows/sync-from-memelang.yml`) listens on
+`repository_dispatch: { types: [memelang-site-sync] }` (and manual
+`workflow_dispatch`), checks out the public `ahardy11397/memelang` repository
+at `client_payload.sha`/`tag`, fetches release `SHA256SUMS` when syncing a
+release tag, exports the bundle via `scripts/export_site_bundle.py`, applies it
+via `scripts/apply_site_bundle.py` (rendering static HTML docs, versioned
+Markdown, `public/data/*.json`, `public/install.sh`, download cards, and
+`sitemap.xml`), commits changes under `public/` to `main`, and deploys to
+Cloudflare Workers (`memelang.hardytech.us`) when `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` are configured.
 
 ---
 
@@ -119,5 +169,5 @@ The following remain outside `release.yml`:
 
 - **Homebrew tap** formula updates.
 - **AUR (`PKGBUILD`)** publishing.
-- **Website deployment** for `https://memelang.hardytech.us` (`ahardy11397/memelang-site`) — automated sync is scheduled for `v0.8.1` Batch 3.
+- **Website deployment** for `https://memelang.hardytech.us` (`ahardy11397/memelang-site`) — automated export + `repository_dispatch` are wired in `.github/workflows/sync-site.yml` (configure `secrets.MEMELANG_SITE_TOKEN` and the receiver workflow in `memelang-site` to complete end-to-end auto-deploy).
 - **macOS code signing / notarization** (browser-downloaded unsigned binaries may need `xattr -d com.apple.quarantine ...`).

@@ -1,0 +1,338 @@
+# Standard Library Reference
+
+All builtins documented here are built directly into the native Memelang
+compiler with zero external dependencies beyond libc and `libm`.
+
+---
+
+## 1. Strings & Characters
+
+```meme
+define s: String as "  Hello World  "
+define cleaned: String as trim s
+define parts: List<String> as split cleaned by " "
+define joined: String as join parts with "|"
+
+print length of string cleaned
+print char at 0 of cleaned
+print slice cleaned from 0 to 5
+print index of "World" in cleaned
+print cleaned contains "World"
+print cleaned starts with "Hello"
+print cleaned ends with "world"        # case-insensitive
+print upper cleaned, lower cleaned
+print replace "World" with "Memelang" in cleaned
+print joined
+```
+
+### Semantics & Edge Cases
+
+- **0-based byte indexing:** `length of string`, `char at`, `slice ... from ... to ...`,
+  and `index of` operate on 0-based byte positions.
+- **Bounds check:** `char at` out of range prints
+  `Error: string index <index> out of range` and exits `1`.
+- **Case sensitivity:** `contains` and `starts with` are case-sensitive;
+  `ends with` is case-insensitive (convenient for file-extension checks).
+- **`replace <old> with <new> in <target>`:** replaces all non-overlapping
+  occurrences; empty `<old>` returns `<target>` unchanged.
+- **`trim`:** strips leading and trailing ASCII whitespace (`' '`, `'\t'`,
+  `'\n'`, `'\r'`, `'\v'`, `'\f'`).
+- **`split <target> by <sep>`:** empty literal separators are rejected
+  statically; dynamic empty separators print `Error: empty separator in split`
+  and exit `1`.
+- **`join <items> with <sep>`:** joins `List<String>` with `<sep>`.
+- **`index of <sub> in <target>`:** returns 0-based first match index, or `-1`.
+
+### Conversions & ASCII Character Predicates
+
+```meme
+define n: Int as integer value of "42"
+define safe_n: Int as integer value of "oops" or else -1
+define txt: String as text of n
+define code: Int as number of "A"
+define ch: String as character of 65
+
+print n, safe_n, txt, code, ch
+print is letter "Z", is digit "7", is upper "A", is lower "z"
+```
+
+- `integer value of <s>` trims ASCII whitespace and parses signed 64-bit
+  decimal; invalid text exits `1` with `Error parsing integer: <original>`.
+  Adding `or else <default>` evaluates `<default>` lazily on failure.
+- `is letter`, `is digit`, `is upper`, `is lower` use ASCII-only byte
+  semantics and return `false` for strings whose length is not `1`.
+
+---
+
+## 2. Collections
+
+```meme
+define xs: List<Int> as [3, 1, 2]
+add 4 to xs
+append 5 to xs
+remove last item from xs
+remove item 0 from xs
+sort xs ascending
+filter xs where item >= 2
+print "len:", length of xs, "first:", xs[0]
+
+define s: Set<String> as {"banana", "apple", "apple"}
+add "cherry" to set s
+remove "banana" from set s
+print "set:", length of s, s contains "apple"
+
+define m: Map<String, Int> as {"a": 1, "b": 2}
+set m["c"] to 3
+print "map:", m has key "a", m["missing"] default 0
+```
+
+- `sort <list> ascending` / `descending` and `filter <list> where ...` mutate
+  in place. To keep the original, assign a copy first (`define ys: List<Int> as xs`).
+- `remove <value> from set <set>` is a no-op if absent.
+- `Set<T>` and `Map<K, V>` always iterate in deterministic sorted order.
+
+---
+
+## 3. Math & Hashing
+
+All 18 math builtins (Wave S3A) plus `float of`, `format`, and `sha256 of` are
+native:
+
+```meme
+define pi_val: Float as math pi
+define f_from_i: Float as float of 42
+define i_from_f: Int as int of 3.9
+define clamped: Int as clamp(25, 0, 10)
+define rounded: Int as round(2.5)          # half away from zero -> 3
+define root: Float as sqrt(2.0)
+define hyp: Float as hypot(3.0, 4.0)
+define digest: String as sha256 of "hello"
+
+print format pi_val with 4 decimals
+print f_from_i, i_from_f, clamped, rounded
+print format root with 4 decimals, format hyp with 1 decimals
+print abs(-7), min(3, 9), max(3, 9), floor(3.9), ceil(3.1)
+print format sin(0.0) with 1 decimals, format cos(0.0) with 1 decimals
+print format pow(2.0, 8.0) with 1 decimals, format exp(0.0) with 1 decimals
+print format log(1.0) with 1 decimals, format tanh(0.0) with 1 decimals
+print format atan2(1.0, 1.0) with 4 decimals
+print digest
+```
+
+- **Conversion & constant:** `float of <Int>` → `Float`, `int of <Float>` →
+  `Int` (truncates toward zero), `math pi` → `Float`.
+- **Polymorphic (`Int` or `Float`, exact type match across args):**
+  `abs(x)`, `min(a, b)`, `max(a, b)`, `clamp(x, lo, hi)`.
+- **Rounding (`Float` → `Int`):** `floor(x)`, `ceil(x)`, `round(x)` (half away
+  from zero: `round(2.5) == 3`, `round(-2.5) == -3`).
+- **Transcendentals (`Float` → `Float`):** `sqrt(x)`, `exp(x)`, `log(x)`,
+  `tanh(x)`, `sin(x)`, `cos(x)`, `pow(base, exp)`, `atan2(y, x)`, `hypot(a, b)`.
+- **Domain/range guards (exit 1):** non-finite/out-of-`Int`-range values in
+  `int of`/`floor`/`ceil`/`round`, `abs(INT64_MIN)`, `lo > hi` or NaN bounds in
+  `clamp`, `sqrt(x < 0)`, `log(x <= 0)`, invalid/non-finite `pow`, non-finite
+  `exp`, and non-finite `hypot`.
+- **`format <Float> with <N> decimals`:** deterministic half-away-from-zero
+  rounding.
+- **`sha256 of <String>`:** 64-character lowercase hex digest of UTF-8 bytes.
+
+---
+
+## 4. Files & Filesystem
+
+```meme
+define path: String as "demo_notes.txt"
+write file path with "line1\n"
+append "line2\n" to file path
+
+if file exists path:
+    define text: String as read string from file path
+    define lines: List<String> as read lines from file path
+    print length of string text, length of lines
+
+define missing: Optional<String> as read string from file "nope.txt" or else nothing
+define missing_lines: Optional<List<String>> as read lines from file "nope.txt" or else nothing
+print missing is nothing, missing_lines is nothing
+delete file path
+```
+
+All write/copy/move/rename/append operations use atomic temp files with
+`O_NOFOLLOW`, refusing symlink destinations.
+
+| Operation | Signature / Behavior |
+|---|---|
+| `file exists <path>` | Returns `Bool`; never fails |
+| `write file <path> with <content>` | Overwrites atomically (`O_NOFOLLOW`) |
+| `append <content> to file <path>` | Appends atomically (`O_NOFOLLOW`) |
+| `read string from file <path>` | Reads UTF-8 text; exits `1` if missing unless `or else nothing` / `or else <default>` |
+| `read lines from file <path>` | Splits on `\n` (trailing `\r` kept on CRLF); supports `or else nothing` |
+| `copy file <src> to <dst>` | Copies to existing parent dir; exits `1` on missing source |
+| `move file <src> to <dst>` | Moves across directories, overwriting destination |
+| `rename file <path> to <name>` | Renames within same directory (`<name>` must have no `/` or `\`) |
+| `delete file <path>` | Deletes file; exits `1` if missing |
+| `create directory <path>` | Recursive, idempotent (`mkdir -p`) |
+| `list files in <path>` | Sorted `List<String>` of entry names |
+
+---
+
+## 5. Typed JSON
+
+```meme
+record Service:
+    host: String
+    port: Int
+
+define svc: Service as Service(host="localhost", port=8080)
+write svc as json to file "service.json"
+define loaded: Optional<Service> as read json record Service from file "service.json" or else nothing
+if loaded is not nothing:
+    define s: Service as value of loaded
+    print s.host, s.port
+
+define list_out: List<Service> as [svc]
+write list_out as json to file "services.json"
+define loaded_list: Optional<List<Service>> as read json records Service from file "services.json" or else nothing
+if loaded_list is not nothing:
+    print length of (value of loaded_list)
+
+write file "nums.json" with "[1, 2, 3]"
+define nums: List<Int> as read json file "nums.json" as List<Int>
+print length of nums
+```
+
+- Missing files, invalid JSON, schema mismatches, and out-of-range integers
+  safely return `nothing` for `read json record` / `read json records` and
+  `read json file ... as List<T> or else nothing`.
+- Supports primitives, collections, nested records, optional records, and
+  recursive records (`parent: Optional<Node>`).
+- JSON integer parsing enforces finite 64-bit signed integer bounds.
+
+---
+
+## 6. CLI Arguments, Clock & Environment
+
+```meme
+define argc: Int as argument count
+define prog: String as argument 0
+define now: Int as current epoch seconds
+assert now > 1700000000
+
+set environment variable "MEME_DOC_DEMO" to "ok"
+define val: Optional<String> as environment variable "MEME_DOC_DEMO"
+print argc >= 1, length of string prog > 0, value of val or else "missing"
+```
+
+- `argument count` includes the program name at index `0`; user arguments are
+  1-based (`argument 1`, `argument 2`, …). Out-of-range prints
+  `Error: argument index <n> out of range` and exits `1`.
+- `current epoch seconds` returns POSIX UTC epoch seconds (`Int`).
+- `environment variable <name>` returns `Optional<String>`.
+- `set environment variable <name> to <value>` rejects empty names or `'='`
+  with exit `1`. Avoid embedded NUL bytes in environment values (C strings are
+  NUL-terminated).
+- `read line or else nothing` / `read line or else <default>` reads one line
+  from stdin without over-buffering ahead of `run interactive`; blank lines
+  return `optional ""` / `""`, while EOF returns `nothing` or evaluates
+  `<default>`.
+
+---
+
+## 7. Subprocess & Process Control (Wave S1)
+
+Built-in record `ProcessResult` is always available with fields
+`exit_code: Int`, `stdout: String`, `stderr: String`.
+
+```meme
+define res_opt: Optional<ProcessResult> as run command ["printf", "%s", "ok"]
+if res_opt is not nothing:
+    define res: ProcessResult as value of res_opt
+    print res.exit_code, res.stdout, res.stderr
+
+define rc_opt: Optional<Int> as run interactive ["true"]
+print value of rc_opt or else -1
+
+define cwd: String as current directory
+if try change directory "/tmp":
+    change directory cwd
+print length of string cwd > 0
+```
+
+- **`run command <argv>`** (`List<String>` → `Optional<ProcessResult>`):
+  invokes `argv[0]` directly via `execvp` with **no shell** and child stdin
+  redirected to `/dev/null`. Returns `nothing` on empty `argv`, empty `argv[0]`,
+  interior NUL bytes, or spawn failure. Signal terminations normalize to
+  `128 + signal`.
+- **`run interactive <argv>`** (`List<String>` → `Optional<Int>`): inherits
+  parent stdin/stdout/stderr; returns `nothing` if unspawnable.
+- **`current directory`:** returns OS working directory (`getcwd`), or exits `1`.
+- **`change directory <path>`:** trims `<path>`, calls `chdir`, exits `1` on
+  failure.
+- **`try change directory <path>`:** trims `<path>`, returns `Bool` without
+  exiting.
+
+---
+
+## 8. Terminal Control, Key Input & Timing (Wave S2)
+
+Built-in record `TerminalSize` is always available with fields `rows: Int`,
+`cols: Int`.
+
+```meme
+define tty: Bool as is terminal
+define sz: TerminalSize as terminal size or else TerminalSize(rows=24, cols=80)
+print tty, sz.rows, sz.cols
+
+enter raw mode
+print without newline "progress:", 1, "/", 2
+print ""
+sleep 10 milliseconds
+define key: String as read key within 10 milliseconds or else "none"
+print "key:", key
+exit raw mode
+```
+
+- **`enter raw mode` / `exit raw mode`:** safe idempotent no-ops when stdin is
+  not a TTY. Saves and restores POSIX `termios` (leaving `c_oflag` intact so
+  `OPOST`/`ONLCR` prevent staircased output) and registers an `atexit` hook so
+  normal exit, `exit with code`, `fail with`, assertions, and runtime errors
+  restore the terminal automatically. (Uncatchable `SIGKILL` or external
+  `SIGTERM`/`SIGHUP` cannot run exit hooks.)
+- **`is terminal`:** `true` iff both stdin and stdout are interactive TTYs.
+- **`terminal size`:** queries `TIOCGWINSZ` on stdout then stdin; returns
+  `Optional<TerminalSize>`.
+- **`read key` / `read key within <ms> milliseconds`:** reads one decoded key
+  from unbuffered stdin using a monotonic `EINTR`-safe deadline. Negative
+  timeouts clamp to `0`. After `ESC` (`0x1b`), waits up to `25 ms` per
+  follow-up byte and caps CSI/SS3 sequences at **16 bytes**.
+- **`print without newline <e1>, ...`:** formats identically to `print`, omits
+  trailing `\n`, and flushes stdout immediately. Combine with `character of 27`
+  for ANSI escape sequences.
+- **`sleep <ms> milliseconds`:** `<= 0` is a no-op; positive durations retry
+  on `EINTR`.
+
+### Canonical Key Names
+
+| Input Bytes | Returned String |
+|---|---|
+| `0x0d` (`\r`), `0x0a` (`\n`) | `"enter"` |
+| `0x09` (`\t`) | `"tab"` |
+| `0x7f`, `0x08` (`\b`) | `"backspace"` |
+| `0x00` | `"ctrl+space"` |
+| `0x01..0x1a` (excluding above) | `"ctrl+a"` .. `"ctrl+z"` |
+| `0x1b` alone (25 ms timeout) | `"escape"` |
+| `ESC [ A/B/C/D` or `ESC O A/B/C/D` | `"up"`, `"down"`, `"right"`, `"left"` |
+| `ESC [ H/F`, `ESC O H/F`, `ESC [ 1/4/7/8 ~` | `"home"`, `"end"` |
+| `ESC [ 2/3/5/6 ~` | `"insert"`, `"delete"`, `"page_up"`, `"page_down"` |
+| `ESC [ Z` | `"shift+tab"` |
+| `ESC O P..S`, `ESC [ 11..12 ~`, `ESC [ 15/17/18/19/20/21/23/24 ~` | `"f1"` .. `"f12"` |
+| `ESC` + printable ASCII `0x20..0x7e` | `"alt+<ch>"` |
+| Printable ASCII `0x20..0x7e` | 1-char string |
+| Valid UTF-8 sequence | decoded UTF-8 character |
+| Invalid / truncated / >16-byte CSI | `"unknown"` |
+
+### Disambiguation Notes
+
+- `enter` and `sleep` remain valid variable/function names.
+- `exit raw mode` matches before `exit with code <expr>`.
+- `is terminal` matches before `is digit` / `is upper` / `is lower` / `is letter`.
+- `read key within <ms> milliseconds` scans for `milliseconds` at paren/bracket
+  depth `0`.

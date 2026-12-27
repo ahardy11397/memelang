@@ -128,7 +128,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pipx install uv==0.12.23
+          pipx install uv==0.14.0
           uv sync --frozen --project legacy/python-workshop
 
       - name: Build native toolchain

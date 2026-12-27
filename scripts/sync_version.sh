@@ -95,6 +95,21 @@ def specs(ver: str) -> list[tuple[str, str, str]]:
             r'(verified against the shipped v)[0-9A-Za-z._-]+( binary\.)',
             rf"\g<1>{ver}\g<2>",
         ),
+        (
+            "docs/quick-start.md",
+            r'(toolchain \(`v)[0-9A-Za-z._-]+(`\))',
+            rf"\g<1>{ver}\g<2>",
+        ),
+        (
+            "docs/quick-start.md",
+            r'(releases/download/v)[^/]+(/memelang-v)[0-9A-Za-z._-]+(-linux-x86_64\.tar\.gz)',
+            rf"\g<1>{ver}\g<2>{ver}\g<3>",
+        ),
+        (
+            "docs/quick-start.md",
+            r'(tar xzf memelang-v)[0-9A-Za-z._-]+(-linux-x86_64\.tar\.gz)',
+            rf"\g<1>{ver}\g<2>",
+        ),
     ]
 
 
@@ -132,6 +147,9 @@ def check_mode(expected_tag: str | None) -> int:
         ("README.md", f"tar xzf memelang-v{ver}-linux-x86_64.tar.gz"),
         ("README.md", f"The **v{ver}** release ships tarballs"),
         ("README.md", f"verified against the shipped v{ver} binary."),
+        ("docs/quick-start.md", f"toolchain (`v{ver}`)"),
+        ("docs/quick-start.md", f"releases/download/v{ver}/memelang-v{ver}-linux-x86_64.tar.gz"),
+        ("docs/quick-start.md", f"tar xzf memelang-v{ver}-linux-x86_64.tar.gz"),
     ]
     for rel, needle in checks:
         path = ROOT / rel
