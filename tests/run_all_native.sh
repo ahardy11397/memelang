@@ -40,6 +40,11 @@ trap 'rm -rf "$TMP_TOOLS"' EXIT
 "$TOOLS_BIN" check corpus/hello.meme
 "$TOOLS_BIN" parse corpus/hello.meme | grep -Fq 'print'
 "$TOOLS_BIN" emit corpus/hello.meme | grep -Fq 'print "Hello, World!"'
+"$TOOLS_BIN" emit corpus/advanced/545_math_builtins.meme | grep -Fq 'math pi'
+"$TOOLS_BIN" emit corpus/advanced/545_math_builtins.meme | grep -Fq 'int of 3.9'
+"$TOOLS_BIN" emit corpus/advanced/545_math_builtins.meme | grep -Fq 'int of -3.9'
+grep -v '^$' corpus/advanced/545_math_builtins.meme > "$TMP_TOOLS/545_canonical.meme"
+"$ROOT_DIR/build/bin/meme-tui" --inspect "$TMP_TOOLS/545_canonical.meme" | grep -Fq 'CANONICAL: MATCH'
 cp corpus/hello.meme "$TMP_TOOLS/hello.meme"
 "$TOOLS_BIN" lock "$TMP_TOOLS/hello.meme"
 test -f "$TMP_TOOLS/hello.meme.lock"

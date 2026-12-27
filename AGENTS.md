@@ -123,13 +123,9 @@ heuristic provider (zero-LLM); `meme compile` / `meme run` default to auto
    relitigate mid-run otherwise.
 2. One engine per repo, never two agents in one repo. Verify yourself
    (rule 4), then commit and delete the brief.
-3. Submodule (demo-program) work: see `projects/<name>/AGENTS.md` and the
-   template in `templates/submodule-AGENTS.md`. Retrofit waves: name the
-   exact workaround each repo used, require byte-identical before/after
-   demo diffs (errors may move streams), delete test symlinks, re-verify
-   all six targets.
-4. Pointer bumps: `cd projects/<name> && git fetch && git checkout -q
-   origin/master`, then `git add projects/` + commit in the umbrella.
+3. Former submodules: the 23 submodules were detached in `v0.8.1`. Core
+   toolchain code now lives in `compiler/` and `tools/`; standalone demo apps
+   and archived bootstrap rungs are indexed in `docs/SHOWCASE.md`.
 
 ## Commit + push conventions
 

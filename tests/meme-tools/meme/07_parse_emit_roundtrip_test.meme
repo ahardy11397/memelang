@@ -44,6 +44,7 @@ test real_examples_invariant_test:
     call verify_file_path_invariant(get_repo_path("corpus/advanced/538_recursive_optional.meme"))
     call verify_file_path_invariant(get_repo_path("corpus/advanced/539_json_record_collections.meme"))
     call verify_file_path_invariant(get_repo_path("corpus/advanced/541_sha256.meme"))
+    call verify_file_path_invariant(get_repo_path("corpus/advanced/545_math_builtins.meme"))
 
 test canonical_layout_no_blank_lines_test:
     # Canonical form is the plain "\n".join of statement lines, matching the

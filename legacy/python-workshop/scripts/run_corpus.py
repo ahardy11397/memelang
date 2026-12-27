@@ -344,8 +344,6 @@ def evaluate_script(
             run_cwd.mkdir(parents=True, exist_ok=True)
             stdin_text = spec.stdin
             # Copy referenced fixture files (no symlinks — O_NOFOLLOW rejects them)
-            if "524_build" in spec.path:
-                (run_cwd / "examples" / "524_build").mkdir(parents=True, exist_ok=True)
             if "numbers.json" in stdin_text:
                 src_num = repo_root / "corpus" / "numbers.json"
                 if src_num.is_file():
@@ -531,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
         "--manifest",
         type=Path,
         default=None,
-        help="Path to manifest.json (default: tests/corpus/manifest.json)",
+        help="Path to manifest.json (default: corpus/manifests/manifest.json)",
     )
     parser.add_argument(
         "--report",

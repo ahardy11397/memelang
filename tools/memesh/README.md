@@ -3,8 +3,8 @@
 `memesh` (`v0.7.0-beta`) is a single-binary, zero-Python, zero-`cc`-at-runtime
 hybrid interactive shell and Memelang script runner written in 100% Memelang.
 
-It vendors the deterministic Memelang frontend (`ast`, `keywords`, `lexer`,
-`expr`, `stmt`, `checker`) from `projects/meme-transpiler-c/`, executes
+It imports the shared deterministic Memelang frontend (`ast`, `keywords`,
+`lexer`, `expr`, `stmt`, `checker`) from `compiler/frontend/`, executes
 Memelang scripts and statements in-process, and delegates non-builtin POSIX
 shell commands safely via `/usr/bin/env` and `/bin/sh`.
 
@@ -25,24 +25,20 @@ static and runtime diagnostics).
 
 # Build & Test
 
-Run all commands from the umbrella repository root (`/mnt/ssd/projects/meme`):
+Run all commands from the monorepo root:
 
 ```bash
-# Static check (heuristic parser and native compiler)
-uv run --no-sync meme check projects/memesh/main.meme --provider heuristic
-projects/meme-transpiler-c/dist/memelang-compiler check projects/memesh/main.meme
+# Build the toolchain (including build/bin/memesh)
+./scripts/build.sh
 
-# Build stripped static native binary (dist/memesh)
-MEMELANG_CFLAGS="-std=c11 -O2 -static" projects/meme-transpiler-c/dist/memelang build projects/memesh/main.meme -o projects/memesh/dist/memesh
-strip projects/memesh/dist/memesh
+# Static check with native compiler
+./build/bin/memelang-compiler check tools/memesh/main.meme
 
 # Run Memelang unit tests
-for t in projects/memesh/tests/meme/*.meme; do
-    uv run --no-sync meme test "$t" --provider heuristic --target c
-done
+MEMELANG_ROOT="$PWD" legacy/python-workshop/.venv/bin/meme test tests/memesh/meme/ --provider heuristic --target python
 
 # Run compiled-vs-interpreted parity & CLI/REPL security oracle
-MEMESH_BIN=/mnt/ssd/projects/meme/projects/memesh/dist/memesh bash /mnt/ssd/projects/meme/projects/memesh/tests/run_memesh_oracle.sh
+./tests/memesh/run_memesh_oracle.sh
 ```
 
 ## REPL Prefixes & Builtins
@@ -62,4 +58,4 @@ MEMESH_BIN=/mnt/ssd/projects/meme/projects/memesh/dist/memesh bash /mnt/ssd/proj
 - **Idle REPL `SIGINT`:** Memelang v0.6 has no signal-handler API; `Ctrl-C` kills an idle prompt, while foreground child commands executed via `run interactive` receive terminal signals normally.
 - **OS `unsetenv` scope:** `unset NAME` clears the variable from Memelang session state and warns when an OS environment variable of the same name remains set (no `unsetenv` primitive in v0.6).
 - **REPL cross-turn module visibility:** within a single REPL block, `use <mod>` exposes only direct module exports (matching static `check_file_ast`), while transitive helper functions/records remain loaded in session tables for runtime calls and subsequent turns.
-- **Vendored frontend recursion:** the vendored v0.6.0-beta parser/checker (`expr.meme`, `stmt.meme`, `checker.meme`) has no built-in AST depth limit on source files, whereas the runtime `Value` helpers and AST evaluator enforce a 256-level recursion bound.
+- **Shared frontend recursion:** the shared frontend (`compiler/frontend/expr.meme`, `stmt.meme`, `checker.meme`) enforces 128-level AST recursion bounds, and the runtime `Value` helpers and AST evaluator enforce a 256-level recursion bound.

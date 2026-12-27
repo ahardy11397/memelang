@@ -39,7 +39,7 @@ run_oracle_case() {
     mkdir -p "$TMP_DIR/ref" "$TMP_DIR/nat"
 
     # 1. Reference compile & build
-    "$MEME_BIN" compile "$source_file" --provider heuristic --target c -o "$TMP_DIR/ref/a.c"
+    "$MEME_BIN" compile "$source_file" --provider heuristic --target c -o "$TMP_DIR/ref/a.c" --lockfile "$TMP_DIR/oracle.lock"
     gcc -O2 "$TMP_DIR/ref/a.c" -lm -o "$TMP_DIR/ref/a"
 
     # 2. Transpiler compile & build
@@ -98,7 +98,7 @@ run_oracle_case_stdin() {
     mkdir -p "$TMP_DIR/ref" "$TMP_DIR/nat"
 
     # 1. Reference compile & build
-    "$MEME_BIN" compile "$source_file" --provider heuristic --target c -o "$TMP_DIR/ref/a.c"
+    "$MEME_BIN" compile "$source_file" --provider heuristic --target c -o "$TMP_DIR/ref/a.c" --lockfile "$TMP_DIR/oracle.lock"
     gcc -std=c11 -O2 "$TMP_DIR/ref/a.c" -lm -o "$TMP_DIR/ref/a"
 
     # 2. Transpiler compile & build
@@ -438,7 +438,7 @@ else if mode == "env_eq":
 else if mode == "env_empty":
     set environment variable "" to "val"
 EOF
-"$MEME_BIN" compile "$TMP_DIR/s1_fatal.meme" --provider heuristic --target c -o "$TMP_DIR/s1_fatal_ref.c"
+"$MEME_BIN" compile "$TMP_DIR/s1_fatal.meme" --provider heuristic --target c -o "$TMP_DIR/s1_fatal_ref.c" --lockfile "$TMP_DIR/oracle.lock"
 gcc -std=c11 -O2 "$TMP_DIR/s1_fatal_ref.c" -lm -o "$TMP_DIR/s1_fatal_ref"
 "$TRANSPILER_BIN" transpile "$TMP_DIR/s1_fatal.meme" -o "$TMP_DIR/s1_fatal_nat.c"
 gcc -std=c11 -O2 "$TMP_DIR/s1_fatal_nat.c" -lm -o "$TMP_DIR/s1_fatal_nat"
@@ -824,7 +824,7 @@ else
 fi
 
 echo -n "Running Wave S2 piped key-decoder matrix parity ... "
-"$MEME_BIN" compile "$FIXTURES_DIR/wave_s2_key_matrix.meme" --provider heuristic --target c -o "$TMP_DIR/s2_km_ref.c"
+"$MEME_BIN" compile "$FIXTURES_DIR/wave_s2_key_matrix.meme" --provider heuristic --target c -o "$TMP_DIR/s2_km_ref.c" --lockfile "$TMP_DIR/oracle.lock"
 gcc -std=c11 -O2 "$TMP_DIR/s2_km_ref.c" -lm -o "$TMP_DIR/s2_km_ref"
 "$TRANSPILER_BIN" transpile "$FIXTURES_DIR/wave_s2_key_matrix.meme" -o "$TMP_DIR/s2_km_nat.c"
 gcc -std=c11 -O2 "$TMP_DIR/s2_km_nat.c" -lm -o "$TMP_DIR/s2_km_nat"
@@ -938,7 +938,7 @@ define k4: String as read key within 200 milliseconds or else "none"
 print "keys=" + k1 + "," + k2 + "," + k3 + "," + k4
 exit raw mode
 EOF
-"$MEME_BIN" compile "$TMP_DIR/s2_pty.meme" --provider heuristic --target c -o "$TMP_DIR/s2_pty_ref.c"
+"$MEME_BIN" compile "$TMP_DIR/s2_pty.meme" --provider heuristic --target c -o "$TMP_DIR/s2_pty_ref.c" --lockfile "$TMP_DIR/oracle.lock"
 gcc -std=c11 -O2 "$TMP_DIR/s2_pty_ref.c" -lm -o "$TMP_DIR/s2_pty_ref"
 "$TRANSPILER_BIN" transpile "$TMP_DIR/s2_pty.meme" -o "$TMP_DIR/s2_pty_nat.c"
 gcc -std=c11 -O2 "$TMP_DIR/s2_pty_nat.c" -lm -o "$TMP_DIR/s2_pty_nat"

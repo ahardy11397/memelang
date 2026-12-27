@@ -2,7 +2,7 @@
   "lockfile_version": 1,
   "entries": {
     "corpus/524_build/build_demo.meme": {
-      "source_sha256": "e746a324e528956ddd39f0a32a6bc4646cf520e9a2689fa270732a83a50d5dbe",
+      "source_sha256": "b2996967454b8d4aaa3682852fdb9ce6c3610bf571e778bdf1d5c7f43cdda4f4",
       "provider": "heuristic",
       "resolutions": {},
       "pending_ambiguities": [],
@@ -13,7 +13,7 @@
           "var_type": "String",
           "value": {
             "expr_type": "literal",
-            "value": "examples/524_build/demo_output.txt",
+            "value": "demo_output.txt",
             "data_type": "String"
           },
           "source_line": 13
@@ -124,7 +124,8 @@
             "filepath": {
               "expr_type": "var_ref",
               "name": "out_file"
-            }
+            },
+            "default_val": null
           },
           "source_line": 24
         },
@@ -227,7 +228,7 @@
           "source_line": 35
         }
       ],
-      "canonical_meme": "define out_file: String as \"examples/524_build/demo_output.txt\"\ndefine before_exists: Bool as file exists out_file\nprint \"before_exists\", before_exists\ndefine arg_count: Int as argument count\ndefine has_args: Bool as arg_count >= 1\nprint \"has_args\", has_args\nwrite file out_file with \"status=ok\"\nappend \"\\nphase=3a\\n\" to file out_file\ndefine saved_text: String as read string from file out_file\nprint \"file_content:\"\nprint saved_text\ndefine after_exists: Bool as file exists out_file\nprint \"after_exists\", after_exists\ndelete file out_file\ndefine final_exists: Bool as file exists out_file\nprint \"cleaned_up\", not final_exists\nexit with code 0",
+      "canonical_meme": "define out_file: String as \"demo_output.txt\"\ndefine before_exists: Bool as file exists out_file\nprint \"before_exists\", before_exists\ndefine arg_count: Int as argument count\ndefine has_args: Bool as arg_count >= 1\nprint \"has_args\", has_args\nwrite file out_file with \"status=ok\"\nappend \"\\nphase=3a\\n\" to file out_file\ndefine saved_text: String as read string from file out_file\nprint \"file_content:\"\nprint saved_text\ndefine after_exists: Bool as file exists out_file\nprint \"after_exists\", after_exists\ndelete file out_file\ndefine final_exists: Bool as file exists out_file\nprint \"cleaned_up\", not final_exists\nexit with code 0",
       "ir": {
         "statements": [
           {
@@ -236,7 +237,7 @@
             "var_type": "String",
             "value": {
               "expr_type": "literal",
-              "value": "examples/524_build/demo_output.txt",
+              "value": "demo_output.txt",
               "data_type": "String"
             },
             "source_line": 13
@@ -347,7 +348,8 @@
               "filepath": {
                 "expr_type": "var_ref",
                 "name": "out_file"
-              }
+              },
+              "default_val": null
             },
             "source_line": 24
           },

@@ -1,5 +1,5 @@
 # Built with:
-#   uv run meme build examples/524_build/build_demo.meme -o /tmp/meme_build_probe
+#   uv run meme build corpus/524_build/build_demo.meme -o /tmp/meme_build_probe
 #
 # Run with:
 #   /tmp/meme_build_probe
@@ -10,7 +10,7 @@
 # - Deterministic native binary compilation via C11
 # - Exit-code propagation
 
-define out_file: String as "examples/524_build/demo_output.txt"
+define out_file: String as "demo_output.txt"
 define before_exists: Bool as file exists out_file
 print "before_exists", before_exists
 

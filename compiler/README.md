@@ -8,7 +8,7 @@ This project implements **Self-Hosting Step 11** of the Memelang compiler ladder
 
 ## 1. CLI Usage
 
-The transpiler provides a CLI interface implemented in [main.meme](file:///mnt/ssd/projects/meme-transpiler-c/main.meme):
+The transpiler provides a CLI interface implemented in [main.meme](main.meme):
 
 ### Transpile to C11
 ```bash
@@ -95,11 +95,11 @@ The transpiler enforces strict fail-fast validation:
      ```
      transpile: construct '<kind>' is outside the transpiler subset (line L)
      ```
-3. **Parent-Relative Module Imports**:
-   * Sibling imports (`use helper`) are supported and recursively transpiled.
-   * Parent-relative imports (e.g. `use ../other`) are outside the rung 11 scope and refused cleanly:
+3. **Invalid or Absolute Module Imports**:
+   * Sibling and parent-relative imports (`use helper`, `use ../other`) are supported and recursively transpiled.
+   * Absolute module imports (e.g. `use /outside_module`) are outside the transpiler subset and refused cleanly:
      ```
-     transpile: construct 'parent-relative use' is outside the transpiler subset (line L)
+     transpile: construct 'absolute use' is outside the transpiler subset (line L)
      ```
 
 ---
@@ -133,19 +133,20 @@ All 7 canonical programs were verified against the real compiler reference backe
 
 ## 6. Building and Running Tests
 
-### Building the Standalone Binary
+### Building the Self-Hosted Toolchain
 ```bash
-uv run --project /mnt/ssd/projects/meme meme build main.meme -o transpiler_c_bin
+./scripts/build.sh
 ```
+Builds `build/bin/memelang-compiler`, stages `build/bin/memelang`, builds `build/bin/{meme-tools,memesh,meme-tui}`, and verifies the Stage 0 → Stage 1 → Stage 2 reflexive fixed point against `bootstrap/selfhost/main.c`.
 
 ### Running Test Suites
 ```bash
-uv run --project /mnt/ssd/projects/meme meme test
+MEMELANG_ROOT="$PWD" legacy/python-workshop/.venv/bin/meme test tests/compiler/meme/ --provider heuristic --target python
 ```
-Both test suites ([01_unit_test.meme](file:///mnt/ssd/projects/meme-transpiler-c/tests/meme/01_unit_test.meme) and [02_oracle_structural_test.meme](file:///mnt/ssd/projects/meme-transpiler-c/tests/meme/02_oracle_structural_test.meme)) pass with 0 failures.
+Runs the unit and structural test suites ([01_unit_test.meme](../tests/compiler/meme/01_unit_test.meme), [02_oracle_structural_test.meme](../tests/compiler/meme/02_oracle_structural_test.meme), and Wave S2/S3A tests).
 
 ### Running the Oracle Acceptance Test Suite
 ```bash
-./tests/run_oracle_tests.sh
+./tests/compiler/run_oracle_tests.sh
 ```
-Executes the reference C compiler and the Memelang-authored C transpiler on all 7 benchmark programs, compiles the resulting C files with `gcc -O2 -lm`, executes them, and asserts byte-identical stdout and exit codes.
+Executes the reference C compiler and the Memelang-authored C transpiler across the oracle suite, compiles the resulting C files with `gcc -O2 -lm`, executes them, and asserts byte-identical stdout and exit codes.

@@ -44,17 +44,16 @@ including populated `draft_items`, `canonical_meme`, `ir` (`statements`,
    read-modify-write merging stays with the Python toolchain.
 2. **Lex & parse:** tokenizes and parses via `lexer.meme` / `stmt.meme` /
    `expr.meme` (with 128-level expression/statement recursion depth caps).
-3. **Verifier-backed acceptance (`verifier.meme`):** runs vendored
-   `check_file_ast_with_cache(tree, in_path)` (from `projects/meme-verify` /
-   `meme-transpiler-c` `checker.meme`, with depth guards) on the already-parsed
-   AST before locking, caching parsed module ASTs and source text in
-   `ModuleExports` to avoid both root and module double-read TOCTOU and double
+3. **Verifier-backed acceptance (`compiler/frontend/checker.meme`):** runs the
+   shared `check_file_ast_with_cache(tree, in_path)` (with depth guards) on the
+   already-parsed AST before locking, caching parsed module ASTs and source text
+   in `ModuleExports` to avoid both root and module double-read TOCTOU and double
    parse. Any static type error, negative literal index, symlinked module,
    cycle, or invalid `use` prints `<file>: line <L>: <message>` to stderr and
    exits `1`.
 4. **Native IR lowering (`ir_lower.meme`):** lowers the typed parse tree and
    preloaded post-order DFS module imports (`lower_source_to_lock_with_cache`)
-   to exact Pydantic JSON matching `src/memelang/ir/schema.py` (see
+   to exact Pydantic JSON matching `legacy/python-workshop/src/memelang/ir/schema.py` (see
    [docs/IR_KIND_MATRIX.md](docs/IR_KIND_MATRIX.md)). Enforces module name
    validation, import depth limit (64), root/cwd containment, and symlink
    refusal inside `load_module_postorder` as well. Any `opaque` node,
@@ -91,46 +90,39 @@ Output format per file: `<file>: <VERDICT> [detail]`
 | `NO ENTRY` | (empty) | Lockfile exists, but contains no matching entry for the file path or basename. | `1` |
 | `ERROR` | `[<reason>]` | Source file cannot be read, or lockfile JSON is malformed/unparseable. | `1` |
 
-## Vendored-Module Provenance
+## Module Layout
 
-`meme-tools` is composed from components developed across the self-hosting ladder:
+`meme-tools` imports the shared monorepo frontend from `compiler/frontend/` and adds source-pipeline modules under `tools/meme-tools/`:
 
-| Module | Source Rung | Provenance Repo | Description |
-| :--- | :--- | :--- | :--- |
-| `keywords.meme` | Step 1 | `projects/meme-tokenizer` | Core language keyword definitions and classifier. |
-| `lexer.meme` | Step 1 | `projects/meme-tokenizer` | Full Memelang tokenizer (`Token`, `tokenize`). |
-| `hasher.meme` | Step 4 | `projects/meme-lock-check` | Exact source normalization (test block sorting, CRLF/LF) and SHA-256 digest computation. |
-| `ast.meme` | Step 5 | `projects/meme-parser` | AST node model (`Node`), tree equality, tree diff, and tree text printing. |
-| `expr.meme` | Step 5 | `projects/meme-parser` | Clone-light precedence climbing expression parser. |
-| `stmt.meme` | Step 5 | `projects/meme-parser` | Statement parser and block parser (`parse_source`). |
-| `emit.meme` | Step 6 | `projects/meme-parser` | Canonical AST-to-text emitter (`emit_program`). |
-| `lock.meme` | Step 4 extension | `projects/meme-lock-check` | Native lockfile document writer: pydantic-exact JSON escaping, `build_lock_document` (null-IR oracle), `build_lock_document_with_ir` (full IR document), `compute_source_key`, and `use`-scan/path helpers. |
-| `ir_lower.meme` | Step 7 extension | `projects/meme-tools` | Type-aware AST-to-`ProgramIR` JSON lowering, post-order DFS module loading, canonical IR emitter, and explicit refuse-list contract. |
-| `verifier.meme` | Step 8 | `projects/meme-verify` / `projects/meme-transpiler-c` | Vendored static type-checker (`verify_file`, `verify_source`) run by `lock` before writing (helper `get_parent_dir` renamed to `verify_parent_dir` to avoid colliding with `checker.meme`). |
-| `checker.meme` | Steps 2 & 4 | `projects/meme-canonical-checker` & `projects/meme-lock-check` | Exact hash matching combined with lexical token comparison. |
-| `main.meme` | Step 7 | `projects/meme-tools` | Unified CLI router composing parser, emitter, hasher, and checker into a single tool. |
+| Module | Location | Description |
+| :--- | :--- | :--- |
+| `keywords.meme` | `compiler/frontend/` | Core language keyword definitions and classifier. |
+| `lexer.meme` | `compiler/frontend/` | Full Memelang tokenizer (`Token`, `tokenize`). |
+| `ast.meme` | `compiler/frontend/` | AST node model (`Node`), tree equality, tree diff, and tree text printing. |
+| `expr.meme` | `compiler/frontend/` | Clone-light precedence climbing expression parser. |
+| `stmt.meme` | `compiler/frontend/` | Statement parser and block parser (`parse_source`). |
+| `emit.meme` | `compiler/frontend/` | Canonical AST-to-text emitter (`emit_program`). |
+| `checker.meme` | `compiler/frontend/` | Shared static type-checker (`verify_file`, `verify_source`, `check_file_ast_with_cache`) run by `lock` before writing. |
+| `hasher.meme` | `tools/meme-tools/` | Exact source normalization (test block sorting, CRLF/LF) and SHA-256 digest computation. |
+| `lock.meme` | `tools/meme-tools/` | Native lockfile document writer: pydantic-exact JSON escaping, `build_lock_document` (null-IR oracle), `build_lock_document_with_ir` (full IR document), `compute_source_key`, and `use`-scan/path helpers. |
+| `ir_lower.meme` | `tools/meme-tools/` | Type-aware AST-to-`ProgramIR` JSON lowering, post-order DFS module loading, canonical IR emitter, and explicit refuse-list contract. |
+| `lock_checker.meme` | `tools/meme-tools/` | Exact hash matching combined with lexical token comparison. |
+| `main.meme` | `tools/meme-tools/` | Unified CLI router composing parser, emitter, hasher, and lock checker into a single tool. |
 
 ## Build Instructions
 
-Compile to a zero-dependency standalone native binary via the C backend:
+Compile the toolchain (including `build/bin/meme-tools`) from the repository root:
 
 ```bash
-uv run --project /mnt/ssd/projects/meme meme build main.meme -o memetools_bin
+./scripts/build.sh
 ```
 
 ## Test Instructions
 
-Unit and integration tests are located in `tests/meme/` and can be run against individual targets using `meme test`:
+Unit and integration tests are located in `tests/meme-tools/meme/` and can be run from the repository root:
 
 ```bash
-# Python target:
-uv run --project /mnt/ssd/projects/meme meme test tests/meme/ --target python
-
-# Rust target:
-uv run --project /mnt/ssd/projects/meme meme test tests/meme/ --target rust
-
-# C++ target:
-uv run --project /mnt/ssd/projects/meme meme test tests/meme/ --target cpp
+MEMELANG_ROOT="$PWD" legacy/python-workshop/.venv/bin/meme test tests/meme-tools/meme/ --provider heuristic --target python
 ```
 
 ### Test Suite Structure

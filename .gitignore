@@ -9,3 +9,5 @@ dist/
 .superpowers/
 build.lock
 graphify-out/
+*_bin
+tests/tmp/

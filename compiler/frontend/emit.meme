@@ -32,7 +32,7 @@ function get_expr_prec(node: Node) -> Int:
     if node.kind == "unary_op" or node.kind == "optional" or node.kind == "value_of" or node.kind == "text_of" or node.kind == "is_digit" or node.kind == "is_letter" or node.kind == "is_upper" or node.kind == "is_lower":
         return 6
     if node.kind == "builtin":
-        if node.value == "argument_count" or node.value == "current_dir" or node.value == "current_epoch" or node.value == "is_terminal" or node.value == "terminal_size" or starts_with(node.value, "read "):
+        if node.value == "argument_count" or node.value == "current_dir" or node.value == "current_epoch" or node.value == "is_terminal" or node.value == "terminal_size" or node.value == "math_pi" or starts_with(node.value, "read "):
             return 7
         if node.value == "join" or node.value == "split" or node.value == "replace":
             return 3
@@ -256,6 +256,12 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
             return "character of " + emit_expr_depth(value of node.child, depth + 1)
         if node.value == "float_of":
             return "float of " + emit_expr_depth(value of node.child, depth + 1)
+        if node.value == "int_of":
+            define ch: Node as value of node.child
+            define ch_str: String as emit_expr_depth(ch, depth + 1)
+            if get_expr_prec(ch) < 6:
+                return "int of (" + ch_str + ")"
+            return "int of " + ch_str
         if node.value == "parse_int":
             return "integer value of " + emit_expr_depth(value of node.child, depth + 1)
         if node.value == "read_file_lines":
@@ -278,6 +284,8 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
             return "is terminal"
         if node.value == "terminal_size":
             return "terminal size"
+        if node.value == "math_pi":
+            return "math pi"
         if node.value == "read_line_opt":
             return "read line"
         if node.value == "read_key":

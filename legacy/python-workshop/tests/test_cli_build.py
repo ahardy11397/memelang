@@ -279,7 +279,7 @@ def test_cli_build_example_524_probe(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert cap.err.strip() == str(out_bin)
 
     run_dir = tmp_path / "run"
-    (run_dir / "examples" / "524_build").mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=True)
     run = subprocess.run([str(out_bin)], cwd=run_dir, capture_output=True, text=True)
     assert run.returncode == 0
     assert "before_exists false" in run.stdout

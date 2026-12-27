@@ -11,15 +11,15 @@ Wave S2 (`enter raw mode`, `exit raw mode`, `is terminal`, `terminal size`,
   auto-indentation on `:`, horizontal/vertical scroll, pre-save directory/
   symlink/writability validation plus atomic `lstat`/`mkstemp`/`rename` writes
   via native `write file`, and double-press `Ctrl+Q`/`Ctrl+W` unsaved-change guards.
-- **Syntax highlighting** powered directly by the vendored Memelang lexer
-  (`lexer.meme`), with C0/C1/ESC control-byte sanitization to block terminal
-  escape injection from untrusted files or command output.
+- **Syntax highlighting** powered directly by the shared Memelang lexer
+  (`compiler/frontend/lexer.meme`), with C0/C1/ESC control-byte sanitization to
+  block terminal escape injection from untrusted files or command output.
 - **Live compiler inspector** (`Diagnostics`, `Tokens`, `AST`, `Canonical`)
   running `tokenize -> parse_source -> opaque/ambiguity detection -> check_file_ast -> emit_program`
   on every edit, plus one-key canonical formatting (`Ctrl+F` / `F4`).
 - **Integrated build/run output pane** invoking `memelang run` (`Ctrl+R` / `F5`)
-  and `memelang build` (`Ctrl+B` / `F6`), discovering `MEMELANG_BIN` or the
-  sibling `projects/meme-transpiler-c/dist/memelang`.
+  and `memelang build` (`Ctrl+B` / `F6`), discovering `MEMELANG_BIN`, the
+  sibling `memelang` next to `meme-tui`, or `memelang` on `PATH`.
 - **Embedded `memesh` pane** (`Ctrl+E` / `F3`) with persistent cwd, command
   history (Up/Down recall), `cd`/`pwd`/`clear` builtins, plus suspend/resume
   launch into full interactive `memesh` (`Ctrl+G` / `F7`).
@@ -65,22 +65,17 @@ Environment overrides:
 
 ## Build & Verify
 
-From `/mnt/ssd/projects/meme`:
+From the monorepo root:
 
 ```bash
-projects/meme-transpiler-c/dist/memelang-compiler check projects/meme-tui/main.meme
-MEMELANG_CFLAGS="-std=c11 -O2 -static" projects/meme-transpiler-c/dist/memelang build projects/meme-tui/main.meme -o projects/meme-tui/dist/meme-tui
-strip projects/meme-tui/dist/meme-tui
+./scripts/build.sh
+./build/bin/memelang-compiler check tools/meme-tui/main.meme
 
 # meme test executes in a temp cwd, so pass absolute tool paths:
-for t in projects/meme-tui/tests/meme/*.meme; do
-    MEMELANG_BIN="$PWD/projects/meme-transpiler-c/dist/memelang" \
-    MEMESH_BIN="$PWD/projects/memesh/dist/memesh" \
-    uv run --offline --no-sync meme test "$t" --provider heuristic --target python
-    MEMELANG_BIN="$PWD/projects/meme-transpiler-c/dist/memelang" \
-    MEMESH_BIN="$PWD/projects/memesh/dist/memesh" \
-    uv run --offline --no-sync meme test "$t" --provider heuristic --target c
-done
+MEMELANG_ROOT="$PWD" \
+MEMELANG_BIN="$PWD/build/bin/memelang" \
+MEMESH_BIN="$PWD/build/bin/memesh" \
+legacy/python-workshop/.venv/bin/meme test tests/meme-tui/meme/ --provider heuristic --target python
 
-projects/meme-tui/tests/run_meme_tui_oracle.sh
+./tests/meme-tui/run_meme_tui_oracle.sh
 ```

@@ -171,8 +171,8 @@ test posix_bridge_and_builtins_test:
             set tmp_base to src_dir + "/tmp"
     else:
         define cwd_now: String as current directory
-        if file exists "projects/memesh/posix.meme":
-            set tmp_base to cwd_now + "/projects/memesh/tests/tmp"
+        if file exists "tools/memesh/posix.meme":
+            set tmp_base to cwd_now + "/build/tmp/memesh"
         else if file exists "posix.meme":
             set tmp_base to cwd_now + "/tests/tmp"
         else:
@@ -642,8 +642,8 @@ test evaluator_and_session_test:
             set tmp_base to src_dir + "/tmp"
     else:
         define cwd_now: String as current directory
-        if file exists "projects/memesh/posix.meme":
-            set tmp_base to cwd_now + "/projects/memesh/tests/tmp"
+        if file exists "tools/memesh/posix.meme":
+            set tmp_base to cwd_now + "/build/tmp/memesh"
         else if file exists "posix.meme":
             set tmp_base to cwd_now + "/tests/tmp"
         else:
