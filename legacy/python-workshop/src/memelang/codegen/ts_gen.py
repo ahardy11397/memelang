@@ -107,8 +107,13 @@ from memelang.ir.schema import (
     PrintRawStmt,
     PrintStmt,
     ProgramIR,
+    RandomFloatExpr,
     RandomIntExpr,
     RandomListExpr,
+    RandomUuidExpr,
+    SecureRandomHexExpr,
+    SecureRandomIntExpr,
+    SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
     ReadInputExpr,
@@ -687,6 +692,20 @@ class _TSGen(BaseGen):
             self.uses_terminal_size = True
             return "_meme_terminal_size()"
 
+        if isinstance(expr, RandomFloatExpr):
+            if expr.min_val is not None and expr.max_val is not None:
+                return f"_meme_rand_float_range({self.gen_expr(expr.min_val, scope)}, {self.gen_expr(expr.max_val, scope)})"
+            return "_meme_rand_float()"
+
+        if isinstance(expr, SecureRandomHexExpr):
+            return f"_meme_secure_random_hex({self.gen_expr(expr.num_bytes, scope)})"
+
+        if isinstance(expr, SecureRandomIntExpr):
+            return f"_meme_secure_random_int({self.gen_expr(expr.min_val, scope)}, {self.gen_expr(expr.max_val, scope)})"
+
+        if isinstance(expr, RandomUuidExpr):
+            return "_meme_random_uuid()"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -752,6 +771,9 @@ class _TSGen(BaseGen):
         if isinstance(stmt, SleepMsStmt):
             self.uses_sleep_ms = True
             return [f"{pad}_meme_sleep_ms({self.gen_expr(stmt.duration_ms, scope)});"]
+
+        if isinstance(stmt, SeedRandomStmt):
+            return [f"{pad}_meme_seed_random({self.gen_expr(stmt.seed, scope)});"]
 
         if isinstance(stmt, PrintErrorStmt):
             if not stmt.expressions:
@@ -2059,16 +2081,101 @@ def generate_ts(ir: ProgramIR) -> str:
         "}",
         "",
         "let _meme_rng_state = 88172645463325252n;",
+        "const _MEME_U64_MASK = 0xFFFFFFFFFFFFFFFFn;",
+        "function _meme_seed_random(seed: number): void {",
+        "    _meme_rng_state = BigInt.asUintN(64, BigInt(Math.trunc(seed)));",
+        "}",
+        "function _meme_rand64(): bigint {",
+        "    _meme_rng_state = (_meme_rng_state + 0x9E3779B97F4A7C15n) & _MEME_U64_MASK;",
+        "    let z = _meme_rng_state;",
+        "    z = ((z ^ (z >> 30n)) * 0xBF58476D1CE4E5B9n) & _MEME_U64_MASK;",
+        "    z = ((z ^ (z >> 27n)) * 0x94D049BB133111EBn) & _MEME_U64_MASK;",
+        "    return (z ^ (z >> 31n)) & _MEME_U64_MASK;",
+        "}",
+        "function _meme_rand_float(): number {",
+        "    return Number(_meme_rand64() >> 11n) * (1.0 / 9007199254740992.0);",
+        "}",
+        "function _meme_nextafter(from: number, to: number): number {",
+        "    if (Number.isNaN(from) || Number.isNaN(to)) return NaN;",
+        "    if (from === to) return to;",
+        "    const buf = new ArrayBuffer(8);",
+        "    const dv = new DataView(buf);",
+        "    if (from === 0) {",
+        "        dv.setBigUint64(0, to > 0 ? 1n : (1n << 63n) | 1n, false);",
+        "        return dv.getFloat64(0, false);",
+        "    }",
+        "    dv.setFloat64(0, from, false);",
+        "    let bits = dv.getBigUint64(0, false);",
+        "    bits = (to > from) === (from > 0) ? bits + 1n : bits - 1n;",
+        "    dv.setBigUint64(0, bits, false);",
+        "    return dv.getFloat64(0, false);",
+        "}",
+        "function _meme_rand_float_range(lo: number, hi: number): number {",
+        "    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi || !Number.isFinite(hi - lo)) {",
+        "        process.stderr.write(\"Error: random float range invalid\\n\");",
+        "        process.exit(1);",
+        "    }",
+        "    const r = _meme_rand_float();",
+        "    if (lo === hi) return lo;",
+        "    let v = lo + r * (hi - lo);",
+        "    if (v >= hi) v = _meme_nextafter(hi, lo);",
+        "    return v;",
+        "}",
         "function _meme_rand_int(lo: number, hi: number): number {",
-        "    if (hi <= lo) return lo;",
-        "    let x = _meme_rng_state;",
-        "    x ^= (x << 13n) & 0xFFFFFFFFFFFFFFFFn;",
-        "    x ^= (x >> 7n) & 0xFFFFFFFFFFFFFFFFn;",
-        "    x ^= (x << 17n) & 0xFFFFFFFFFFFFFFFFn;",
-        "    _meme_rng_state = x;",
-        "    const range = BigInt(hi - lo + 1);",
-        "    const mod = Number(x >= 0n ? x % range : (-x) % range);",
-        "    return lo + mod;",
+        "    if (hi < lo) {",
+        "        process.stderr.write(\"Error: random integer range invalid\\n\");",
+        "        process.exit(1);",
+        "    }",
+        "    if (hi === lo) return lo;",
+        "    const loU = BigInt.asUintN(64, BigInt(Math.trunc(lo)));",
+        "    const hiU = BigInt.asUintN(64, BigInt(Math.trunc(hi)));",
+        "    const diff = (hiU - loU) & _MEME_U64_MASK;",
+        "    if (diff === _MEME_U64_MASK) return Number(BigInt.asIntN(64, _meme_rand64()));",
+        "    const range = diff + 1n;",
+        "    const threshold = (0x10000000000000000n - range) % range;",
+        "    for (;;) {",
+        "        const r = _meme_rand64();",
+        "        if (r >= threshold) return Number(BigInt.asIntN(64, (loU + (r % range)) & _MEME_U64_MASK));",
+        "    }",
+        "}",
+        "function _meme_secure_random_hex(nBytes: number): string {",
+        "    if (nBytes < 0 || nBytes > 1048576 || !Number.isFinite(nBytes)) {",
+        "        process.stderr.write(\"Error: secure random byte count out of range (0..1048576)\\n\");",
+        "        process.exit(1);",
+        "    }",
+        "    const n = Math.trunc(nBytes);",
+        "    if (n === 0) return \"\";",
+        "    return _crypto.randomBytes(n).toString(\"hex\");",
+        "}",
+        "function _meme_csprng_u64(): bigint {",
+        "    const b = _crypto.randomBytes(8);",
+        "    let v = 0n;",
+        "    for (let i = 0; i < 8; i++) v |= BigInt(b[i]) << BigInt(i * 8);",
+        "    return v;",
+        "}",
+        "function _meme_secure_random_int(lo: number, hi: number): number {",
+        "    if (hi < lo) {",
+        "        process.stderr.write(\"Error: secure random range invalid\\n\");",
+        "        process.exit(1);",
+        "    }",
+        "    if (hi === lo) return lo;",
+        "    const loU = BigInt.asUintN(64, BigInt(Math.trunc(lo)));",
+        "    const hiU = BigInt.asUintN(64, BigInt(Math.trunc(hi)));",
+        "    const diff = (hiU - loU) & _MEME_U64_MASK;",
+        "    if (diff === _MEME_U64_MASK) return Number(BigInt.asIntN(64, _meme_csprng_u64()));",
+        "    const range = diff + 1n;",
+        "    const threshold = (0x10000000000000000n - range) % range;",
+        "    for (;;) {",
+        "        const r = _meme_csprng_u64();",
+        "        if (r >= threshold) return Number(BigInt.asIntN(64, (loU + (r % range)) & _MEME_U64_MASK));",
+        "    }",
+        "}",
+        "function _meme_random_uuid(): string {",
+        "    const b = _crypto.randomBytes(16);",
+        "    b[6] = (b[6] & 0x0f) | 0x40;",
+        "    b[8] = (b[8] & 0x3f) | 0x80;",
+        "    const h = b.toString(\"hex\");",
+        "    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;",
         "}",
         "",
         "function _meme_rand_list(count: number, lo: number, hi: number): number[] {",

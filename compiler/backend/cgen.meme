@@ -59,6 +59,7 @@ record ProcessUsage:
     uses_read_key: Bool
     uses_sleep_ms: Bool
     uses_math_helpers: Bool
+    uses_csprng_helpers: Bool
 
 function collect_modules_step(mod_path: String, pre_root: Optional<Node>, col: ModuleCollector, depth: Int) -> ModuleCollector:
     if length of string col.error > 0:
@@ -2205,6 +2206,47 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
             if length of string t_res.error > 0:
                 return t_res
             return ExprResult(code="_meme_read_key(true, " + t_res.code + ")", inferred_type="Optional<String>", error="", error_line=0)
+        if bname == "random_float":
+            return ExprResult(code="_meme_rand_float()", inferred_type="Float", error="", error_line=0)
+        if bname == "random_uuid":
+            return ExprResult(code="_meme_random_uuid()", inferred_type="String", error="", error_line=0)
+        if bname == "random_float_range":
+            if length of expr.children < 2:
+                return ExprResult(code="", inferred_type="unknown", error="missing bounds in random_float_range", error_line=expr.line)
+            define lo_res: ExprResult as transpile_expr(expr.children[0], symbols, records, functions)
+            if length of string lo_res.error > 0:
+                return lo_res
+            define hi_res: ExprResult as transpile_expr(expr.children[1], symbols, records, functions)
+            if length of string hi_res.error > 0:
+                return hi_res
+            return ExprResult(code="_meme_rand_float_range(" + lo_res.code + ", " + hi_res.code + ")", inferred_type="Float", error="", error_line=0)
+        if bname == "random_int":
+            if length of expr.children < 2:
+                return ExprResult(code="", inferred_type="unknown", error="missing bounds in random_int", error_line=expr.line)
+            define lo_res: ExprResult as transpile_expr(expr.children[0], symbols, records, functions)
+            if length of string lo_res.error > 0:
+                return lo_res
+            define hi_res: ExprResult as transpile_expr(expr.children[1], symbols, records, functions)
+            if length of string hi_res.error > 0:
+                return hi_res
+            return ExprResult(code="_meme_rand_int(" + lo_res.code + ", " + hi_res.code + ")", inferred_type="Int", error="", error_line=0)
+        if bname == "secure_random_hex":
+            if expr.child is nothing:
+                return ExprResult(code="", inferred_type="unknown", error="missing byte count in secure_random_hex", error_line=expr.line)
+            define nb_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string nb_res.error > 0:
+                return nb_res
+            return ExprResult(code="_meme_secure_random_hex(" + nb_res.code + ")", inferred_type="String", error="", error_line=0)
+        if bname == "secure_random_int":
+            if length of expr.children < 2:
+                return ExprResult(code="", inferred_type="unknown", error="missing bounds in secure_random_int", error_line=expr.line)
+            define lo_res: ExprResult as transpile_expr(expr.children[0], symbols, records, functions)
+            if length of string lo_res.error > 0:
+                return lo_res
+            define hi_res: ExprResult as transpile_expr(expr.children[1], symbols, records, functions)
+            if length of string hi_res.error > 0:
+                return hi_res
+            return ExprResult(code="_meme_secure_random_int(" + lo_res.code + ", " + hi_res.code + ")", inferred_type="Int", error="", error_line=0)
         if bname == "read_line_opt":
             return ExprResult(code="_meme_read_line_opt(\"\")", inferred_type="Optional<String>", error="", error_line=0)
         if bname == "run_command":
@@ -2395,6 +2437,15 @@ function transpile_stmt(stmt: Node, symbols: List<VarSymbol>, records: List<Reco
         if length of string d_res.error > 0:
             return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error=d_res.error, error_line=stmt.line)
         append pad + "_meme_sleep_ms(" + d_res.code + ");" to out_lines
+        return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error="", error_line=0)
+
+    if skind == "seed_random":
+        if stmt.child is nothing:
+            return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error="construct 'seed_random' has no seed", error_line=stmt.line)
+        define s_res: ExprResult as transpile_expr(value of stmt.child, symbols, records, functions)
+        if length of string s_res.error > 0:
+            return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error=s_res.error, error_line=stmt.line)
+        append pad + "_meme_seed_random(" + s_res.code + ");" to out_lines
         return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error="", error_line=0)
 
     if skind == "fail":
@@ -2703,13 +2754,29 @@ function transpile_stmt(stmt: Node, symbols: List<VarSymbol>, records: List<Reco
                 if i > 0:
                     set fmt_pattern to fmt_pattern + " "
                 set fmt_pattern to fmt_pattern + "%s"
-            if skind == "print-err":
-                append pad + "fprintf(stderr, \"" + fmt_pattern + "\\n\", " + join_comma(arg_codes) + ");" to out_lines
-            else if skind == "print-raw":
-                append pad + "printf(\"" + fmt_pattern + "\", " + join_comma(arg_codes) + ");" to out_lines
-                append pad + "fflush(stdout);" to out_lines
+            if n_args == 1:
+                if skind == "print-err":
+                    append pad + "fprintf(stderr, \"" + fmt_pattern + "\\n\", " + join_comma(arg_codes) + ");" to out_lines
+                else if skind == "print-raw":
+                    append pad + "printf(\"" + fmt_pattern + "\", " + join_comma(arg_codes) + ");" to out_lines
+                    append pad + "fflush(stdout);" to out_lines
+                else:
+                    append pad + "printf(\"" + fmt_pattern + "\\n\", " + join_comma(arg_codes) + ");" to out_lines
             else:
-                append pad + "printf(\"" + fmt_pattern + "\\n\", " + join_comma(arg_codes) + ");" to out_lines
+                define pvars: List<String> as empty List<String>
+                append pad + "{" to out_lines
+                for i from 0 to n_args - 1:
+                    define pv: String as "_meme_print_arg_" + text of i
+                    append pad + "    const char* " + pv + " = " + arg_codes[i] + ";" to out_lines
+                    append pv to pvars
+                if skind == "print-err":
+                    append pad + "    fprintf(stderr, \"" + fmt_pattern + "\\n\", " + join_comma(pvars) + ");" to out_lines
+                else if skind == "print-raw":
+                    append pad + "    printf(\"" + fmt_pattern + "\", " + join_comma(pvars) + ");" to out_lines
+                    append pad + "    fflush(stdout);" to out_lines
+                else:
+                    append pad + "    printf(\"" + fmt_pattern + "\\n\", " + join_comma(pvars) + ");" to out_lines
+                append pad + "}" to out_lines
         return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error="", error_line=0)
 
     if skind == "if":
@@ -3484,6 +3551,7 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
     define u_rk: Bool as u.uses_read_key
     define u_slp: Bool as u.uses_sleep_ms
     define u_math: Bool as u.uses_math_helpers
+    define u_csprng: Bool as u.uses_csprng_helpers
     define nkind: String as node.kind
     if nkind == "type":
         if not has_pr and type_mentions_name(node.value, "ProcessResult"):
@@ -3533,6 +3601,8 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
             set u_ts to true
         else if node.value == "read_key":
             set u_rk to true
+        else if node.value == "secure_random_hex" or node.value == "secure_random_int" or node.value == "random_uuid":
+            set u_csprng to true
         else if node.value == "int_of":
             set u_math to true
         else if node.value == "read_line_opt":
@@ -3553,7 +3623,7 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
         set u_slp to true
     else if nkind == "call" and is_math_builtin_name(node.value):
         set u_math to true
-    define cur: ProcessUsage as ProcessUsage(has_process_result=has_pr, uses_run_cmd=u_cmd, uses_run_inter=u_inter, uses_cur_dir=u_cur, uses_chg_dir=u_chg, uses_set_env=u_env, uses_rl_opt=u_rl, uses_input=u_inp, has_terminal_size=has_ts, uses_raw_mode=u_raw, uses_terminal_size=u_ts, uses_read_key=u_rk, uses_sleep_ms=u_slp, uses_math_helpers=u_math)
+    define cur: ProcessUsage as ProcessUsage(has_process_result=has_pr, uses_run_cmd=u_cmd, uses_run_inter=u_inter, uses_cur_dir=u_cur, uses_chg_dir=u_chg, uses_set_env=u_env, uses_rl_opt=u_rl, uses_input=u_inp, has_terminal_size=has_ts, uses_raw_mode=u_raw, uses_terminal_size=u_ts, uses_read_key=u_rk, uses_sleep_ms=u_slp, uses_math_helpers=u_math, uses_csprng_helpers=u_csprng)
     if node.child is not nothing:
         set cur to scan_node_process_usage(value of node.child, cur)
     for each ch in node.children:
@@ -3611,7 +3681,7 @@ function transpile_file_to_result(path: String) -> TranspileResult:
 
     define parsed_roots: List<Node> as full_col.roots
 
-    define p_usage: ProcessUsage as ProcessUsage(has_process_result=false, uses_run_cmd=false, uses_run_inter=false, uses_cur_dir=false, uses_chg_dir=false, uses_set_env=false, uses_rl_opt=false, uses_input=false, has_terminal_size=false, uses_raw_mode=false, uses_terminal_size=false, uses_read_key=false, uses_sleep_ms=false, uses_math_helpers=false)
+    define p_usage: ProcessUsage as ProcessUsage(has_process_result=false, uses_run_cmd=false, uses_run_inter=false, uses_cur_dir=false, uses_chg_dir=false, uses_set_env=false, uses_rl_opt=false, uses_input=false, has_terminal_size=false, uses_raw_mode=false, uses_terminal_size=false, uses_read_key=false, uses_sleep_ms=false, uses_math_helpers=false, uses_csprng_helpers=false)
     for each m_root in parsed_roots:
         set p_usage to scan_node_process_usage(m_root, p_usage)
     if p_usage.has_process_result or p_usage.has_terminal_size:
@@ -3678,7 +3748,7 @@ function transpile_file_to_result(path: String) -> TranspileResult:
     define out_lines: List<String> as empty List<String>
     append "/* Generated by Memelang C transpiler */" to out_lines
 
-    for each h in get_c_headers(p_usage.uses_run_cmd or p_usage.uses_run_inter, p_usage.uses_read_key, p_usage.uses_raw_mode or p_usage.uses_terminal_size):
+    for each h in get_c_headers(p_usage.uses_run_cmd or p_usage.uses_run_inter, p_usage.uses_read_key, p_usage.uses_raw_mode or p_usage.uses_terminal_size, p_usage.uses_csprng_helpers):
         append h to out_lines
 
     for each l in get_c_runtime_helpers():
@@ -3693,6 +3763,9 @@ function transpile_file_to_result(path: String) -> TranspileResult:
         append l to out_lines
     for each l in get_c_random_helpers():
         append l to out_lines
+    if p_usage.uses_csprng_helpers:
+        for each l in get_c_csprng_helpers():
+            append l to out_lines
     for each l in get_c_json_helpers():
         append l to out_lines
 

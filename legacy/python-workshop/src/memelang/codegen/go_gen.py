@@ -93,8 +93,13 @@ from memelang.ir.schema import (
     PrintRawStmt,
     PrintStmt,
     ProgramIR,
+    RandomFloatExpr,
     RandomIntExpr,
     RandomListExpr,
+    RandomUuidExpr,
+    SecureRandomHexExpr,
+    SecureRandomIntExpr,
+    SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
     ReadInputExpr,
@@ -217,7 +222,6 @@ class _GoGen(BaseGen):
         self.uses_exec = False
         self.uses_signal = False
         self.uses_json = False
-        self.uses_rand = False
         self.uses_slices = False
         self.uses_list_remove = False
         self.uses_parse_int_or_else = False
@@ -250,6 +254,7 @@ class _GoGen(BaseGen):
         self.uses_int_div = False
         self.uses_int_mod = False
         self.uses_random_helpers = False
+        self.uses_csprng_helpers = False
         self.uses_argv_helpers = False
         self.uses_input_helpers = False
         self.uses_file_io = False
@@ -302,12 +307,10 @@ class _GoGen(BaseGen):
             return _go_ident(expr.name)
 
         if isinstance(expr, RandomIntExpr):
-            self.uses_rand = True
             self.uses_random_helpers = True
             return f"_meme_rand_int({self.gen_expr(expr.min_val, scope)}, {self.gen_expr(expr.max_val, scope)})"
 
         if isinstance(expr, RandomListExpr):
-            self.uses_rand = True
             self.uses_random_helpers = True
             return (
                 f"_meme_rand_list({self.gen_expr(expr.count, scope)}, "
@@ -754,6 +757,24 @@ class _GoGen(BaseGen):
             self.uses_terminal_size = True
             return "_meme_terminal_size()"
 
+        if isinstance(expr, RandomFloatExpr):
+            self.uses_random_helpers = True
+            if expr.min_val is not None and expr.max_val is not None:
+                return f"_meme_rand_float_range({self.gen_expr(expr.min_val, scope)}, {self.gen_expr(expr.max_val, scope)})"
+            return "_meme_rand_float()"
+
+        if isinstance(expr, SecureRandomHexExpr):
+            self.uses_csprng_helpers = True
+            return f"_meme_secure_random_hex({self.gen_expr(expr.num_bytes, scope)})"
+
+        if isinstance(expr, SecureRandomIntExpr):
+            self.uses_csprng_helpers = True
+            return f"_meme_secure_random_int({self.gen_expr(expr.min_val, scope)}, {self.gen_expr(expr.max_val, scope)})"
+
+        if isinstance(expr, RandomUuidExpr):
+            self.uses_csprng_helpers = True
+            return "_meme_random_uuid()"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -933,6 +954,10 @@ class _GoGen(BaseGen):
         if isinstance(stmt, SleepMsStmt):
             self.uses_sleep_ms = True
             return [f"{pad}_meme_sleep_ms({self.gen_expr(stmt.duration_ms, scope)})"]
+
+        if isinstance(stmt, SeedRandomStmt):
+            self.uses_random_helpers = True
+            return [f"{pad}_meme_seed_random({self.gen_expr(stmt.seed, scope)})"]
 
         if isinstance(stmt, IfStmt):
             lines = [f"{pad}if {self.gen_expr(stmt.condition, scope)} {{"]
@@ -1747,15 +1772,65 @@ def generate_go(ir: ProgramIR) -> str:
         )
 
     if gen.uses_random_helpers:
-        gen.uses_rand = True
+        gen.uses_fmt = True
+        gen.uses_math = True
+        gen.uses_os = True
         helpers.extend(
             [
-                "func _meme_rand_int(lo int64, hi int64) int64 {",
-                "    if hi <= lo {",
+                "var _memeRngState uint64 = 88172645463325252",
+                "",
+                "func _meme_seed_random(seed int64) {",
+                "    _memeRngState = uint64(seed)",
+                "}",
+                "",
+                "func _meme_rand64() uint64 {",
+                "    _memeRngState += 0x9E3779B97F4A7C15",
+                "    z := _memeRngState",
+                "    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9",
+                "    z = (z ^ (z >> 27)) * 0x94D049BB133111EB",
+                "    return z ^ (z >> 31)",
+                "}",
+                "",
+                "func _meme_rand_float() float64 {",
+                "    return float64(_meme_rand64()>>11) * (1.0 / 9007199254740992.0)",
+                "}",
+                "",
+                "func _meme_rand_float_range(lo float64, hi float64) float64 {",
+                "    if _meme_math.IsNaN(lo) || _meme_math.IsInf(lo, 0) || _meme_math.IsNaN(hi) || _meme_math.IsInf(hi, 0) || lo > hi || _meme_math.IsNaN(hi-lo) || _meme_math.IsInf(hi-lo, 0) {",
+                "        fmt.Fprintln(os.Stderr, \"Error: random float range invalid\")",
+                f"        {gen.exit_fn}(1)",
+                "    }",
+                "    r := _meme_rand_float()",
+                "    if lo == hi {",
                 "        return lo",
                 "    }",
-                "    span := uint64(hi - lo + 1)",
-                "    return lo + int64(rand.Uint64N(span))",
+                "    v := lo + r*(hi-lo)",
+                "    if v >= hi {",
+                "        v = _meme_math.Nextafter(hi, lo)",
+                "    }",
+                "    return v",
+                "}",
+                "",
+                "func _meme_rand_int(lo int64, hi int64) int64 {",
+                "    if hi < lo {",
+                "        fmt.Fprintln(os.Stderr, \"Error: random integer range invalid\")",
+                f"        {gen.exit_fn}(1)",
+                "    }",
+                "    if hi == lo {",
+                "        return lo",
+                "    }",
+                "    diff := uint64(hi) - uint64(lo)",
+                "    if diff == ^uint64(0) {",
+                "        return int64(_meme_rand64())",
+                "    }",
+                "    rng := diff + 1",
+                "    threshold := (0 - rng) % rng",
+                "    for {",
+                "        r := _meme_rand64()",
+                "        if r >= threshold {",
+                "            return int64(uint64(lo) + (r % rng))",
+                "        }",
+                "    }",
                 "}",
                 "",
                 "func _meme_rand_list(count int64, lo int64, hi int64) []int64 {",
@@ -1767,6 +1842,81 @@ def generate_go(ir: ProgramIR) -> str:
                 "        out[i] = _meme_rand_int(lo, hi)",
                 "    }",
                 "    return out",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_csprng_helpers:
+        gen.uses_crypto_rand = True
+        gen.uses_encoding_hex = True
+        gen.uses_fmt = True
+        gen.uses_os = True
+        helpers.extend(
+            [
+                "func _meme_os_random_bytes(buf []byte) {",
+                "    if len(buf) == 0 {",
+                "        return",
+                "    }",
+                "    if _, err := rand.Read(buf); err != nil {",
+                "        fmt.Fprintln(os.Stderr, \"Error: failed to read OS random bytes\")",
+                f"        {gen.exit_fn}(1)",
+                "    }",
+                "}",
+                "",
+                "func _meme_secure_random_hex(nBytes int64) string {",
+                "    if nBytes < 0 || nBytes > 1048576 {",
+                "        fmt.Fprintln(os.Stderr, \"Error: secure random byte count out of range (0..1048576)\")",
+                f"        {gen.exit_fn}(1)",
+                "    }",
+                "    if nBytes == 0 {",
+                "        return \"\"",
+                "    }",
+                "    buf := make([]byte, nBytes)",
+                "    _meme_os_random_bytes(buf)",
+                "    return hex.EncodeToString(buf)",
+                "}",
+                "",
+                "func _meme_csprng_u64() uint64 {",
+                "    var b [8]byte",
+                "    _meme_os_random_bytes(b[:])",
+                "    var v uint64",
+                "    for i := 0; i < 8; i++ {",
+                "        v |= uint64(b[i]) << uint(i*8)",
+                "    }",
+                "    return v",
+                "}",
+                "",
+                "func _meme_secure_random_int(lo int64, hi int64) int64 {",
+                "    if hi < lo {",
+                "        fmt.Fprintln(os.Stderr, \"Error: secure random range invalid\")",
+                f"        {gen.exit_fn}(1)",
+                "    }",
+                "    if hi == lo {",
+                "        return lo",
+                "    }",
+                "    diff := uint64(hi) - uint64(lo)",
+                "    if diff == ^uint64(0) {",
+                "        return int64(_meme_csprng_u64())",
+                "    }",
+                "    rng := diff + 1",
+                "    threshold := (0 - rng) % rng",
+                "    for {",
+                "        r := _meme_csprng_u64()",
+                "        if r >= threshold {",
+                "            return int64(uint64(lo) + (r % rng))",
+                "        }",
+                "    }",
+                "}",
+                "",
+                "func _meme_random_uuid() string {",
+                "    var b [16]byte",
+                "    _meme_os_random_bytes(b[:])",
+                "    b[6] = (b[6] & 0x0f) | 0x40",
+                "    b[8] = (b[8] & 0x3f) | 0x80",
+                "    return fmt.Sprintf(\"%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x\",",
+                "        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],",
+                "        b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15])",
                 "}",
                 "",
             ]
@@ -3605,8 +3755,6 @@ def generate_go(ir: ProgramIR) -> str:
         imports.append('"fmt"')
     if gen.uses_math:
         imports.append('_meme_math "math"')
-    if gen.uses_rand:
-        imports.append('"math/rand/v2"')
     if gen.uses_os:
         imports.append('"os"')
     if gen.uses_exec:

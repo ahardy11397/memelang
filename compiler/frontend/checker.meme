@@ -273,6 +273,76 @@ function extract_negative_int_literal(node: Node) -> Optional<Int>:
                 return optional (0 - iv)
     return nothing
 
+function extract_int_literal(node: Node) -> Optional<Int>:
+    if node.kind == "int":
+        define s: String as trim node.value
+        define v1: Int as integer value of s or else 0
+        define v2: Int as integer value of s or else 1
+        if v1 == v2:
+            return optional v1
+        return nothing
+    if node.kind == "unary_op" and node.value == "-" and node.child is not nothing:
+        define inner: Node as value of node.child
+        if inner.kind == "int":
+            define s: String as trim inner.value
+            if s == "9223372036854775808":
+                return optional (-9223372036854775807 - 1)
+            define v1: Int as integer value of s or else 0
+            define v2: Int as integer value of s or else 1
+            if v1 == v2 and v1 != (-9223372036854775807 - 1):
+                return optional (0 - v1)
+    return nothing
+
+function parse_simple_float_str(raw: String) -> Optional<Float>:
+    define s: String as trim raw
+    define n: Int as length of string s
+    if n == 0 or (s contains "e") or (s contains "E"):
+        return nothing
+    define neg: Bool as false
+    define i: Int as 0
+    if char at 0 of s == "-":
+        set neg to true
+        set i to 1
+    if i >= n:
+        return nothing
+    define val: Float as 0.0
+    define seen_dot: Bool as false
+    define seen_digit: Bool as false
+    define scale: Float as 1.0
+    while i < n:
+        define ch: String as char at i of s
+        if ch == ".":
+            if seen_dot:
+                return nothing
+            set seen_dot to true
+        else if ch >= "0" and ch <= "9":
+            set seen_digit to true
+            define d: Float as float of (number of ch - 48)
+            if not seen_dot:
+                set val to val * 10.0 + d
+            else:
+                set scale to scale * 0.1
+                set val to val + d * scale
+        else:
+            return nothing
+        set i to i + 1
+    if not seen_digit:
+        return nothing
+    if neg:
+        return optional (0.0 - val)
+    return optional val
+
+function extract_float_literal(node: Node) -> Optional<Float>:
+    if node.kind == "float":
+        return parse_simple_float_str(node.value)
+    if node.kind == "unary_op" and node.value == "-" and node.child is not nothing:
+        define inner: Node as value of node.child
+        if inner.kind == "float":
+            define fv: Optional<Float> as parse_simple_float_str(inner.value)
+            if fv is not nothing:
+                return optional (0.0 - (value of fv))
+    return nothing
+
 function is_literal_zero_node(node: Node) -> Bool:
     if node.kind == "int":
         return (integer value of node.value or else 1) == 0
@@ -911,6 +981,84 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
                 if t_res.inferred_type != "Int" and t_res.inferred_type != "unknown":
                     append TypeError(line=expr.line, message="`read_key` timeout must be Int") to errs
             return InferResult(inferred_type="Optional<String>", errors=errs)
+        if expr.value == "random_float":
+            return ok_infer("Float")
+        if expr.value == "random_uuid":
+            return ok_infer("String")
+        if expr.value == "random_float_range":
+            define errs: List<TypeError> as empty List<TypeError>
+            if length of expr.children < 2:
+                append TypeError(line=expr.line, message="`random_float` requires both bounds") to errs
+            else:
+                define lo_r: InferResult as infer_expr_depth(expr.children[0], symbols, records, functions, depth + 1)
+                define hi_r: InferResult as infer_expr_depth(expr.children[1], symbols, records, functions, depth + 1)
+                for each e in lo_r.errors:
+                    append e to errs
+                for each e in hi_r.errors:
+                    append e to errs
+                if lo_r.inferred_type != "Float" and lo_r.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`random_float` lower bound must be Float, got " + lo_r.inferred_type) to errs
+                if hi_r.inferred_type != "Float" and hi_r.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`random_float` upper bound must be Float, got " + hi_r.inferred_type) to errs
+                define lo_f: Optional<Float> as extract_float_literal(expr.children[0])
+                define hi_f: Optional<Float> as extract_float_literal(expr.children[1])
+                if lo_f is not nothing and hi_f is not nothing and (value of lo_f) > (value of hi_f):
+                    append TypeError(line=expr.line, message="Minimum bound cannot exceed maximum bound") to errs
+            return InferResult(inferred_type="Float", errors=errs)
+        if expr.value == "random_int":
+            define errs: List<TypeError> as empty List<TypeError>
+            if length of expr.children < 2:
+                append TypeError(line=expr.line, message="`random_int` requires both bounds") to errs
+            else:
+                define lo_r: InferResult as infer_expr_depth(expr.children[0], symbols, records, functions, depth + 1)
+                define hi_r: InferResult as infer_expr_depth(expr.children[1], symbols, records, functions, depth + 1)
+                for each e in lo_r.errors:
+                    append e to errs
+                for each e in hi_r.errors:
+                    append e to errs
+                if lo_r.inferred_type != "Int" and lo_r.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="RandomIntExpr bounds must be Int, got " + lo_r.inferred_type) to errs
+                if hi_r.inferred_type != "Int" and hi_r.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="RandomIntExpr bounds must be Int, got " + hi_r.inferred_type) to errs
+                define lo_i: Optional<Int> as extract_int_literal(expr.children[0])
+                define hi_i: Optional<Int> as extract_int_literal(expr.children[1])
+                if lo_i is not nothing and hi_i is not nothing and (value of lo_i) > (value of hi_i):
+                    append TypeError(line=expr.line, message="Minimum bound (" + text of (value of lo_i) + ") cannot exceed maximum bound (" + text of (value of hi_i) + ")") to errs
+            return InferResult(inferred_type="Int", errors=errs)
+        if expr.value == "secure_random_hex":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is nothing:
+                append TypeError(line=expr.line, message="`secure_random_hex` byte count must be Int") to errs
+            else:
+                define nb_r: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in nb_r.errors:
+                    append e to errs
+                if nb_r.inferred_type != "Int" and nb_r.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`secure_random_hex` byte count must be Int, got " + nb_r.inferred_type) to errs
+                define neg_nb: Optional<Int> as extract_negative_int_literal(value of expr.child)
+                if neg_nb is not nothing:
+                    append TypeError(line=expr.line, message="secure random byte count cannot be negative") to errs
+            return InferResult(inferred_type="String", errors=errs)
+        if expr.value == "secure_random_int":
+            define errs: List<TypeError> as empty List<TypeError>
+            if length of expr.children < 2:
+                append TypeError(line=expr.line, message="`secure_random_int` requires both bounds") to errs
+            else:
+                define lo_r: InferResult as infer_expr_depth(expr.children[0], symbols, records, functions, depth + 1)
+                define hi_r: InferResult as infer_expr_depth(expr.children[1], symbols, records, functions, depth + 1)
+                for each e in lo_r.errors:
+                    append e to errs
+                for each e in hi_r.errors:
+                    append e to errs
+                if lo_r.inferred_type != "Int" and lo_r.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`secure_random_int` lower bound must be Int, got " + lo_r.inferred_type) to errs
+                if hi_r.inferred_type != "Int" and hi_r.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`secure_random_int` upper bound must be Int, got " + hi_r.inferred_type) to errs
+                define lo_i: Optional<Int> as extract_int_literal(expr.children[0])
+                define hi_i: Optional<Int> as extract_int_literal(expr.children[1])
+                if lo_i is not nothing and hi_i is not nothing and (value of lo_i) > (value of hi_i):
+                    append TypeError(line=expr.line, message="Minimum bound (" + text of (value of lo_i) + ") cannot exceed maximum bound (" + text of (value of hi_i) + ")") to errs
+            return InferResult(inferred_type="Int", errors=errs)
         if expr.value == "read_line_opt":
             return ok_infer("Optional<String>")
         if expr.value == "run_command":
@@ -1892,6 +2040,16 @@ function check_stmt(stmt: Node, symbols: List<VarSymbol>, records: List<RecordDe
                 append e to errs
             if d_res.inferred_type != "Int" and d_res.inferred_type != "unknown":
                 append TypeError(line=stmt.line, message="`sleep_ms` duration must be Int") to errs
+
+    else if skind == "seed_random":
+        if stmt.child is nothing:
+            append TypeError(line=stmt.line, message="`seed_random` seed must be Int") to errs
+        else:
+            define s_res: InferResult as infer_expr(value of stmt.child, symbols, records, functions)
+            for each e in s_res.errors:
+                append e to errs
+            if s_res.inferred_type != "Int" and s_res.inferred_type != "unknown":
+                append TypeError(line=stmt.line, message="`seed_random` seed must be Int") to errs
 
     else if skind == "set_env_var":
         if stmt.child is nothing or length of stmt.children == 0:

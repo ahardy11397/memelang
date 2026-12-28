@@ -1,0 +1,2115 @@
+{
+  "lockfile_version": 1,
+  "entries": {
+    "corpus/advanced/546_random_and_csprng.meme": {
+      "source_sha256": "36b63f97f5fe398aa4d49d9064d1cb3dfbefb77b6d6a71d528b59438a2d50b0b",
+      "provider": "heuristic",
+      "resolutions": {},
+      "pending_ambiguities": [],
+      "draft_items": [
+        {
+          "op": "func_def",
+          "name": "is_lower_hex",
+          "params": [
+            {
+              "name": "s",
+              "param_type": "String"
+            }
+          ],
+          "return_type": "Bool",
+          "body": [
+            {
+              "op": "var_decl",
+              "name": "n",
+              "var_type": "Int",
+              "value": {
+                "expr_type": "string_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "s"
+                }
+              },
+              "source_line": 3
+            },
+            {
+              "op": "for_range",
+              "loop_var": "i",
+              "start": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              },
+              "end": {
+                "expr_type": "binary_op",
+                "op": "-",
+                "left": {
+                  "expr_type": "var_ref",
+                  "name": "n"
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 1,
+                  "data_type": "Int"
+                }
+              },
+              "body": [
+                {
+                  "op": "var_decl",
+                  "name": "c",
+                  "var_type": "String",
+                  "value": {
+                    "expr_type": "string_char_at",
+                    "target": {
+                      "expr_type": "var_ref",
+                      "name": "s"
+                    },
+                    "index": {
+                      "expr_type": "var_ref",
+                      "name": "i"
+                    }
+                  },
+                  "source_line": 5
+                },
+                {
+                  "op": "var_decl",
+                  "name": "is_d",
+                  "var_type": "Bool",
+                  "value": {
+                    "expr_type": "binary_op",
+                    "op": "and",
+                    "left": {
+                      "expr_type": "binary_op",
+                      "op": ">=",
+                      "left": {
+                        "expr_type": "var_ref",
+                        "name": "c"
+                      },
+                      "right": {
+                        "expr_type": "literal",
+                        "value": "0",
+                        "data_type": "String"
+                      }
+                    },
+                    "right": {
+                      "expr_type": "binary_op",
+                      "op": "<=",
+                      "left": {
+                        "expr_type": "var_ref",
+                        "name": "c"
+                      },
+                      "right": {
+                        "expr_type": "literal",
+                        "value": "9",
+                        "data_type": "String"
+                      }
+                    }
+                  },
+                  "source_line": 6
+                },
+                {
+                  "op": "var_decl",
+                  "name": "is_h",
+                  "var_type": "Bool",
+                  "value": {
+                    "expr_type": "binary_op",
+                    "op": "and",
+                    "left": {
+                      "expr_type": "binary_op",
+                      "op": ">=",
+                      "left": {
+                        "expr_type": "var_ref",
+                        "name": "c"
+                      },
+                      "right": {
+                        "expr_type": "literal",
+                        "value": "a",
+                        "data_type": "String"
+                      }
+                    },
+                    "right": {
+                      "expr_type": "binary_op",
+                      "op": "<=",
+                      "left": {
+                        "expr_type": "var_ref",
+                        "name": "c"
+                      },
+                      "right": {
+                        "expr_type": "literal",
+                        "value": "f",
+                        "data_type": "String"
+                      }
+                    }
+                  },
+                  "source_line": 7
+                },
+                {
+                  "op": "if_stmt",
+                  "condition": {
+                    "expr_type": "binary_op",
+                    "op": "and",
+                    "left": {
+                      "expr_type": "unary_op",
+                      "op": "not",
+                      "operand": {
+                        "expr_type": "var_ref",
+                        "name": "is_d"
+                      }
+                    },
+                    "right": {
+                      "expr_type": "unary_op",
+                      "op": "not",
+                      "operand": {
+                        "expr_type": "var_ref",
+                        "name": "is_h"
+                      }
+                    }
+                  },
+                  "then_body": [
+                    {
+                      "op": "return_stmt",
+                      "value": {
+                        "expr_type": "literal",
+                        "value": false,
+                        "data_type": "Bool"
+                      },
+                      "source_line": 9
+                    }
+                  ],
+                  "else_body": [],
+                  "source_line": 8
+                }
+              ],
+              "source_line": 4
+            },
+            {
+              "op": "return_stmt",
+              "value": {
+                "expr_type": "literal",
+                "value": true,
+                "data_type": "Bool"
+              },
+              "source_line": 10
+            }
+          ],
+          "source_line": 2
+        },
+        {
+          "op": "seed_random",
+          "seed": {
+            "expr_type": "literal",
+            "value": 42,
+            "data_type": "Int"
+          },
+          "source_line": 12
+        },
+        {
+          "op": "var_decl",
+          "name": "r1",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "random_int",
+            "min_val": {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            },
+            "max_val": {
+              "expr_type": "literal",
+              "value": 100,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 13
+        },
+        {
+          "op": "var_decl",
+          "name": "r2",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "random_int",
+            "min_val": {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            },
+            "max_val": {
+              "expr_type": "literal",
+              "value": 100,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 14
+        },
+        {
+          "op": "var_decl",
+          "name": "r3",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "random_int",
+            "min_val": {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            },
+            "max_val": {
+              "expr_type": "literal",
+              "value": 100,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 15
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "ints:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "r1"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "r2"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "r3"
+            }
+          ],
+          "source_line": 16
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "floats:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "random_float",
+                "min_val": null,
+                "max_val": null
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "random_float",
+                "min_val": null,
+                "max_val": null
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 17
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "range:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "random_float",
+                "min_val": {
+                  "expr_type": "literal",
+                  "value": -5.0,
+                  "data_type": "Float"
+                },
+                "max_val": {
+                  "expr_type": "literal",
+                  "value": 5.0,
+                  "data_type": "Float"
+                }
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "random_float",
+                "min_val": {
+                  "expr_type": "literal",
+                  "value": -5.0,
+                  "data_type": "Float"
+                },
+                "max_val": {
+                  "expr_type": "literal",
+                  "value": 5.0,
+                  "data_type": "Float"
+                }
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 6,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 18
+        },
+        {
+          "op": "seed_random",
+          "seed": {
+            "expr_type": "literal",
+            "value": 42,
+            "data_type": "Int"
+          },
+          "source_line": 21
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "random_int",
+              "min_val": {
+                "expr_type": "literal",
+                "value": 1,
+                "data_type": "Int"
+              },
+              "max_val": {
+                "expr_type": "literal",
+                "value": 100,
+                "data_type": "Int"
+              }
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "r1"
+            }
+          },
+          "source_line": 22,
+          "source_text": "(random integer between 1 and 100) == r1"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "random_int",
+              "min_val": {
+                "expr_type": "literal",
+                "value": 1,
+                "data_type": "Int"
+              },
+              "max_val": {
+                "expr_type": "literal",
+                "value": 100,
+                "data_type": "Int"
+              }
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "r2"
+            }
+          },
+          "source_line": 23,
+          "source_text": "(random integer between 1 and 100) == r2"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "random_int",
+              "min_val": {
+                "expr_type": "literal",
+                "value": 1,
+                "data_type": "Int"
+              },
+              "max_val": {
+                "expr_type": "literal",
+                "value": 100,
+                "data_type": "Int"
+              }
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "r3"
+            }
+          },
+          "source_line": 24,
+          "source_text": "(random integer between 1 and 100) == r3"
+        },
+        {
+          "op": "seed_random",
+          "seed": {
+            "expr_type": "literal",
+            "value": 0,
+            "data_type": "Int"
+          },
+          "source_line": 27
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "random_int",
+              "min_val": {
+                "expr_type": "literal",
+                "value": 5,
+                "data_type": "Int"
+              },
+              "max_val": {
+                "expr_type": "literal",
+                "value": 5,
+                "data_type": "Int"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 5,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 28,
+          "source_text": "(random integer between 5 and 5) == 5"
+        },
+        {
+          "op": "seed_random",
+          "seed": {
+            "expr_type": "literal",
+            "value": -1,
+            "data_type": "Int"
+          },
+          "source_line": 29
+        },
+        {
+          "op": "var_decl",
+          "name": "rf_unit",
+          "var_type": "Float",
+          "value": {
+            "expr_type": "random_float",
+            "min_val": null,
+            "max_val": null
+          },
+          "source_line": 30
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "and",
+            "left": {
+              "expr_type": "binary_op",
+              "op": ">=",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "rf_unit"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0.0,
+                "data_type": "Float"
+              }
+            },
+            "right": {
+              "expr_type": "binary_op",
+              "op": "<",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "rf_unit"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 1.0,
+                "data_type": "Float"
+              }
+            }
+          },
+          "source_line": 31,
+          "source_text": "rf_unit >= 0.0 and rf_unit < 1.0"
+        },
+        {
+          "op": "seed_random",
+          "seed": {
+            "expr_type": "literal",
+            "value": 42,
+            "data_type": "Int"
+          },
+          "source_line": 34
+        },
+        {
+          "op": "var_decl",
+          "name": "h1",
+          "var_type": "String",
+          "value": {
+            "expr_type": "secure_random_hex",
+            "num_bytes": {
+              "expr_type": "literal",
+              "value": 16,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 35
+        },
+        {
+          "op": "seed_random",
+          "seed": {
+            "expr_type": "literal",
+            "value": 42,
+            "data_type": "Int"
+          },
+          "source_line": 36
+        },
+        {
+          "op": "var_decl",
+          "name": "h2",
+          "var_type": "String",
+          "value": {
+            "expr_type": "secure_random_hex",
+            "num_bytes": {
+              "expr_type": "literal",
+              "value": 16,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 37
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "string_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "h1"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 32,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 38,
+          "source_text": "length of string h1 == 32"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "call",
+            "func_name": "is_lower_hex",
+            "args": [
+              {
+                "expr_type": "var_ref",
+                "name": "h1"
+              }
+            ]
+          },
+          "source_line": 39,
+          "source_text": "is_lower_hex(h1)"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "!=",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "h1"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "h2"
+            }
+          },
+          "source_line": 40,
+          "source_text": "h1 != h2"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "secure_random_hex",
+              "num_bytes": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "",
+              "data_type": "String"
+            }
+          },
+          "source_line": 41,
+          "source_text": "(secure random hex 0) == \"\""
+        },
+        {
+          "op": "var_decl",
+          "name": "si",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "secure_random_int",
+            "min_val": {
+              "expr_type": "literal",
+              "value": 10,
+              "data_type": "Int"
+            },
+            "max_val": {
+              "expr_type": "literal",
+              "value": 20,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 44
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "and",
+            "left": {
+              "expr_type": "binary_op",
+              "op": ">=",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "si"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 10,
+                "data_type": "Int"
+              }
+            },
+            "right": {
+              "expr_type": "binary_op",
+              "op": "<=",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "si"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 20,
+                "data_type": "Int"
+              }
+            }
+          },
+          "source_line": 45,
+          "source_text": "si >= 10 and si <= 20"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "secure_random_int",
+              "min_val": {
+                "expr_type": "literal",
+                "value": 7,
+                "data_type": "Int"
+              },
+              "max_val": {
+                "expr_type": "literal",
+                "value": 7,
+                "data_type": "Int"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 7,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 46,
+          "source_text": "(secure random integer between 7 and 7) == 7"
+        },
+        {
+          "op": "var_decl",
+          "name": "u1",
+          "var_type": "String",
+          "value": {
+            "expr_type": "random_uuid"
+          },
+          "source_line": 49
+        },
+        {
+          "op": "var_decl",
+          "name": "u2",
+          "var_type": "String",
+          "value": {
+            "expr_type": "random_uuid"
+          },
+          "source_line": 50
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "string_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "u1"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 36,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 51,
+          "source_text": "length of string u1 == 36"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "and",
+            "left": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "and",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "==",
+                  "left": {
+                    "expr_type": "string_char_at",
+                    "target": {
+                      "expr_type": "var_ref",
+                      "name": "u1"
+                    },
+                    "index": {
+                      "expr_type": "literal",
+                      "value": 8,
+                      "data_type": "Int"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "literal",
+                    "value": "-",
+                    "data_type": "String"
+                  }
+                },
+                "right": {
+                  "expr_type": "binary_op",
+                  "op": "==",
+                  "left": {
+                    "expr_type": "string_char_at",
+                    "target": {
+                      "expr_type": "var_ref",
+                      "name": "u1"
+                    },
+                    "index": {
+                      "expr_type": "literal",
+                      "value": 13,
+                      "data_type": "Int"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "literal",
+                    "value": "-",
+                    "data_type": "String"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "string_char_at",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "u1"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 18,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": "-",
+                  "data_type": "String"
+                }
+              }
+            },
+            "right": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "string_char_at",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "u1"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 23,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "-",
+                "data_type": "String"
+              }
+            }
+          },
+          "source_line": 52,
+          "source_text": "char at 8 of u1 == \"-\" and char at 13 of u1 == \"-\" and char at 18 of u1 == \"-\" and char at 23 of u1 == \"-\""
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "string_char_at",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "u1"
+              },
+              "index": {
+                "expr_type": "literal",
+                "value": 14,
+                "data_type": "Int"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "4",
+              "data_type": "String"
+            }
+          },
+          "source_line": 53,
+          "source_text": "char at 14 of u1 == \"4\""
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "str_contains",
+            "target": {
+              "expr_type": "literal",
+              "value": "89ab",
+              "data_type": "String"
+            },
+            "substring": {
+              "expr_type": "string_char_at",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "u1"
+              },
+              "index": {
+                "expr_type": "literal",
+                "value": 19,
+                "data_type": "Int"
+              }
+            }
+          },
+          "source_line": 54,
+          "source_text": "\"89ab\" contains (char at 19 of u1)"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "!=",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "u1"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "u2"
+            }
+          },
+          "source_line": 55,
+          "source_text": "u1 != u2"
+        },
+        {
+          "op": "var_decl",
+          "name": "seed",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 1,
+            "data_type": "Int"
+          },
+          "source_line": 58
+        },
+        {
+          "op": "var_decl",
+          "name": "random",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 2,
+            "data_type": "Int"
+          },
+          "source_line": 59
+        },
+        {
+          "op": "var_decl",
+          "name": "secure",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 3,
+            "data_type": "Int"
+          },
+          "source_line": 60
+        },
+        {
+          "op": "var_decl",
+          "name": "uuid",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 4,
+            "data_type": "Int"
+          },
+          "source_line": 61
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "shadow:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "+",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "+",
+                  "left": {
+                    "expr_type": "var_ref",
+                    "name": "seed"
+                  },
+                  "right": {
+                    "expr_type": "var_ref",
+                    "name": "random"
+                  }
+                },
+                "right": {
+                  "expr_type": "var_ref",
+                  "name": "secure"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "uuid"
+              }
+            }
+          ],
+          "source_line": 62
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "csprng_ok",
+              "data_type": "String"
+            }
+          ],
+          "source_line": 63
+        }
+      ],
+      "canonical_meme": "function is_lower_hex(s: String) -> Bool:\n    define n: Int as length of string s\n    for i from 0 to n - 1:\n        define c: String as char at i of s\n        define is_d: Bool as c >= \"0\" and c <= \"9\"\n        define is_h: Bool as c >= \"a\" and c <= \"f\"\n        if not is_d and not is_h:\n            return false\n    return true\nseed random with 42\ndefine r1: Int as random integer between 1 and 100\ndefine r2: Int as random integer between 1 and 100\ndefine r3: Int as random integer between 1 and 100\nprint \"ints:\", r1, r2, r3\nprint \"floats:\", format random float with 6 decimals, format random float with 6 decimals\nprint \"range:\", format (random float between -5.0 and 5.0) with 6 decimals, format (random float between -5.0 and 5.0) with 6 decimals\nseed random with 42\nassert random integer between 1 and 100 == r1\nassert random integer between 1 and 100 == r2\nassert random integer between 1 and 100 == r3\nseed random with 0\nassert random integer between 5 and 5 == 5\nseed random with -1\ndefine rf_unit: Float as random float\nassert rf_unit >= 0.0 and rf_unit < 1.0\nseed random with 42\ndefine h1: String as secure random hex 16\nseed random with 42\ndefine h2: String as secure random hex 16\nassert length of string h1 == 32\nassert is_lower_hex(h1)\nassert h1 != h2\nassert secure random hex 0 == \"\"\ndefine si: Int as secure random integer between 10 and 20\nassert si >= 10 and si <= 20\nassert secure random integer between 7 and 7 == 7\ndefine u1: String as random uuid\ndefine u2: String as random uuid\nassert length of string u1 == 36\nassert char at 8 of u1 == \"-\" and char at 13 of u1 == \"-\" and char at 18 of u1 == \"-\" and char at 23 of u1 == \"-\"\nassert char at 14 of u1 == \"4\"\nassert \"89ab\" contains char at 19 of u1\nassert u1 != u2\ndefine seed: Int as 1\ndefine random: Int as 2\ndefine secure: Int as 3\ndefine uuid: Int as 4\nprint \"shadow:\", seed + random + secure + uuid\nprint \"csprng_ok\"",
+      "ir": {
+        "statements": [
+          {
+            "op": "func_def",
+            "name": "is_lower_hex",
+            "params": [
+              {
+                "name": "s",
+                "param_type": "String"
+              }
+            ],
+            "return_type": "Bool",
+            "body": [
+              {
+                "op": "var_decl",
+                "name": "n",
+                "var_type": "Int",
+                "value": {
+                  "expr_type": "string_length",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "s"
+                  }
+                },
+                "source_line": 3
+              },
+              {
+                "op": "for_range",
+                "loop_var": "i",
+                "start": {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                },
+                "end": {
+                  "expr_type": "binary_op",
+                  "op": "-",
+                  "left": {
+                    "expr_type": "var_ref",
+                    "name": "n"
+                  },
+                  "right": {
+                    "expr_type": "literal",
+                    "value": 1,
+                    "data_type": "Int"
+                  }
+                },
+                "body": [
+                  {
+                    "op": "var_decl",
+                    "name": "c",
+                    "var_type": "String",
+                    "value": {
+                      "expr_type": "string_char_at",
+                      "target": {
+                        "expr_type": "var_ref",
+                        "name": "s"
+                      },
+                      "index": {
+                        "expr_type": "var_ref",
+                        "name": "i"
+                      }
+                    },
+                    "source_line": 5
+                  },
+                  {
+                    "op": "var_decl",
+                    "name": "is_d",
+                    "var_type": "Bool",
+                    "value": {
+                      "expr_type": "binary_op",
+                      "op": "and",
+                      "left": {
+                        "expr_type": "binary_op",
+                        "op": ">=",
+                        "left": {
+                          "expr_type": "var_ref",
+                          "name": "c"
+                        },
+                        "right": {
+                          "expr_type": "literal",
+                          "value": "0",
+                          "data_type": "String"
+                        }
+                      },
+                      "right": {
+                        "expr_type": "binary_op",
+                        "op": "<=",
+                        "left": {
+                          "expr_type": "var_ref",
+                          "name": "c"
+                        },
+                        "right": {
+                          "expr_type": "literal",
+                          "value": "9",
+                          "data_type": "String"
+                        }
+                      }
+                    },
+                    "source_line": 6
+                  },
+                  {
+                    "op": "var_decl",
+                    "name": "is_h",
+                    "var_type": "Bool",
+                    "value": {
+                      "expr_type": "binary_op",
+                      "op": "and",
+                      "left": {
+                        "expr_type": "binary_op",
+                        "op": ">=",
+                        "left": {
+                          "expr_type": "var_ref",
+                          "name": "c"
+                        },
+                        "right": {
+                          "expr_type": "literal",
+                          "value": "a",
+                          "data_type": "String"
+                        }
+                      },
+                      "right": {
+                        "expr_type": "binary_op",
+                        "op": "<=",
+                        "left": {
+                          "expr_type": "var_ref",
+                          "name": "c"
+                        },
+                        "right": {
+                          "expr_type": "literal",
+                          "value": "f",
+                          "data_type": "String"
+                        }
+                      }
+                    },
+                    "source_line": 7
+                  },
+                  {
+                    "op": "if_stmt",
+                    "condition": {
+                      "expr_type": "binary_op",
+                      "op": "and",
+                      "left": {
+                        "expr_type": "unary_op",
+                        "op": "not",
+                        "operand": {
+                          "expr_type": "var_ref",
+                          "name": "is_d"
+                        }
+                      },
+                      "right": {
+                        "expr_type": "unary_op",
+                        "op": "not",
+                        "operand": {
+                          "expr_type": "var_ref",
+                          "name": "is_h"
+                        }
+                      }
+                    },
+                    "then_body": [
+                      {
+                        "op": "return_stmt",
+                        "value": {
+                          "expr_type": "literal",
+                          "value": false,
+                          "data_type": "Bool"
+                        },
+                        "source_line": 9
+                      }
+                    ],
+                    "else_body": [],
+                    "source_line": 8
+                  }
+                ],
+                "source_line": 4
+              },
+              {
+                "op": "return_stmt",
+                "value": {
+                  "expr_type": "literal",
+                  "value": true,
+                  "data_type": "Bool"
+                },
+                "source_line": 10
+              }
+            ],
+            "source_line": 2
+          },
+          {
+            "op": "seed_random",
+            "seed": {
+              "expr_type": "literal",
+              "value": 42,
+              "data_type": "Int"
+            },
+            "source_line": 12
+          },
+          {
+            "op": "var_decl",
+            "name": "r1",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "random_int",
+              "min_val": {
+                "expr_type": "literal",
+                "value": 1,
+                "data_type": "Int"
+              },
+              "max_val": {
+                "expr_type": "literal",
+                "value": 100,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 13
+          },
+          {
+            "op": "var_decl",
+            "name": "r2",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "random_int",
+              "min_val": {
+                "expr_type": "literal",
+                "value": 1,
+                "data_type": "Int"
+              },
+              "max_val": {
+                "expr_type": "literal",
+                "value": 100,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 14
+          },
+          {
+            "op": "var_decl",
+            "name": "r3",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "random_int",
+              "min_val": {
+                "expr_type": "literal",
+                "value": 1,
+                "data_type": "Int"
+              },
+              "max_val": {
+                "expr_type": "literal",
+                "value": 100,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 15
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "ints:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "r1"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "r2"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "r3"
+              }
+            ],
+            "source_line": 16
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "floats:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "random_float",
+                  "min_val": null,
+                  "max_val": null
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "random_float",
+                  "min_val": null,
+                  "max_val": null
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 17
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "range:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "random_float",
+                  "min_val": {
+                    "expr_type": "literal",
+                    "value": -5.0,
+                    "data_type": "Float"
+                  },
+                  "max_val": {
+                    "expr_type": "literal",
+                    "value": 5.0,
+                    "data_type": "Float"
+                  }
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "random_float",
+                  "min_val": {
+                    "expr_type": "literal",
+                    "value": -5.0,
+                    "data_type": "Float"
+                  },
+                  "max_val": {
+                    "expr_type": "literal",
+                    "value": 5.0,
+                    "data_type": "Float"
+                  }
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 6,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 18
+          },
+          {
+            "op": "seed_random",
+            "seed": {
+              "expr_type": "literal",
+              "value": 42,
+              "data_type": "Int"
+            },
+            "source_line": 21
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "random_int",
+                "min_val": {
+                  "expr_type": "literal",
+                  "value": 1,
+                  "data_type": "Int"
+                },
+                "max_val": {
+                  "expr_type": "literal",
+                  "value": 100,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "r1"
+              }
+            },
+            "source_line": 22,
+            "source_text": "(random integer between 1 and 100) == r1"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "random_int",
+                "min_val": {
+                  "expr_type": "literal",
+                  "value": 1,
+                  "data_type": "Int"
+                },
+                "max_val": {
+                  "expr_type": "literal",
+                  "value": 100,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "r2"
+              }
+            },
+            "source_line": 23,
+            "source_text": "(random integer between 1 and 100) == r2"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "random_int",
+                "min_val": {
+                  "expr_type": "literal",
+                  "value": 1,
+                  "data_type": "Int"
+                },
+                "max_val": {
+                  "expr_type": "literal",
+                  "value": 100,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "r3"
+              }
+            },
+            "source_line": 24,
+            "source_text": "(random integer between 1 and 100) == r3"
+          },
+          {
+            "op": "seed_random",
+            "seed": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            },
+            "source_line": 27
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "random_int",
+                "min_val": {
+                  "expr_type": "literal",
+                  "value": 5,
+                  "data_type": "Int"
+                },
+                "max_val": {
+                  "expr_type": "literal",
+                  "value": 5,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 5,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 28,
+            "source_text": "(random integer between 5 and 5) == 5"
+          },
+          {
+            "op": "seed_random",
+            "seed": {
+              "expr_type": "literal",
+              "value": -1,
+              "data_type": "Int"
+            },
+            "source_line": 29
+          },
+          {
+            "op": "var_decl",
+            "name": "rf_unit",
+            "var_type": "Float",
+            "value": {
+              "expr_type": "random_float",
+              "min_val": null,
+              "max_val": null
+            },
+            "source_line": 30
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": ">=",
+                "left": {
+                  "expr_type": "var_ref",
+                  "name": "rf_unit"
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 0.0,
+                  "data_type": "Float"
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "<",
+                "left": {
+                  "expr_type": "var_ref",
+                  "name": "rf_unit"
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 1.0,
+                  "data_type": "Float"
+                }
+              }
+            },
+            "source_line": 31,
+            "source_text": "rf_unit >= 0.0 and rf_unit < 1.0"
+          },
+          {
+            "op": "seed_random",
+            "seed": {
+              "expr_type": "literal",
+              "value": 42,
+              "data_type": "Int"
+            },
+            "source_line": 34
+          },
+          {
+            "op": "var_decl",
+            "name": "h1",
+            "var_type": "String",
+            "value": {
+              "expr_type": "secure_random_hex",
+              "num_bytes": {
+                "expr_type": "literal",
+                "value": 16,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 35
+          },
+          {
+            "op": "seed_random",
+            "seed": {
+              "expr_type": "literal",
+              "value": 42,
+              "data_type": "Int"
+            },
+            "source_line": 36
+          },
+          {
+            "op": "var_decl",
+            "name": "h2",
+            "var_type": "String",
+            "value": {
+              "expr_type": "secure_random_hex",
+              "num_bytes": {
+                "expr_type": "literal",
+                "value": 16,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 37
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "string_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "h1"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 32,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 38,
+            "source_text": "length of string h1 == 32"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "call",
+              "func_name": "is_lower_hex",
+              "args": [
+                {
+                  "expr_type": "var_ref",
+                  "name": "h1"
+                }
+              ]
+            },
+            "source_line": 39,
+            "source_text": "is_lower_hex(h1)"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "!=",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "h1"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "h2"
+              }
+            },
+            "source_line": 40,
+            "source_text": "h1 != h2"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "secure_random_hex",
+                "num_bytes": {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "",
+                "data_type": "String"
+              }
+            },
+            "source_line": 41,
+            "source_text": "(secure random hex 0) == \"\""
+          },
+          {
+            "op": "var_decl",
+            "name": "si",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "secure_random_int",
+              "min_val": {
+                "expr_type": "literal",
+                "value": 10,
+                "data_type": "Int"
+              },
+              "max_val": {
+                "expr_type": "literal",
+                "value": 20,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 44
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": ">=",
+                "left": {
+                  "expr_type": "var_ref",
+                  "name": "si"
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 10,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "<=",
+                "left": {
+                  "expr_type": "var_ref",
+                  "name": "si"
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 20,
+                  "data_type": "Int"
+                }
+              }
+            },
+            "source_line": 45,
+            "source_text": "si >= 10 and si <= 20"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "secure_random_int",
+                "min_val": {
+                  "expr_type": "literal",
+                  "value": 7,
+                  "data_type": "Int"
+                },
+                "max_val": {
+                  "expr_type": "literal",
+                  "value": 7,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 7,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 46,
+            "source_text": "(secure random integer between 7 and 7) == 7"
+          },
+          {
+            "op": "var_decl",
+            "name": "u1",
+            "var_type": "String",
+            "value": {
+              "expr_type": "random_uuid"
+            },
+            "source_line": 49
+          },
+          {
+            "op": "var_decl",
+            "name": "u2",
+            "var_type": "String",
+            "value": {
+              "expr_type": "random_uuid"
+            },
+            "source_line": 50
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "string_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "u1"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 36,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 51,
+            "source_text": "length of string u1 == 36"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "and",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "and",
+                  "left": {
+                    "expr_type": "binary_op",
+                    "op": "==",
+                    "left": {
+                      "expr_type": "string_char_at",
+                      "target": {
+                        "expr_type": "var_ref",
+                        "name": "u1"
+                      },
+                      "index": {
+                        "expr_type": "literal",
+                        "value": 8,
+                        "data_type": "Int"
+                      }
+                    },
+                    "right": {
+                      "expr_type": "literal",
+                      "value": "-",
+                      "data_type": "String"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "binary_op",
+                    "op": "==",
+                    "left": {
+                      "expr_type": "string_char_at",
+                      "target": {
+                        "expr_type": "var_ref",
+                        "name": "u1"
+                      },
+                      "index": {
+                        "expr_type": "literal",
+                        "value": 13,
+                        "data_type": "Int"
+                      }
+                    },
+                    "right": {
+                      "expr_type": "literal",
+                      "value": "-",
+                      "data_type": "String"
+                    }
+                  }
+                },
+                "right": {
+                  "expr_type": "binary_op",
+                  "op": "==",
+                  "left": {
+                    "expr_type": "string_char_at",
+                    "target": {
+                      "expr_type": "var_ref",
+                      "name": "u1"
+                    },
+                    "index": {
+                      "expr_type": "literal",
+                      "value": 18,
+                      "data_type": "Int"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "literal",
+                    "value": "-",
+                    "data_type": "String"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "string_char_at",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "u1"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 23,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": "-",
+                  "data_type": "String"
+                }
+              }
+            },
+            "source_line": 52,
+            "source_text": "char at 8 of u1 == \"-\" and char at 13 of u1 == \"-\" and char at 18 of u1 == \"-\" and char at 23 of u1 == \"-\""
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "string_char_at",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "u1"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 14,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "4",
+                "data_type": "String"
+              }
+            },
+            "source_line": 53,
+            "source_text": "char at 14 of u1 == \"4\""
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "str_contains",
+              "target": {
+                "expr_type": "literal",
+                "value": "89ab",
+                "data_type": "String"
+              },
+              "substring": {
+                "expr_type": "string_char_at",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "u1"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 19,
+                  "data_type": "Int"
+                }
+              }
+            },
+            "source_line": 54,
+            "source_text": "\"89ab\" contains (char at 19 of u1)"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "!=",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "u1"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "u2"
+              }
+            },
+            "source_line": 55,
+            "source_text": "u1 != u2"
+          },
+          {
+            "op": "var_decl",
+            "name": "seed",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            },
+            "source_line": 58
+          },
+          {
+            "op": "var_decl",
+            "name": "random",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 2,
+              "data_type": "Int"
+            },
+            "source_line": 59
+          },
+          {
+            "op": "var_decl",
+            "name": "secure",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 3,
+              "data_type": "Int"
+            },
+            "source_line": 60
+          },
+          {
+            "op": "var_decl",
+            "name": "uuid",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 4,
+              "data_type": "Int"
+            },
+            "source_line": 61
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "shadow:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "binary_op",
+                "op": "+",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "+",
+                  "left": {
+                    "expr_type": "binary_op",
+                    "op": "+",
+                    "left": {
+                      "expr_type": "var_ref",
+                      "name": "seed"
+                    },
+                    "right": {
+                      "expr_type": "var_ref",
+                      "name": "random"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "var_ref",
+                    "name": "secure"
+                  }
+                },
+                "right": {
+                  "expr_type": "var_ref",
+                  "name": "uuid"
+                }
+              }
+            ],
+            "source_line": 62
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "csprng_ok",
+                "data_type": "String"
+              }
+            ],
+            "source_line": 63
+          }
+        ],
+        "imported_definitions": [],
+        "module_files": {}
+      },
+      "module_files": {}
+    }
+  }
+}

@@ -336,3 +336,47 @@ exit raw mode
 - `is terminal` matches before `is digit` / `is upper` / `is lower` / `is letter`.
 - `read key within <ms> milliseconds` scans for `milliseconds` at paren/bracket
   depth `0`.
+
+---
+
+## 9. Random & CSPRNG (Wave S3B)
+
+Memelang provides both a deterministic seeded PRNG (SplitMix64, initial state
+`88172645463325252`) and an independent OS-backed CSPRNG (`getrandom` /
+`arc4random_buf` / `/dev/urandom` / `secrets` / `crypto/rand` /
+`node:crypto`). Seeding the PRNG never affects CSPRNG outputs.
+
+```meme
+seed random with 42
+define roll: Int as random integer between 1 and 6
+define unit: Float as random float
+define temp: Float as random float between -5.0 and 5.0
+
+define nonce: String as secure random hex 16
+define pin: Int as secure random integer between 1000 and 9999
+define id: String as random uuid
+
+assert roll >= 1 and roll <= 6
+assert unit >= 0.0 and unit < 1.0
+assert temp >= -5.0 and temp < 5.0
+assert length of string nonce == 32
+assert pin >= 1000 and pin <= 9999
+assert length of string id == 36
+print "ok"
+```
+
+- **`seed random with <Int>`:** sets the global SplitMix64 state to
+  `(uint64_t)seed`.
+- **`random float`:** returns a uniform `Float` in `[0.0, 1.0)`.
+- **`random float between <lo> and <hi>`:** returns a `Float` in `[lo, hi)`;
+  rejects non-finite bounds, `lo > hi`, or infinite `hi - lo` (`exit 1`).
+- **`random integer between <lo> and <hi>`:** inclusive `[lo, hi]` using
+  unbiased rejection sampling; rejects `hi < lo` (`exit 1`).
+- **`secure random hex <n_bytes>`:** returns `2 * n_bytes` lowercase hex
+  characters from the OS CSPRNG. Negative literals are rejected statically;
+  runtime bounds are `0..1048576` (`0` returns `""`).
+- **`secure random integer between <lo> and <hi>`:** inclusive `[lo, hi]`
+  unbiased OS CSPRNG integer; rejects `hi < lo` (`exit 1`).
+- **`random uuid`:** returns a lowercase RFC 9562 UUID v4 (36 characters).
+- The words `seed`, `random`, `secure`, and `uuid` are contextual and remain
+  valid variable names.

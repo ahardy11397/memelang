@@ -91,8 +91,13 @@ from memelang.ir.schema import (
     PrintRawStmt,
     PrintStmt,
     ProgramIR,
+    RandomFloatExpr,
     RandomIntExpr,
     RandomListExpr,
+    RandomUuidExpr,
+    SecureRandomHexExpr,
+    SecureRandomIntExpr,
+    SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
     ReadInputExpr,
@@ -200,6 +205,7 @@ def _rust_type(meme_type: MemeType | str, records: set[str] | None = None) -> st
 class _RustGen(BaseGen):
     def __init__(self) -> None:
         self.uses_random = False
+        self.uses_csprng = False
         self.uses_input = False
         self.uses_json_io = False
         self.uses_file_io = False
@@ -677,6 +683,24 @@ class _RustGen(BaseGen):
             self.uses_terminal_size = True
             return "_meme_terminal_size()"
 
+        if isinstance(expr, RandomFloatExpr):
+            self.uses_random = True
+            if expr.min_val is not None and expr.max_val is not None:
+                return f"_meme_rand_float_range({self.gen_expr(expr.min_val, scope)}, {self.gen_expr(expr.max_val, scope)})"
+            return "_meme_rand_float()"
+
+        if isinstance(expr, SecureRandomHexExpr):
+            self.uses_csprng = True
+            return f"_meme_secure_random_hex({self.gen_expr(expr.num_bytes, scope)})"
+
+        if isinstance(expr, SecureRandomIntExpr):
+            self.uses_csprng = True
+            return f"_meme_secure_random_int({self.gen_expr(expr.min_val, scope)}, {self.gen_expr(expr.max_val, scope)})"
+
+        if isinstance(expr, RandomUuidExpr):
+            self.uses_csprng = True
+            return "_meme_random_uuid()"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -816,6 +840,10 @@ class _RustGen(BaseGen):
         if isinstance(stmt, SleepMsStmt):
             self.uses_sleep_ms = True
             return [f"{pad}_meme_sleep_ms({self.gen_expr(stmt.duration_ms, scope)});"]
+
+        if isinstance(stmt, SeedRandomStmt):
+            self.uses_random = True
+            return [f"{pad}_meme_seed_random({self.gen_expr(stmt.seed, scope)});"]
 
         if isinstance(stmt, IfStmt):
             lines = [f"{pad}if {self.gen_expr(stmt.condition, scope)} {{"]
@@ -1692,34 +1720,141 @@ def generate_rust(ir: ProgramIR) -> str:
     if gen.uses_random:
         preamble.extend(
             [
+                "static _MEME_RNG_STATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(88172645463325252u64);",
+                "",
+                "fn _meme_seed_random(seed: i64) {",
+                "    _MEME_RNG_STATE.store(seed as u64, std::sync::atomic::Ordering::Relaxed);",
+                "}",
+                "",
                 "fn _meme_next_u64() -> u64 {",
-                "    use std::sync::atomic::{AtomicU64, Ordering};",
-                "    use std::time::{SystemTime, UNIX_EPOCH};",
-                "    static STATE: AtomicU64 = AtomicU64::new(0);",
-                "    let mut cur = STATE.load(Ordering::Relaxed);",
-                "    if cur == 0 {",
-                "        let nanos = SystemTime::now()",
-                "            .duration_since(UNIX_EPOCH)",
-                "            .map(|d| d.as_nanos() as u64)",
-                "            .unwrap_or(0x9E3779B97F4A7C15);",
-                "        cur = nanos ^ 0xBF58476D1CE4E5B9;",
-                "    }",
-                "    let mut z = cur.wrapping_add(0x9E3779B97F4A7C15);",
-                "    STATE.store(z, Ordering::Relaxed);",
-                "    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);",
-                "    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);",
+                "    let s = _MEME_RNG_STATE.load(std::sync::atomic::Ordering::Relaxed).wrapping_add(0x9E3779B97F4A7C15u64);",
+                "    _MEME_RNG_STATE.store(s, std::sync::atomic::Ordering::Relaxed);",
+                "    let mut z = s;",
+                "    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9u64);",
+                "    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EBu64);",
                 "    z ^ (z >> 31)",
                 "}",
                 "",
+                "fn _meme_rand_float() -> f64 {",
+                "    ((_meme_next_u64() >> 11) as f64) * (1.0f64 / 9007199254740992.0f64)",
+                "}",
+                "",
+                "fn _meme_nextafter(from: f64, to: f64) -> f64 {",
+                "    if from.is_nan() || to.is_nan() { return f64::NAN; }",
+                "    if from == to { return to; }",
+                "    if from == 0.0 {",
+                "        return if to > 0.0 { f64::from_bits(1) } else { f64::from_bits((1u64 << 63) | 1) };",
+                "    }",
+                "    let bits = from.to_bits();",
+                "    if (to > from) == (from > 0.0) { f64::from_bits(bits + 1) } else { f64::from_bits(bits - 1) }",
+                "}",
+                "",
+                "fn _meme_rand_float_range(lo: f64, hi: f64) -> f64 {",
+                "    if !lo.is_finite() || !hi.is_finite() || lo > hi || !(hi - lo).is_finite() {",
+                "        eprintln!(\"Error: random float range invalid\");",
+                "        std::process::exit(1);",
+                "    }",
+                "    let r = _meme_rand_float();",
+                "    if lo == hi { return lo; }",
+                "    let mut v = lo + r * (hi - lo);",
+                "    if v >= hi { v = _meme_nextafter(hi, lo); }",
+                "    v",
+                "}",
+                "",
                 "fn _meme_rand_int(lo: i64, hi: i64) -> i64 {",
-                "    if hi <= lo { return lo; }",
-                "    let span = (hi as i128 - lo as i128 + 1) as u64;",
-                "    lo + (_meme_next_u64() % span) as i64",
+                "    if hi < lo {",
+                "        eprintln!(\"Error: random integer range invalid\");",
+                "        std::process::exit(1);",
+                "    }",
+                "    if hi == lo { return lo; }",
+                "    let diff = (hi as u64).wrapping_sub(lo as u64);",
+                "    if diff == u64::MAX { return _meme_next_u64() as i64; }",
+                "    let range = diff + 1;",
+                "    let threshold = range.wrapping_neg() % range;",
+                "    loop {",
+                "        let r = _meme_next_u64();",
+                "        if r >= threshold {",
+                "            return (lo as u64).wrapping_add(r % range) as i64;",
+                "        }",
+                "    }",
                 "}",
                 "",
                 "fn _meme_rand_list(count: i64, lo: i64, hi: i64) -> std::rc::Rc<Vec<i64>> {",
                 "    let n = if count < 0 { 0 } else { count as usize };",
                 "    std::rc::Rc::new((0..n).map(|_| _meme_rand_int(lo, hi)).collect())",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_csprng:
+        preamble.extend(
+            [
+                "fn _meme_os_random_bytes(buf: &mut [u8]) {",
+                "    use std::io::Read;",
+                "    let mut f = match std::fs::File::open(\"/dev/urandom\") {",
+                "        Ok(f) => f,",
+                "        Err(_) => {",
+                "            eprintln!(\"Error: failed to read OS random bytes\");",
+                "            std::process::exit(1);",
+                "        }",
+                "    };",
+                "    if f.read_exact(buf).is_err() {",
+                "        eprintln!(\"Error: failed to read OS random bytes\");",
+                "        std::process::exit(1);",
+                "    }",
+                "}",
+                "",
+                "fn _meme_secure_random_hex(n_bytes: i64) -> String {",
+                "    if n_bytes < 0 || n_bytes > 1048576 {",
+                "        eprintln!(\"Error: secure random byte count out of range (0..1048576)\");",
+                "        std::process::exit(1);",
+                "    }",
+                "    if n_bytes == 0 { return String::new(); }",
+                "    let mut buf = vec![0u8; n_bytes as usize];",
+                "    _meme_os_random_bytes(&mut buf);",
+                "    const HEX: &[u8; 16] = b\"0123456789abcdef\";",
+                "    let mut out = String::with_capacity(buf.len() * 2);",
+                "    for b in buf {",
+                "        out.push(HEX[(b >> 4) as usize] as char);",
+                "        out.push(HEX[(b & 0x0f) as usize] as char);",
+                "    }",
+                "    out",
+                "}",
+                "",
+                "fn _meme_secure_random_int(lo: i64, hi: i64) -> i64 {",
+                "    if hi < lo {",
+                "        eprintln!(\"Error: secure random range invalid\");",
+                "        std::process::exit(1);",
+                "    }",
+                "    if hi == lo { return lo; }",
+                "    let diff = (hi as u64).wrapping_sub(lo as u64);",
+                "    let mut raw = [0u8; 8];",
+                "    if diff == u64::MAX {",
+                "        _meme_os_random_bytes(&mut raw);",
+                "        return u64::from_le_bytes(raw) as i64;",
+                "    }",
+                "    let range = diff + 1;",
+                "    let threshold = range.wrapping_neg() % range;",
+                "    loop {",
+                "        _meme_os_random_bytes(&mut raw);",
+                "        let r = u64::from_le_bytes(raw);",
+                "        if r >= threshold {",
+                "            return (lo as u64).wrapping_add(r % range) as i64;",
+                "        }",
+                "    }",
+                "}",
+                "",
+                "fn _meme_random_uuid() -> String {",
+                "    let mut b = [0u8; 16];",
+                "    _meme_os_random_bytes(&mut b);",
+                "    b[6] = (b[6] & 0x0f) | 0x40;",
+                "    b[8] = (b[8] & 0x3f) | 0x80;",
+                "    format!(",
+                "        \"{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}\",",
+                "        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],",
+                "        b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]",
+                "    )",
                 "}",
                 "",
             ]

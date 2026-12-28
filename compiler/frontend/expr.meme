@@ -137,6 +137,8 @@ function try_consume_unary_prefix(tokens: List<Token>, cur_pos: Int, end_pos: In
         return UnaryPrefixStep(matched=true, kind="builtin", val="float_of", next_pos=cur_pos + 2)
     if u_tok.kind != "string" and u_tok.value == "int" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].kind != "string" and (tokens[cur_pos + 1].value == "of" or tokens[cur_pos + 1].value == "from"):
         return UnaryPrefixStep(matched=true, kind="builtin", val="int_of", next_pos=cur_pos + 2)
+    if u_tok.kind != "string" and u_tok.value == "secure" and cur_pos + 2 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "random" and tokens[cur_pos + 2].kind != "string" and tokens[cur_pos + 2].value == "hex":
+        return UnaryPrefixStep(matched=true, kind="builtin", val="secure_random_hex", next_pos=cur_pos + 3)
     return UnaryPrefixStep(matched=false, kind="", val="", next_pos=cur_pos)
 
 function scan_stop_tok_end(tokens: List<Token>, start_pos: Int, end_pos: Int, paren_map: List<Int>, base_pos: Int, stop_or_else: Bool, stop_arith: Bool) -> Int:
@@ -246,6 +248,52 @@ function parse_fs_env_prefix_expr_depth(tokens: List<Token>, cur_pos: Int, end_p
         return ParseExprResult(node=make_opaque(tokens_to_string(tokens, cur_pos, arg_end), tok.line), next_pos=arg_end, has_error=true)
     define arg_res: ParseExprResult as parse_expr_depth(tokens, arg_start, arg_end, depth + 1)
     return ParseExprResult(node=make_wrapper("builtin", op_name, tok.line, arg_res.node), next_pos=arg_end, has_error=arg_res.has_error)
+
+function parse_between_expr_depth(tokens: List<Token>, cur_pos: Int, end_pos: Int, paren_map: List<Int>, base_pos: Int, op_name: String, kw_len: Int, depth: Int) -> ParseExprResult:
+    define tok: Token as tokens[cur_pos]
+    if depth > 128:
+        return ParseExprResult(node=make_opaque("max expression depth exceeded", tok.line), next_pos=end_pos, has_error=true)
+    define lo_start: Int as cur_pos + kw_len
+    define p_d: Int as 0
+    define b_d: Int as 0
+    define c_d: Int as 0
+    define and_pos: Int as -1
+    for scan_i from lo_start to end_pos - 1:
+        define sk: Token as tokens[scan_i]
+        if sk.kind != "string":
+            if sk.value == "(":
+                set p_d to p_d + 1
+            else if sk.value == ")":
+                if p_d == 0:
+                    break
+                set p_d to p_d - 1
+            else if sk.value == "[":
+                set b_d to b_d + 1
+            else if sk.value == "]":
+                if b_d == 0:
+                    break
+                set b_d to b_d - 1
+            else if sk.value == "{":
+                set c_d to c_d + 1
+            else if sk.value == "}":
+                if c_d == 0:
+                    break
+                set c_d to c_d - 1
+            else if p_d == 0 and b_d == 0 and c_d == 0 and sk.value == "and":
+                set and_pos to scan_i
+                break
+    if and_pos == -1 or and_pos <= lo_start:
+        return ParseExprResult(node=make_opaque(tokens_to_string(tokens, cur_pos, end_pos), tok.line), next_pos=end_pos, has_error=true)
+    define hi_start: Int as and_pos + 1
+    define hi_end: Int as scan_stop_tok_end(tokens, hi_start, end_pos, paren_map, base_pos, true, false)
+    if hi_start >= hi_end:
+        return ParseExprResult(node=make_opaque(tokens_to_string(tokens, cur_pos, hi_end), tok.line), next_pos=hi_end, has_error=true)
+    define lo_res: ParseExprResult as parse_expr_depth(tokens, lo_start, and_pos, depth + 1)
+    define hi_res: ParseExprResult as parse_expr_depth(tokens, hi_start, hi_end, depth + 1)
+    define ch_list: List<Node> as empty List<Node>
+    append lo_res.node to ch_list
+    append hi_res.node to ch_list
+    return ParseExprResult(node=make_block("builtin", op_name, tok.line, ch_list), next_pos=hi_end, has_error=lo_res.has_error or hi_res.has_error)
 
 function parse_read_line_opt_expr_depth(tokens: List<Token>, cur_pos: Int, end_pos: Int, paren_map: List<Int>, base_pos: Int, depth: Int) -> ParseExprResult:
     define tok: Token as tokens[cur_pos]
@@ -575,6 +623,29 @@ function parse_primary_or_prefix_depth(tokens: List<Token>, cur_pos: Int, end_po
         set handled to true
     else if tok.kind != "string" and tok.value == "math" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "pi":
         set prim_node to make_leaf("builtin", "math_pi", tok.line)
+        set next_pos to cur_pos + 2
+        set handled to true
+    else if tok.kind != "string" and tok.value == "secure" and cur_pos + 3 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "random" and tokens[cur_pos + 2].kind != "string" and (tokens[cur_pos + 2].value == "integer" or tokens[cur_pos + 2].value == "number") and tokens[cur_pos + 3].kind != "string" and tokens[cur_pos + 3].value == "between":
+        define sr_res: ParseExprResult as parse_between_expr_depth(tokens, cur_pos, end_pos, paren_map, base_pos, "secure_random_int", 4, depth + 1)
+        set prim_node to sr_res.node
+        set next_pos to sr_res.next_pos
+        set handled to true
+    else if tok.kind != "string" and tok.value == "random" and cur_pos + 2 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "float" and tokens[cur_pos + 2].kind != "string" and tokens[cur_pos + 2].value == "between":
+        define rf_res: ParseExprResult as parse_between_expr_depth(tokens, cur_pos, end_pos, paren_map, base_pos, "random_float_range", 3, depth + 1)
+        set prim_node to rf_res.node
+        set next_pos to rf_res.next_pos
+        set handled to true
+    else if tok.kind != "string" and tok.value == "random" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "float":
+        set prim_node to make_leaf("builtin", "random_float", tok.line)
+        set next_pos to cur_pos + 2
+        set handled to true
+    else if tok.kind != "string" and tok.value == "random" and cur_pos + 2 < end_pos and tokens[cur_pos + 1].kind != "string" and (tokens[cur_pos + 1].value == "integer" or tokens[cur_pos + 1].value == "number") and tokens[cur_pos + 2].kind != "string" and tokens[cur_pos + 2].value == "between":
+        define ri_res: ParseExprResult as parse_between_expr_depth(tokens, cur_pos, end_pos, paren_map, base_pos, "random_int", 3, depth + 1)
+        set prim_node to ri_res.node
+        set next_pos to ri_res.next_pos
+        set handled to true
+    else if tok.kind != "string" and tok.value == "random" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "uuid":
+        set prim_node to make_leaf("builtin", "random_uuid", tok.line)
         set next_pos to cur_pos + 2
         set handled to true
     else if tok.value == "argument" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].value == "count":

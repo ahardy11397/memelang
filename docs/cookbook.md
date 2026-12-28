@@ -314,3 +314,18 @@ print "distance:", format dist with 2 decimals
 print "angle:", format angle_deg with 1 decimals
 print "clamped pct:", pct
 ```
+
+---
+
+## 18. Seeded sampling & CSPRNG nonces/UUIDs (Wave S3B)
+
+```meme
+seed random with 42
+define sample: Int as random integer between 1 and 100
+define weight: Float as random float between -0.5 and 0.5
+define nonce: String as secure random hex 16
+define req_id: String as random uuid
+
+print "sample:", sample, "weight:", format weight with 4 decimals
+print "nonce len:", length of string nonce, "uuid len:", length of string req_id
+```

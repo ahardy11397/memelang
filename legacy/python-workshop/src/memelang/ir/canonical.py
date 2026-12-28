@@ -75,8 +75,13 @@ from memelang.ir.schema import (
     PrintRawStmt,
     PrintStmt,
     ProgramIR,
+    RandomFloatExpr,
     RandomIntExpr,
     RandomListExpr,
+    RandomUuidExpr,
+    SecureRandomHexExpr,
+    SecureRandomIntExpr,
+    SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
     ReadInputExpr,
@@ -146,7 +151,8 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
         return expr.name
 
     if isinstance(expr, RandomIntExpr):
-        return f"random integer between {format_expr(expr.min_val)} and {format_expr(expr.max_val)}"
+        res = f"random integer between {format_expr(expr.min_val)} and {format_expr(expr.max_val)}"
+        return f"({res})" if parent_prec > 3 else res
 
     if isinstance(expr, RandomListExpr):
         return (
@@ -467,6 +473,23 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
             return "read key"
         return f"read key within {format_expr(expr.timeout_ms)} milliseconds"
 
+    if isinstance(expr, RandomFloatExpr):
+        if expr.min_val is not None and expr.max_val is not None:
+            res = f"random float between {format_expr(expr.min_val)} and {format_expr(expr.max_val)}"
+            return f"({res})" if parent_prec > 3 else res
+        return "random float"
+
+    if isinstance(expr, SecureRandomHexExpr):
+        res = f"secure random hex {format_expr(expr.num_bytes, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, SecureRandomIntExpr):
+        res = f"secure random integer between {format_expr(expr.min_val)} and {format_expr(expr.max_val)}"
+        return f"({res})" if parent_prec > 3 else res
+
+    if isinstance(expr, RandomUuidExpr):
+        return "random uuid"
+
     raise TypeError(f"Unsupported expression node: {type(expr)!r}")
 
 
@@ -680,6 +703,9 @@ def _format_stmt(stmt: IRStatement, indent: int = 0) -> list[str]:
 
     if isinstance(stmt, SleepMsStmt):
         return [f"{pad}sleep {format_expr(stmt.duration_ms)} milliseconds"]
+
+    if isinstance(stmt, SeedRandomStmt):
+        return [f"{pad}seed random with {format_expr(stmt.seed)}"]
 
     if isinstance(stmt, ImportStmt):
         return [f"{pad}use {stmt.module}"]

@@ -91,8 +91,13 @@ from memelang.ir.schema import (
     PrintRawStmt,
     PrintStmt,
     ProgramIR,
+    RandomFloatExpr,
     RandomIntExpr,
     RandomListExpr,
+    RandomUuidExpr,
+    SecureRandomHexExpr,
+    SecureRandomIntExpr,
+    SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
     ReadInputExpr,
@@ -153,6 +158,7 @@ def _py_ident(name: str) -> str:
 class _PyGen(BaseGen):
     def __init__(self) -> None:
         self.uses_random = False
+        self.uses_csprng = False
         self.uses_math = False
         self.uses_json_io = False
         self.uses_file_io = False
@@ -581,6 +587,24 @@ class _PyGen(BaseGen):
             self.uses_terminal_size = True
             return "_meme_terminal_size()"
 
+        if isinstance(expr, RandomFloatExpr):
+            self.uses_random = True
+            if expr.min_val is not None and expr.max_val is not None:
+                return f"_meme_rand_float_range({self.gen_expr(expr.min_val, scope)}, {self.gen_expr(expr.max_val, scope)})"
+            return "_meme_rand_float()"
+
+        if isinstance(expr, SecureRandomHexExpr):
+            self.uses_csprng = True
+            return f"_meme_secure_random_hex({self.gen_expr(expr.num_bytes, scope)})"
+
+        if isinstance(expr, SecureRandomIntExpr):
+            self.uses_csprng = True
+            return f"_meme_secure_random_int({self.gen_expr(expr.min_val, scope)}, {self.gen_expr(expr.max_val, scope)})"
+
+        if isinstance(expr, RandomUuidExpr):
+            self.uses_csprng = True
+            return "_meme_random_uuid()"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -710,6 +734,10 @@ class _PyGen(BaseGen):
         if isinstance(stmt, SleepMsStmt):
             self.uses_sleep_ms = True
             return [f"{pad}_meme_sleep_ms({self.gen_expr(stmt.duration_ms, scope)})"]
+
+        if isinstance(stmt, SeedRandomStmt):
+            self.uses_random = True
+            return [f"{pad}_meme_seed_random({self.gen_expr(stmt.seed, scope)})"]
 
         if isinstance(stmt, IfStmt):
             lines = [f"{pad}if {self.gen_expr(stmt.condition, scope)}:"]
@@ -1252,7 +1280,7 @@ def generate_python(ir: ProgramIR) -> str:
         header.append("import json as _meme_json")
     if gen.uses_json_io or gen.uses_file_io or gen.uses_input or gen.uses_env or gen.uses_current_dir or gen.uses_change_dir or gen.uses_set_env_var or gen.uses_read_line_opt or gen.uses_run_interactive or gen.uses_raw_mode or gen.uses_is_terminal or gen.uses_terminal_size or gen.uses_read_key:
         header.append("import os as _meme_os")
-    if gen.uses_json_io or gen.uses_file_io or gen.uses_argv or gen.uses_assert or gen.uses_stderr or gen.uses_read_line_opt or gen.uses_input or gen.uses_run_interactive:
+    if gen.uses_json_io or gen.uses_file_io or gen.uses_argv or gen.uses_assert or gen.uses_stderr or gen.uses_read_line_opt or gen.uses_input or gen.uses_run_interactive or gen.uses_random or gen.uses_csprng:
         header.append("import sys as _meme_sys")
     if gen.uses_run_command or gen.uses_run_interactive:
         header.append("import subprocess as _meme_subprocess")
@@ -1266,7 +1294,9 @@ def generate_python(ir: ProgramIR) -> str:
     if gen.uses_math:
         header.append("import math as _meme_math")
     if gen.uses_random:
-        header.append("import random as _meme_random")
+        header.append("import math as _meme_rand_math")
+    if gen.uses_csprng:
+        header.append("import secrets as _meme_secrets")
     if gen.uses_time or gen.uses_read_key or gen.uses_sleep_ms:
         header.append("import time as _meme_time")
     if gen.uses_raw_mode or gen.uses_terminal_size:
@@ -1936,8 +1966,91 @@ def generate_python(ir: ProgramIR) -> str:
     if gen.uses_random:
         header.extend(
             [
+                "_MEME_RNG_STATE = 88172645463325252",
+                "_MEME_U64_MASK = 0xFFFFFFFFFFFFFFFF",
+                "def _meme_seed_random(seed: int) -> None:",
+                "    global _MEME_RNG_STATE",
+                "    _MEME_RNG_STATE = _meme_builtins.int(seed) & _MEME_U64_MASK",
+                "def _meme_rand64() -> int:",
+                "    global _MEME_RNG_STATE",
+                "    _MEME_RNG_STATE = (_MEME_RNG_STATE + 0x9E3779B97F4A7C15) & _MEME_U64_MASK",
+                "    _z = _MEME_RNG_STATE",
+                "    _z = ((_z ^ (_z >> 30)) * 0xBF58476D1CE4E5B9) & _MEME_U64_MASK",
+                "    _z = ((_z ^ (_z >> 27)) * 0x94D049BB133111EB) & _MEME_U64_MASK",
+                "    return (_z ^ (_z >> 31)) & _MEME_U64_MASK",
+                "def _meme_rand_float() -> float:",
+                "    return (_meme_rand64() >> 11) * (1.0 / 9007199254740992.0)",
+                "def _meme_rand_float_range(lo: float, hi: float) -> float:",
+                "    _lo = _meme_builtins.float(lo)",
+                "    _hi = _meme_builtins.float(hi)",
+                "    if not _meme_rand_math.isfinite(_lo) or not _meme_rand_math.isfinite(_hi) or _lo > _hi or not _meme_rand_math.isfinite(_hi - _lo):",
+                "        _meme_builtins.print('Error: random float range invalid', file=_meme_sys.stderr)",
+                "        _meme_sys.exit(1)",
+                "    _r = _meme_rand_float()",
+                "    if _lo == _hi:",
+                "        return _lo",
+                "    _v = _lo + _r * (_hi - _lo)",
+                "    if _v >= _hi:",
+                "        _v = _meme_rand_math.nextafter(_hi, _lo)",
+                "    return _v",
                 "def _meme_rand_int(lo: int, hi: int) -> int:",
-                "    return lo if hi <= lo else _meme_random.randint(lo, hi)",
+                "    _lo = _meme_builtins.int(lo)",
+                "    _hi = _meme_builtins.int(hi)",
+                "    if _hi < _lo:",
+                "        _meme_builtins.print('Error: random integer range invalid', file=_meme_sys.stderr)",
+                "        _meme_sys.exit(1)",
+                "    if _hi == _lo:",
+                "        return _lo",
+                "    _diff = ((_hi & _MEME_U64_MASK) - (_lo & _MEME_U64_MASK)) & _MEME_U64_MASK",
+                "    if _diff == _MEME_U64_MASK:",
+                "        _r = _meme_rand64()",
+                "        return _r - 0x10000000000000000 if _r >= 0x8000000000000000 else _r",
+                "    _rng = _diff + 1",
+                "    _thr = (0x10000000000000000 - _rng) % _rng",
+                "    while True:",
+                "        _r = _meme_rand64()",
+                "        if _r >= _thr:",
+                "            return _lo + (_r % _rng)",
+                "",
+            ]
+        )
+
+    if gen.uses_csprng:
+        header.extend(
+            [
+                "def _meme_secure_random_hex(n_bytes: int) -> str:",
+                "    _n = _meme_builtins.int(n_bytes)",
+                "    if _n < 0 or _n > 1048576:",
+                "        _meme_builtins.print('Error: secure random byte count out of range (0..1048576)', file=_meme_sys.stderr)",
+                "        _meme_sys.exit(1)",
+                "    if _n == 0:",
+                "        return ''",
+                "    return _meme_secrets.token_hex(_n)",
+                "def _meme_secure_random_int(lo: int, hi: int) -> int:",
+                "    _lo = _meme_builtins.int(lo)",
+                "    _hi = _meme_builtins.int(hi)",
+                "    if _hi < _lo:",
+                "        _meme_builtins.print('Error: secure random range invalid', file=_meme_sys.stderr)",
+                "        _meme_sys.exit(1)",
+                "    if _hi == _lo:",
+                "        return _lo",
+                "    _mask = 0xFFFFFFFFFFFFFFFF",
+                "    _diff = ((_hi & _mask) - (_lo & _mask)) & _mask",
+                "    if _diff == _mask:",
+                "        _r = _meme_builtins.int.from_bytes(_meme_secrets.token_bytes(8), 'little')",
+                "        return _r - 0x10000000000000000 if _r >= 0x8000000000000000 else _r",
+                "    _rng = _diff + 1",
+                "    _thr = (0x10000000000000000 - _rng) % _rng",
+                "    while True:",
+                "        _r = _meme_builtins.int.from_bytes(_meme_secrets.token_bytes(8), 'little')",
+                "        if _r >= _thr:",
+                "            return _lo + (_r % _rng)",
+                "def _meme_random_uuid() -> str:",
+                "    _b = bytearray(_meme_secrets.token_bytes(16))",
+                "    _b[6] = (_b[6] & 0x0F) | 0x40",
+                "    _b[8] = (_b[8] & 0x3F) | 0x80",
+                "    _h = _b.hex()",
+                "    return f'{_h[0:8]}-{_h[8:12]}-{_h[12:16]}-{_h[16:20]}-{_h[20:32]}'",
                 "",
             ]
         )

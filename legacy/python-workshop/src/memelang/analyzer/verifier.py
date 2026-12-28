@@ -87,8 +87,13 @@ from memelang.ir.schema import (
     PrintRawStmt,
     PrintStmt,
     ProgramIR,
+    RandomFloatExpr,
     RandomIntExpr,
     RandomListExpr,
+    RandomUuidExpr,
+    SecureRandomHexExpr,
+    SecureRandomIntExpr,
+    SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
     ReadInputExpr,
@@ -1448,6 +1453,48 @@ class _StaticChecker:
                 )
             return "Optional<String>"
 
+        if isinstance(expr, RandomFloatExpr):
+            if expr.min_val is not None or expr.max_val is not None:
+                if expr.min_val is None or expr.max_val is None:
+                    raise StaticVerificationError(
+                        "`random_float` requires both bounds or neither", stmt_idx
+                    )
+                self._expect_type(
+                    expr.min_val, "Float", scope, stmt_idx, "`random_float` lower bound must be Float"
+                )
+                self._expect_type(
+                    expr.max_val, "Float", scope, stmt_idx, "`random_float` upper bound must be Float"
+                )
+                _check_literal_bounds(expr.min_val, expr.max_val, stmt_idx)
+            return "Float"
+
+        if isinstance(expr, SecureRandomHexExpr):
+            self._expect_type(
+                expr.num_bytes,
+                "Int",
+                scope,
+                stmt_idx,
+                "`secure_random_hex` byte count must be Int",
+            )
+            if _extract_negative_int_literal(expr.num_bytes) is not None:
+                raise StaticVerificationError(
+                    "secure random byte count cannot be negative", stmt_idx
+                )
+            return "String"
+
+        if isinstance(expr, SecureRandomIntExpr):
+            self._expect_type(
+                expr.min_val, "Int", scope, stmt_idx, "`secure_random_int` lower bound must be Int"
+            )
+            self._expect_type(
+                expr.max_val, "Int", scope, stmt_idx, "`secure_random_int` upper bound must be Int"
+            )
+            _check_literal_bounds(expr.min_val, expr.max_val, stmt_idx)
+            return "Int"
+
+        if isinstance(expr, RandomUuidExpr):
+            return "String"
+
         if isinstance(expr, (ReadJsonRecordExpr, ReadJsonRecordsExpr)):
             self._expect_type(
                 expr.filepath,
@@ -2419,6 +2466,16 @@ class _StaticChecker:
                 scope,
                 stmt_idx,
                 "`sleep_ms` duration must be Int",
+            )
+            return False
+
+        if isinstance(stmt, SeedRandomStmt):
+            self._expect_type(
+                stmt.seed,
+                "Int",
+                scope,
+                stmt_idx,
+                "`seed_random` seed must be Int",
             )
             return False
 

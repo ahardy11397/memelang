@@ -32,9 +32,9 @@ function get_expr_prec(node: Node) -> Int:
     if node.kind == "unary_op" or node.kind == "optional" or node.kind == "value_of" or node.kind == "text_of" or node.kind == "is_digit" or node.kind == "is_letter" or node.kind == "is_upper" or node.kind == "is_lower":
         return 6
     if node.kind == "builtin":
-        if node.value == "argument_count" or node.value == "current_dir" or node.value == "current_epoch" or node.value == "is_terminal" or node.value == "terminal_size" or node.value == "math_pi" or starts_with(node.value, "read "):
+        if node.value == "argument_count" or node.value == "current_dir" or node.value == "current_epoch" or node.value == "is_terminal" or node.value == "terminal_size" or node.value == "math_pi" or node.value == "random_float" or node.value == "random_uuid" or starts_with(node.value, "read "):
             return 7
-        if node.value == "join" or node.value == "split" or node.value == "replace":
+        if node.value == "join" or node.value == "split" or node.value == "replace" or node.value == "random_float_range" or node.value == "random_int" or node.value == "secure_random_int":
             return 3
         return 6
     return 7
@@ -286,6 +286,22 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
             return "terminal size"
         if node.value == "math_pi":
             return "math pi"
+        if node.value == "random_float":
+            return "random float"
+        if node.value == "random_uuid":
+            return "random uuid"
+        if node.value == "random_float_range" and length of node.children >= 2:
+            return "random float between " + emit_expr_depth(node.children[0], depth + 1) + " and " + emit_expr_depth(node.children[1], depth + 1)
+        if node.value == "random_int" and length of node.children >= 2:
+            return "random integer between " + emit_expr_depth(node.children[0], depth + 1) + " and " + emit_expr_depth(node.children[1], depth + 1)
+        if node.value == "secure_random_int" and length of node.children >= 2:
+            return "secure random integer between " + emit_expr_depth(node.children[0], depth + 1) + " and " + emit_expr_depth(node.children[1], depth + 1)
+        if node.value == "secure_random_hex" and node.child is not nothing:
+            define ch: Node as value of node.child
+            define ch_str: String as emit_expr_depth(ch, depth + 1)
+            if get_expr_prec(ch) < 6:
+                return "secure random hex (" + ch_str + ")"
+            return "secure random hex " + ch_str
         if node.value == "read_line_opt":
             return "read line"
         if node.value == "read_key":
@@ -293,7 +309,11 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
                 return "read key within " + emit_expr_depth(value of node.child, depth + 1) + " milliseconds"
             return "read key"
         if node.value == "format_decimals":
-            return "format " + emit_expr_depth(node.children[0], depth + 1) + " with " + emit_expr_depth(node.children[1], depth + 1) + " decimals"
+            define tgt: Node as node.children[0]
+            define tgt_str: String as emit_expr_depth(tgt, depth + 1)
+            if get_expr_prec(tgt) < 6:
+                set tgt_str to "(" + tgt_str + ")"
+            return "format " + tgt_str + " with " + emit_expr_depth(node.children[1], depth + 1) + " decimals"
         if node.value == "split":
             return "split " + emit_expr_depth(node.children[0], depth + 1) + " by " + emit_expr_depth(node.children[1], depth + 1)
         if node.value == "join":
@@ -607,6 +627,10 @@ function emit_stmt(node: Node, level: Int) -> List<String>:
     else if node.kind == "sleep_ms":
         if node.child is not nothing:
             append ind + "sleep " + emit_expr(value of node.child) + " milliseconds" to lines
+
+    else if node.kind == "seed_random":
+        if node.child is not nothing:
+            append ind + "seed random with " + emit_expr(value of node.child) to lines
 
     else if node.kind == "print-raw":
         define a_strs: List<String> as empty List<String>

@@ -75,7 +75,7 @@ Every release below closes concrete gaps from the live `memelang` and `auto-file
 *Unblocks `meme-nn`, `auto-file` (`detector.py`, `naming.py`, `security.py`), and lays the numeric/clock foundation for `all-seeing-eye`.*
 
 - [x] Core & transcendental math builtins: `abs`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `int of`, `math pi`, `sqrt`, `pow`, `exp`, `log`, `tanh`, `sin`, `cos`, `atan2`, `hypot` *(Wave S3A)*
-- [ ] Seeded PRNG + OS-backed CSPRNG: deterministic float/int RNG for `meme-nn` & rendering, plus cryptographic random hex/bytes for nonces and UUIDs
+- [x] Seeded PRNG + OS-backed CSPRNG: deterministic float/int RNG for `meme-nn` & rendering, plus cryptographic random hex/bytes for nonces and UUIDs *(Wave S3B)*
 - [ ] First-class binary buffers (`Bytes` and `FloatBuffer`): NUL-safe binary file read/write, chunked streaming reads, streaming `sha256 of file` (64 KB chunks), and `base64 encode` / `base64 decode`
 - [ ] Filesystem metadata & monotonic timing: `file stat` (`FileStat`: `size`, `mtime`, `ctime`, `is_file`, `is_dir`, `is_symlink`), `realpath` / symlink-containment verification, and high-resolution `monotonic ms` clock
 

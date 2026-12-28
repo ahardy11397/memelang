@@ -111,6 +111,10 @@ Built-in records (always available without `record_def`; never redefine): `Proce
 - `{"expr_type": "is_terminal"}` (`is terminal`, returns `"Bool"`, true iff both stdin and stdout are TTYs)
 - `{"expr_type": "terminal_size"}` (`terminal size`, returns `"Optional<TerminalSize>"`, `nothing` when not a TTY or unavailable)
 - `{"expr_type": "read_key", "timeout_ms": <optional Int expr or null>}` (`read key` or `read key within <ms> milliseconds`, returns `"Optional<String>"` decoded canonical key name or `nothing` on EOF/timeout)
+- `{"expr_type": "random_float", "min_val": <optional Float expr or null>, "max_val": <optional Float expr or null>}` (`random float` or `random float between <lo> and <hi>`, returns deterministic SplitMix64 `"Float"` in `[0, 1)` or `[lo, hi)`)
+- `{"expr_type": "secure_random_hex", "num_bytes": <Int expr>}` (`secure random hex <n>`, OS CSPRNG lowercase hex `"String"`, `0..1048576` bytes)
+- `{"expr_type": "secure_random_int", "min_val": <Int expr>, "max_val": <Int expr>}` (`secure random integer between <lo> and <hi>`, unbiased OS CSPRNG `"Int"`)
+- `{"expr_type": "random_uuid"}` (`random uuid`, RFC 9562 v4 lowercase UUID `"String"` from OS CSPRNG)
 - `{"expr_type": "read_json_list", "filepath": <String expr>, "element_type": "Float", "default_val": <optional default expr>}` (`read json file <path> as List<T> or else nothing` where `element_type` is `"Int"`, `"Float"`, `"String"`, or `"Bool"`, or `read JSON number list from <path>` defaulting to `"Float"`)
 - `{"expr_type": "read_json_record", "record_name": "User", "filepath": <String expr>, "default_val": <optional default expr>}` (`read json record <RecordName> from file <path> or else nothing`, returns `"Optional<RecordName>"`)
 - `{"expr_type": "read_json_records", "record_name": "User", "filepath": <String expr>, "default_val": <optional default expr>}` (`read json records <RecordName> from file <path> or else nothing`, returns `"Optional<List<RecordName>>"`)
@@ -168,6 +172,7 @@ Built-in records (always available without `record_def`; never redefine): `Proce
 - `{"op": "exit_raw_mode"}` (`exit raw mode`, restores original TTY mode if raw mode is active)
 - `{"op": "print_raw", "expressions": [<expr>, ...]}` (`print without newline <expr>, ...`, space-separated stdout output with no trailing newline and immediate flush)
 - `{"op": "sleep_ms", "duration_ms": <Int expr>}` (`sleep <ms> milliseconds`, EINTR-safe millisecond sleep; `<= 0` is a no-op)
+- `{"op": "seed_random", "seed": <Int expr>}` (`seed random with <seed>`, sets deterministic SplitMix64 PRNG state; never affects OS CSPRNG)
 - `{"op": "import_stmt", "module": "math_utils"}` (`use <module-name>`, bare identifier, top-level only)
 - `{"op": "test_block_stmt", "name": "my_test", "body": [...]}` (`test <name>:` top-level test block with assertions, skipped during normal execution, runnable via `--meme-test <name>`)
 

@@ -118,6 +118,8 @@ function router_is_multiword_starter(words: List<String>) -> Bool:
         return true
     if w0 == "read":
         return w1 == "String" or w1 == "Int" or w1 == "Float" or w1 == "Bool" or w1 == "line" or w1 == "string" or w1 == "lines" or w1 == "json"
+    if w0 == "seed" and w1 == "random" and length of words >= 3 and words[2] == "with":
+        return true
     return false
 
 function router_is_exit_with_code(words: List<String>) -> Bool:

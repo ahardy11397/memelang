@@ -817,6 +817,39 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
             if not tr.ok:
                 return tr
             return ok_expr("{\n" + p1 + "\"expr_type\": \"read_key\",\n" + p1 + "\"timeout_ms\": " + tr.json + "\n" + p0 + "}", "read key within " + tr.canon + " milliseconds", 7, "Optional<String>")
+        if bv == "random_float":
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"random_float\",\n" + p1 + "\"min_val\": null,\n" + p1 + "\"max_val\": null\n" + p0 + "}", "random float", 7, "Float")
+        if bv == "random_uuid":
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"random_uuid\"\n" + p0 + "}", "random uuid", 7, "String")
+        if bv == "random_float_range" and length of node.children >= 2:
+            define lor: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 0)
+            if not lor.ok:
+                return lor
+            define hir: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 0)
+            if not hir.ok:
+                return hir
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"random_float\",\n" + p1 + "\"min_val\": " + lor.json + ",\n" + p1 + "\"max_val\": " + hir.json + "\n" + p0 + "}", canon_wrap("random float between " + lor.canon + " and " + hir.canon, 3, parent_prec), 3, "Float")
+        if bv == "random_int" and length of node.children >= 2:
+            define lor: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 0)
+            if not lor.ok:
+                return lor
+            define hir: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 0)
+            if not hir.ok:
+                return hir
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"random_int\",\n" + p1 + "\"min_val\": " + lor.json + ",\n" + p1 + "\"max_val\": " + hir.json + "\n" + p0 + "}", canon_wrap("random integer between " + lor.canon + " and " + hir.canon, 3, parent_prec), 3, "Int")
+        if bv == "secure_random_hex" and node.child is not nothing:
+            define nbr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not nbr.ok:
+                return nbr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"secure_random_hex\",\n" + p1 + "\"num_bytes\": " + nbr.json + "\n" + p0 + "}", canon_wrap("secure random hex " + nbr.canon, 5, parent_prec), 5, "String")
+        if bv == "secure_random_int" and length of node.children >= 2:
+            define lor: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 0)
+            if not lor.ok:
+                return lor
+            define hir: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 0)
+            if not hir.ok:
+                return hir
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"secure_random_int\",\n" + p1 + "\"min_val\": " + lor.json + ",\n" + p1 + "\"max_val\": " + hir.json + "\n" + p0 + "}", canon_wrap("secure random integer between " + lor.canon + " and " + hir.canon, 3, parent_prec), 3, "Int")
         if bv == "argument" and node.child is not nothing:
             define ir: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
             if not ir.ok:
@@ -1398,6 +1431,16 @@ function lower_stmt(node: Node, env: LowerEnv, indent: Int, canon_level: Int) ->
             return err_stmt(dr.error, env.symbols)
         define j: String as "{\n" + p1 + "\"op\": \"sleep_ms\",\n" + p1 + "\"duration_ms\": " + dr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
         append pad + "sleep " + dr.canon + " milliseconds" to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "seed_random":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "seed_random", node.line), env.symbols)
+        define sr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not sr.ok:
+            return err_stmt(sr.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"seed_random\",\n" + p1 + "\"seed\": " + sr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "seed random with " + sr.canon to clines
         return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
 
     if sk == "if":

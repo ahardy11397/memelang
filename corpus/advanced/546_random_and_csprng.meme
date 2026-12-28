@@ -1,0 +1,63 @@
+# Seeded SplitMix64 PRNG and OS-backed CSPRNG (Wave S3B)
+function is_lower_hex(s: String) -> Bool:
+    define n: Int as length of string s
+    for i from 0 to n - 1:
+        define c: String as char at i of s
+        define is_d: Bool as c >= "0" and c <= "9"
+        define is_h: Bool as c >= "a" and c <= "f"
+        if not is_d and not is_h:
+            return false
+    return true
+
+seed random with 42
+define r1: Int as random integer between 1 and 100
+define r2: Int as random integer between 1 and 100
+define r3: Int as random integer between 1 and 100
+print "ints:", r1, r2, r3
+print "floats:", format random float with 6 decimals, format random float with 6 decimals
+print "range:", format (random float between -5.0 and 5.0) with 6 decimals, format (random float between -5.0 and 5.0) with 6 decimals
+
+# Deterministic reproducibility
+seed random with 42
+assert (random integer between 1 and 100) == r1
+assert (random integer between 1 and 100) == r2
+assert (random integer between 1 and 100) == r3
+
+# Zero and negative seeds plus singleton range
+seed random with 0
+assert (random integer between 5 and 5) == 5
+seed random with -1
+define rf_unit: Float as random float
+assert rf_unit >= 0.0 and rf_unit < 1.0
+
+# OS-backed CSPRNG hex is isolated from PRNG seeding
+seed random with 42
+define h1: String as secure random hex 16
+seed random with 42
+define h2: String as secure random hex 16
+assert length of string h1 == 32
+assert is_lower_hex(h1)
+assert h1 != h2
+assert (secure random hex 0) == ""
+
+# OS-backed CSPRNG integer bounds and singleton range
+define si: Int as secure random integer between 10 and 20
+assert si >= 10 and si <= 20
+assert (secure random integer between 7 and 7) == 7
+
+# RFC 9562 UUID v4 format and uniqueness
+define u1: String as random uuid
+define u2: String as random uuid
+assert length of string u1 == 36
+assert char at 8 of u1 == "-" and char at 13 of u1 == "-" and char at 18 of u1 == "-" and char at 23 of u1 == "-"
+assert char at 14 of u1 == "4"
+assert "89ab" contains (char at 19 of u1)
+assert u1 != u2
+
+# Non-collision check: contextual words remain valid variable names
+define seed: Int as 1
+define random: Int as 2
+define secure: Int as 3
+define uuid: Int as 4
+print "shadow:", seed + random + secure + uuid
+print "csprng_ok"

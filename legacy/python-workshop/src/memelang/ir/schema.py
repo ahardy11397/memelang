@@ -533,6 +533,27 @@ class ReadKeyExpr(IRNode):
     timeout_ms: IRExpr | None = None
 
 
+class RandomFloatExpr(IRNode):
+    expr_type: Literal["random_float"] = "random_float"
+    min_val: IRExpr | None = None
+    max_val: IRExpr | None = None
+
+
+class SecureRandomHexExpr(IRNode):
+    expr_type: Literal["secure_random_hex"] = "secure_random_hex"
+    num_bytes: IRExpr
+
+
+class SecureRandomIntExpr(IRNode):
+    expr_type: Literal["secure_random_int"] = "secure_random_int"
+    min_val: IRExpr
+    max_val: IRExpr
+
+
+class RandomUuidExpr(IRNode):
+    expr_type: Literal["random_uuid"] = "random_uuid"
+
+
 IRExpr = Annotated[
     LiteralExpr
     | ListLiteralExpr
@@ -605,7 +626,11 @@ IRExpr = Annotated[
     | ReadLineOptExpr
     | IsTerminalExpr
     | TerminalSizeExpr
-    | ReadKeyExpr,
+    | ReadKeyExpr
+    | RandomFloatExpr
+    | SecureRandomHexExpr
+    | SecureRandomIntExpr
+    | RandomUuidExpr,
     Field(discriminator="expr_type"),
 ]
 
@@ -983,6 +1008,12 @@ class SleepMsStmt(IRNode):
     source_line: int | None = None
 
 
+class SeedRandomStmt(IRNode):
+    op: Literal["seed_random"] = "seed_random"
+    seed: IRExpr
+    source_line: int | None = None
+
+
 IRStatement = Annotated[
     VarDeclStmt
     | AssignStmt
@@ -1029,7 +1060,8 @@ IRStatement = Annotated[
     | EnterRawModeStmt
     | ExitRawModeStmt
     | PrintRawStmt
-    | SleepMsStmt,
+    | SleepMsStmt
+    | SeedRandomStmt,
     Field(discriminator="op"),
 ]
 
@@ -1150,6 +1182,10 @@ IntOfExpr.model_rebuild()
 MathConstExpr.model_rebuild()
 MathFuncExpr.model_rebuild()
 ReadKeyExpr.model_rebuild()
+RandomFloatExpr.model_rebuild()
+SecureRandomHexExpr.model_rebuild()
+SecureRandomIntExpr.model_rebuild()
+RandomUuidExpr.model_rebuild()
 VarDeclStmt.model_rebuild()
 AssignStmt.model_rebuild()
 CompoundAssignStmt.model_rebuild()
@@ -1196,6 +1232,7 @@ EnterRawModeStmt.model_rebuild()
 ExitRawModeStmt.model_rebuild()
 PrintRawStmt.model_rebuild()
 SleepMsStmt.model_rebuild()
+SeedRandomStmt.model_rebuild()
 AmbiguityCandidate.model_rebuild()
 AmbiguityDiagnostic.model_rebuild()
 SynthesisResult.model_rebuild()

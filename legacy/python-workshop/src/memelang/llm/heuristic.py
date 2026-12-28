@@ -92,8 +92,13 @@ from memelang.ir.schema import (
     PrintRawStmt,
     PrintStmt,
     ProgramIR,
+    RandomFloatExpr,
     RandomIntExpr,
     RandomListExpr,
+    RandomUuidExpr,
+    SecureRandomHexExpr,
+    SecureRandomIntExpr,
+    SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
     ReadInputExpr,
@@ -898,6 +903,97 @@ class _ExprParser:
                 self.consume("IDENT")
                 self.consume("IDENT")
                 return MathConstExpr(name="pi")
+
+            if (
+                t.val.lower() == "secure"
+                and self.pos + 2 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "random"
+                and self.tokens[self.pos + 2].kind == "IDENT"
+                and self.tokens[self.pos + 2].val.lower() == "hex"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                self.consume("IDENT")
+                n_bytes = self.parse_unary()
+                return SecureRandomHexExpr(num_bytes=n_bytes)
+
+            if (
+                t.val.lower() == "secure"
+                and self.pos + 3 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "random"
+                and self.tokens[self.pos + 2].kind == "IDENT"
+                and self.tokens[self.pos + 2].val.lower() in ("integer", "number")
+                and self.tokens[self.pos + 3].kind == "IDENT"
+                and self.tokens[self.pos + 3].val.lower() == "between"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                self.consume("IDENT")
+                self.consume("IDENT")
+                lo_e = self.parse_add()
+                and_tok = self.consume("IDENT")
+                if and_tok.val.lower() != "and":
+                    raise LLMProviderError(
+                        f"Expected 'and' in 'secure random integer between' expression, got {and_tok.val!r}"
+                    )
+                hi_e = self.parse_add()
+                return SecureRandomIntExpr(min_val=lo_e, max_val=hi_e)
+
+            if (
+                t.val.lower() == "random"
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "uuid"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                return RandomUuidExpr()
+
+            if (
+                t.val.lower() == "random"
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "float"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                if (
+                    (nxt := self.peek())
+                    and nxt.kind == "IDENT"
+                    and nxt.val.lower() == "between"
+                ):
+                    self.consume("IDENT")
+                    lo_e = self.parse_add()
+                    and_tok = self.consume("IDENT")
+                    if and_tok.val.lower() != "and":
+                        raise LLMProviderError(
+                            f"Expected 'and' in 'random float between' expression, got {and_tok.val!r}"
+                        )
+                    hi_e = self.parse_add()
+                    return RandomFloatExpr(min_val=lo_e, max_val=hi_e)
+                return RandomFloatExpr()
+
+            if (
+                t.val.lower() == "random"
+                and self.pos + 2 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() in ("integer", "number")
+                and self.tokens[self.pos + 2].kind == "IDENT"
+                and self.tokens[self.pos + 2].val.lower() == "between"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                self.consume("IDENT")
+                lo_e = self.parse_add()
+                and_tok = self.consume("IDENT")
+                if and_tok.val.lower() != "and":
+                    raise LLMProviderError(
+                        f"Expected 'and' in 'random integer between' expression, got {and_tok.val!r}"
+                    )
+                hi_e = self.parse_add()
+                return RandomIntExpr(min_val=lo_e, max_val=hi_e)
 
             if (
                 t.val.lower() == "is"
@@ -1710,7 +1806,13 @@ def _parse_expr(
         s,
         flags=re.IGNORECASE,
     )
-    if m_rand_list:
+    if (
+        m_rand_list
+        and not re.search(r"\bsecure$", m_rand_list.group(1).strip(), flags=re.IGNORECASE)
+        and m_rand_list.group(1).count("(") == m_rand_list.group(1).count(")")
+        and m_rand_list.group(1).count("[") == m_rand_list.group(1).count("]")
+        and not (m_rand_list.group(3) and (")" in m_rand_list.group(3) and m_rand_list.group(3).count(")") > m_rand_list.group(3).count("(")))
+    ):
         count_e = _parse_expr(m_rand_list.group(1), symbols, func_returns, records)
         if m_rand_list.group(2) and m_rand_list.group(3):
             lo_e = _parse_expr(m_rand_list.group(2), symbols, func_returns, records)
@@ -1733,11 +1835,11 @@ def _parse_expr(
         )
 
     m_rand_int = re.fullmatch(
-        r"(?:a\s+)?random\s+(?:integer|number)\s+between\s+(.+?)\s+and\s+(.+)",
+        r"a\s+random\s+(?:integer|number)\s+between\s+(.+?)\s+and\s+(.+)",
         s,
         flags=re.IGNORECASE,
     )
-    if m_rand_int:
+    if m_rand_int and not re.search(r"==|!=|<=|>=|<|>", m_rand_int.group(2)):
         return RandomIntExpr(
             min_val=_parse_expr(m_rand_int.group(1), symbols, func_returns, records),
             max_val=_parse_expr(m_rand_int.group(2), symbols, func_returns, records),
@@ -2042,6 +2144,12 @@ def _guess_expr_type(
         return "Optional<TerminalSize>"
     if isinstance(expr, ReadKeyExpr):
         return "Optional<String>"
+    if isinstance(expr, RandomFloatExpr):
+        return "Float"
+    if isinstance(expr, (SecureRandomHexExpr, RandomUuidExpr)):
+        return "String"
+    if isinstance(expr, SecureRandomIntExpr):
+        return "Int"
     if isinstance(expr, (StringSplitExpr, ListFilesExpr)):
         return "List<String>"
     if isinstance(expr, (StrEndsWithExpr, StrStartsWithExpr, StrContainsExpr, FileExistsExpr, IsDigitExpr, IsLetterExpr, IsUpperExpr, IsLowerExpr, IsTerminalExpr)):
@@ -3063,6 +3171,15 @@ class HeuristicProvider:
         if m_sleep:
             return SleepMsStmt(
                 duration_ms=_pe(m_sleep.group(1)), source_line=line.lineno
+            )
+
+        # `seed random with <expr>`
+        m_seed_rand = re.fullmatch(
+            r"seed\s+random\s+with\s+(.+)", text, flags=re.IGNORECASE
+        )
+        if m_seed_rand:
+            return SeedRandomStmt(
+                seed=_pe(m_seed_rand.group(1)), source_line=line.lineno
             )
 
         # `exit with code <expr>`

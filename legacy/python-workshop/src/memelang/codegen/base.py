@@ -55,8 +55,12 @@ from memelang.ir.schema import (
     ParseIntExpr,
     ParseIntOrDefaultExpr,
     ProgramIR,
+    RandomFloatExpr,
     RandomIntExpr,
     RandomListExpr,
+    RandomUuidExpr,
+    SecureRandomHexExpr,
+    SecureRandomIntExpr,
     ReadFileLinesExpr,
     ReadFileStringExpr,
     ReadInputExpr,
@@ -395,6 +399,12 @@ class BaseGen:
             return "Optional<TerminalSize>"
         if isinstance(expr, ReadKeyExpr):
             return "Optional<String>"
+        if isinstance(expr, RandomFloatExpr):
+            return "Float"
+        if isinstance(expr, (SecureRandomHexExpr, RandomUuidExpr)):
+            return "String"
+        if isinstance(expr, SecureRandomIntExpr):
+            return "Int"
         if isinstance(expr, StringSplitExpr):
             return "List<String>"
         if isinstance(expr, ListFilesExpr):

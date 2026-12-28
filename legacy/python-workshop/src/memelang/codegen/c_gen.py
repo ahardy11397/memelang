@@ -110,8 +110,13 @@ from memelang.ir.schema import (
     PrintRawStmt,
     PrintStmt,
     ProgramIR,
+    RandomFloatExpr,
     RandomIntExpr,
     RandomListExpr,
+    RandomUuidExpr,
+    SecureRandomHexExpr,
+    SecureRandomIntExpr,
+    SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
     ReadInputExpr,
@@ -302,6 +307,7 @@ def _collect_types_from_stmt(stmt: IRStatement, out: set[str]) -> None:
 class _CGen(BaseGen):
     def __init__(self) -> None:
         self.uses_random = False
+        self.uses_csprng = False
         self.uses_input = False
         self.uses_str_helpers = False
         self.uses_json_io = False
@@ -903,6 +909,24 @@ class _CGen(BaseGen):
             self.uses_terminal_size = True
             return "_meme_terminal_size()"
 
+        if isinstance(expr, RandomFloatExpr):
+            self.uses_random = True
+            if expr.min_val is not None and expr.max_val is not None:
+                return f"_meme_rand_float_range({self.gen_expr(expr.min_val, scope, 'Float')}, {self.gen_expr(expr.max_val, scope, 'Float')})"
+            return "_meme_rand_float()"
+
+        if isinstance(expr, SecureRandomHexExpr):
+            self.uses_csprng = True
+            return f"_meme_secure_random_hex({self.gen_expr(expr.num_bytes, scope, 'Int')})"
+
+        if isinstance(expr, SecureRandomIntExpr):
+            self.uses_csprng = True
+            return f"_meme_secure_random_int({self.gen_expr(expr.min_val, scope, 'Int')}, {self.gen_expr(expr.max_val, scope, 'Int')})"
+
+        if isinstance(expr, RandomUuidExpr):
+            self.uses_csprng = True
+            return "_meme_random_uuid()"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -1069,9 +1093,21 @@ class _CGen(BaseGen):
             fmts = [f"{self._fmt_function_name(self.infer_type(e, scope))}({self.gen_expr(e, scope)})" for e in stmt.expressions]
             suffix = "" if is_raw else "\\n"
             fmt_str = " ".join(["%s"] * len(stmt.expressions)) + suffix
-            lines = [f'{pad}{target_fn}"{fmt_str}", {", ".join(fmts)});']
+            if len(fmts) == 1:
+                lines = [f'{pad}{target_fn}"{fmt_str}", {fmts[0]});']
+                if is_raw:
+                    lines.append(f"{pad}fflush(stdout);")
+                return lines
+            lines = [f"{pad}{{"]
+            pvars: list[str] = []
+            for idx, fmt_expr in enumerate(fmts):
+                pv = f"_meme_print_arg_{idx}"
+                lines.append(f"{pad}    const char* {pv} = {fmt_expr};")
+                pvars.append(pv)
+            lines.append(f'{pad}    {target_fn}"{fmt_str}", {", ".join(pvars)});')
             if is_raw:
-                lines.append(f"{pad}fflush(stdout);")
+                lines.append(f"{pad}    fflush(stdout);")
+            lines.append(f"{pad}}}")
             return lines
 
         if isinstance(stmt, EnterRawModeStmt):
@@ -1085,6 +1121,10 @@ class _CGen(BaseGen):
         if isinstance(stmt, SleepMsStmt):
             self.uses_sleep_ms = True
             return [f"{pad}_meme_sleep_ms({self.gen_expr(stmt.duration_ms, scope, 'Int')});"]
+
+        if isinstance(stmt, SeedRandomStmt):
+            self.uses_random = True
+            return [f"{pad}_meme_seed_random({self.gen_expr(stmt.seed, scope, 'Int')});"]
 
         if isinstance(stmt, IfStmt):
             lines = [f"{pad}if ({self.gen_expr(stmt.condition, scope)}) {{"]
@@ -4068,21 +4108,47 @@ def generate_c(ir: ProgramIR) -> str:
         "",
     ]
 
-    # Random helpers
+    # Random helpers (SplitMix64)
     random_helpers = [
         "static uint64_t _meme_rng_state = 88172645463325252ULL;",
+        "static inline void _meme_seed_random(int64_t seed) {",
+        "    _meme_rng_state = (uint64_t)seed;",
+        "}",
         "static inline uint64_t _meme_rand64(void) {",
-        "    uint64_t x = _meme_rng_state;",
-        "    x ^= x << 13;",
-        "    x ^= x >> 7;",
-        "    x ^= x << 17;",
-        "    return _meme_rng_state = x;",
+        "    _meme_rng_state += 0x9E3779B97F4A7C15ULL;",
+        "    uint64_t z = _meme_rng_state;",
+        "    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;",
+        "    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;",
+        "    return z ^ (z >> 31);",
+        "}",
+        "static inline double _meme_rand_float(void) {",
+        "    return (double)(_meme_rand64() >> 11) * (1.0 / 9007199254740992.0);",
+        "}",
+        "static inline double _meme_rand_float_range(double lo, double hi) {",
+        "    if (!isfinite(lo) || !isfinite(hi) || lo > hi || !isfinite(hi - lo)) {",
+        "        fprintf(stderr, \"Error: random float range invalid\\n\");",
+        "        exit(1);",
+        "    }",
+        "    double r = _meme_rand_float();",
+        "    if (lo == hi) return lo;",
+        "    double v = lo + r * (hi - lo);",
+        "    if (v >= hi) v = nextafter(hi, lo);",
+        "    return v;",
         "}",
         "static inline int64_t _meme_rand_int(int64_t lo, int64_t hi) {",
-        "    if (hi <= lo) return lo;",
+        "    if (hi < lo) {",
+        "        fprintf(stderr, \"Error: random integer range invalid\\n\");",
+        "        exit(1);",
+        "    }",
+        "    if (hi == lo) return lo;",
         "    uint64_t diff = (uint64_t)hi - (uint64_t)lo;",
         "    if (diff == UINT64_MAX) return (int64_t)_meme_rand64();",
-        "    return (int64_t)((uint64_t)lo + (_meme_rand64() % (diff + 1)));",
+        "    uint64_t range = diff + 1ULL;",
+        "    uint64_t threshold = (0ULL - range) % range;",
+        "    for (;;) {",
+        "        uint64_t r = _meme_rand64();",
+        "        if (r >= threshold) return (int64_t)((uint64_t)lo + (r % range));",
+        "    }",
         "}",
         "",
     ]
@@ -5518,6 +5584,105 @@ def generate_c(ir: ProgramIR) -> str:
             "#include <sys/ioctl.h>",
         ]
 
+    csprng_helpers: list[str] = []
+    if gen.uses_csprng:
+        headers[-1:-1] = [
+            "#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__) && !defined(__NetBSD__)",
+            "#include <sys/random.h>",
+            "#endif",
+        ]
+        csprng_helpers = [
+            "static inline void _meme_os_random_bytes(unsigned char* buf, size_t len) {",
+            "#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)",
+            "    if (len > 0) arc4random_buf(buf, len);",
+            "#else",
+            "    size_t off = 0;",
+            "    while (off < len) {",
+            "        ssize_t n = getrandom(buf + off, len - off, 0);",
+            "        if (n > 0) { off += (size_t)n; continue; }",
+            "        if (n < 0 && errno == EINTR) continue;",
+            "        if (n < 0 && errno == ENOSYS) {",
+            "            int fd = open(\"/dev/urandom\", O_RDONLY | O_CLOEXEC);",
+            "            if (fd < 0) { fprintf(stderr, \"Error: failed to read OS random bytes\\n\"); exit(1); }",
+            "            while (off < len) {",
+            "                ssize_t r = read(fd, buf + off, len - off);",
+            "                if (r > 0) { off += (size_t)r; continue; }",
+            "                if (r < 0 && errno == EINTR) continue;",
+            "                close(fd);",
+            "                fprintf(stderr, \"Error: failed to read OS random bytes\\n\");",
+            "                exit(1);",
+            "            }",
+            "            close(fd);",
+            "            return;",
+            "        }",
+            "        fprintf(stderr, \"Error: failed to read OS random bytes\\n\");",
+            "        exit(1);",
+            "    }",
+            "#endif",
+            "}",
+            "static inline char* _meme_secure_random_hex(int64_t n_bytes) {",
+            "    if (n_bytes < 0 || n_bytes > 1048576) {",
+            "        fprintf(stderr, \"Error: secure random byte count out of range (0..1048576)\\n\");",
+            "        exit(1);",
+            "    }",
+            "    if (n_bytes == 0) {",
+            "        char* e = (char*)malloc(1);",
+            "        if (!e) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "        e[0] = '\\0';",
+            "        return e;",
+            "    }",
+            "    size_t n = (size_t)n_bytes;",
+            "    unsigned char* buf = (unsigned char*)malloc(n);",
+            "    if (!buf) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    _meme_os_random_bytes(buf, n);",
+            "    static const char kHex[] = \"0123456789abcdef\";",
+            "    char* out = (char*)malloc(n * 2 + 1);",
+            "    if (!out) { free(buf); printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    for (size_t i = 0; i < n; ++i) {",
+            "        out[i * 2] = kHex[(buf[i] >> 4) & 0x0F];",
+            "        out[i * 2 + 1] = kHex[buf[i] & 0x0F];",
+            "    }",
+            "    out[n * 2] = '\\0';",
+            "    free(buf);",
+            "    return out;",
+            "}",
+            "static inline uint64_t _meme_csprng_u64(void) {",
+            "    unsigned char b[8];",
+            "    _meme_os_random_bytes(b, 8);",
+            "    uint64_t v = 0;",
+            "    for (int i = 0; i < 8; ++i) v |= ((uint64_t)b[i]) << (i * 8);",
+            "    return v;",
+            "}",
+            "static inline int64_t _meme_secure_random_int(int64_t lo, int64_t hi) {",
+            "    if (hi < lo) {",
+            "        fprintf(stderr, \"Error: secure random range invalid\\n\");",
+            "        exit(1);",
+            "    }",
+            "    if (hi == lo) return lo;",
+            "    uint64_t diff = (uint64_t)hi - (uint64_t)lo;",
+            "    if (diff == UINT64_MAX) return (int64_t)_meme_csprng_u64();",
+            "    uint64_t range = diff + 1ULL;",
+            "    uint64_t threshold = (0ULL - range) % range;",
+            "    for (;;) {",
+            "        uint64_t r = _meme_csprng_u64();",
+            "        if (r >= threshold) return (int64_t)((uint64_t)lo + (r % range));",
+            "    }",
+            "}",
+            "static inline char* _meme_random_uuid(void) {",
+            "    unsigned char b[16];",
+            "    _meme_os_random_bytes(b, 16);",
+            "    b[6] = (unsigned char)((b[6] & 0x0F) | 0x40);",
+            "    b[8] = (unsigned char)((b[8] & 0x3F) | 0x80);",
+            "    char* out = (char*)malloc(37);",
+            "    if (!out) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    snprintf(out, 37, \"%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x\",",
+            "             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],",
+            "             b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);",
+            "    return out;",
+            "}",
+            "",
+        ]
+
     out = (
         headers
         + record_fwd_decls
@@ -5528,6 +5693,7 @@ def generate_c(ir: ProgramIR) -> str:
         + input_helpers
         + argv_helpers
         + random_helpers
+        + csprng_helpers
         + json_helpers
         + struct_decls
         + all_protos

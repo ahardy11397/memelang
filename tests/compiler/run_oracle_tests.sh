@@ -1048,6 +1048,61 @@ do
 done
 
 echo ""
+echo "=== Wave S3B: Seeded PRNG & OS-Backed CSPRNG ==="
+run_oracle_case "546_random_and_csprng" "$ROOT_DIR/corpus/advanced/546_random_and_csprng.meme"
+
+if [ -x "$ROOT_DIR/build/bin/meme-tools" ]; then
+    echo -n "Running Wave S3B emit roundtrip: 546_random_and_csprng ... "
+    "$ROOT_DIR/build/bin/meme-tools" emit "$ROOT_DIR/corpus/advanced/546_random_and_csprng.meme" > "$TMP_DIR/s3b_emit_546.meme"
+    if "$TRANSPILER_BIN" check "$TMP_DIR/s3b_emit_546.meme" > "$TMP_DIR/s3b_emit_chk.log" 2>&1 && \
+       "$DRIVER_BIN" run "$ROOT_DIR/corpus/advanced/546_random_and_csprng.meme" > "$TMP_DIR/s3b_orig_546.out" && \
+       "$DRIVER_BIN" run "$TMP_DIR/s3b_emit_546.meme" > "$TMP_DIR/s3b_emit_546.out" && \
+       diff -u "$TMP_DIR/s3b_orig_546.out" "$TMP_DIR/s3b_emit_546.out" > "$TMP_DIR/s3b_emit_diff.log"; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAILED"
+        cat "$TMP_DIR/s3b_emit_chk.log" "$TMP_DIR/s3b_emit_diff.log"
+        failed=$((failed + 1))
+    fi
+fi
+
+cat > "$TMP_DIR/s3b_neg_hex.meme" <<'EOF'
+define h: String as secure random hex -1
+EOF
+run_negative_check_case "wave_s3b_neg_hex" "$TMP_DIR/s3b_neg_hex.meme"
+
+cat > "$TMP_DIR/s3b_neg_int_range.meme" <<'EOF'
+define n: Int as random integer between 10 and 2
+EOF
+run_negative_check_case "wave_s3b_neg_int_range" "$TMP_DIR/s3b_neg_int_range.meme"
+
+for case_spec in \
+    "float_range|define lo: Float as 5.0\ndefine hi: Float as 1.0\nprint random float between lo and hi|Error: random float range invalid" \
+    "int_range|define lo: Int as 10\ndefine hi: Int as 2\nprint random integer between lo and hi|Error: random integer range invalid" \
+    "sec_hex_neg|define n: Int as -1\nprint secure random hex n|Error: secure random byte count out of range (0..1048576)" \
+    "sec_hex_big|define n: Int as 1048577\nprint secure random hex n|Error: secure random byte count out of range (0..1048576)" \
+    "sec_int_range|define lo: Int as 10\ndefine hi: Int as 2\nprint secure random integer between lo and hi|Error: secure random range invalid"
+do
+    IFS='|' read -r cname csrc cmsg <<< "$case_spec"
+    echo -n "Running native random error: wave_s3b_${cname} ... "
+    printf '%b\n' "$csrc" > "$TMP_DIR/s3b_${cname}.meme"
+    "$TRANSPILER_BIN" transpile "$TMP_DIR/s3b_${cname}.meme" -o "$TMP_DIR/s3b_${cname}.c"
+    gcc -std=c11 -O2 "$TMP_DIR/s3b_${cname}.c" -lm -o "$TMP_DIR/s3b_${cname}_bin"
+    set +e
+    err_out="$("$TMP_DIR/s3b_${cname}_bin" 2>&1)"
+    err_rc=$?
+    set -e
+    if [ "$err_rc" -eq 1 ] && echo "$err_out" | grep -qF "$cmsg"; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAILED (rc=$err_rc out='$err_out')"
+        failed=$((failed + 1))
+    fi
+done
+
+echo ""
 echo "=== Summary ==="
 echo "Total passed: $passed"
 echo "Total failed: $failed"

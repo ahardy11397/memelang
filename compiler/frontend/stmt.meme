@@ -451,6 +451,14 @@ function parse_statements_depth(lines: List<Line>, start_idx: Int, end_idx: Int,
             append stmt_node to statements
             set idx to idx + 1
 
+        # 12c. seed random with <expr>
+        else if tok.kind != "string" and tok.value == "seed" and num_toks >= 4 and l_tokens[1].kind != "string" and l_tokens[1].value == "random" and l_tokens[2].kind != "string" and l_tokens[2].value == "with":
+            set is_handled to true
+            define seed_res: ParseExprResult as parse_expr(l_tokens, 3, num_toks)
+            define stmt_node: Node as make_node("seed_random", "", stmt_line, optional seed_res.node, empty_nodes)
+            append stmt_node to statements
+            set idx to idx + 1
+
         # 13. use <module>
         else if tok.value == "use":
             set is_handled to true

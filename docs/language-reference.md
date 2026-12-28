@@ -247,6 +247,7 @@ The native compiler refuses to guess on unparseable or ambiguous input:
 | Records | `record R:` / `R(field=val)` / `r.field` / `set r.field to v` |
 | Optionals | `nothing` / `optional v` / `x is nothing` / `x is not nothing` / `value of x` / `value of x or else d` |
 | Math & hashing | `float of n` / `int of f` / `math pi` / `abs` / `min` / `max` / `clamp` / `floor` / `ceil` / `round` / `sqrt` / `exp` / `log` / `tanh` / `sin` / `cos` / `pow` / `atan2` / `hypot` / `format f with N decimals` / `sha256 of s` |
+| Random & CSPRNG | `seed random with n` / `random float` / `random float between lo and hi` / `random integer between lo and hi` / `secure random hex n` / `secure random integer between lo and hi` / `random uuid` |
 | File I/O | `file exists p` / `write file p with s` / `append s to file p` / `read string from file p` (+ `or else`) / `read lines from file p` (+ `or else`) |
 | File management | `copy file a to b` / `move file a to b` / `rename file a to b` / `delete file p` / `create directory p` / `list files in p` |
 | JSON | `write x as json to file p` / `read json record T from file p or else nothing` / `read json records T from file p or else nothing` / `read json file p as List<T>` |

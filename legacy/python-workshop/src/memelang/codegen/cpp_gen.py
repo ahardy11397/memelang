@@ -91,8 +91,13 @@ from memelang.ir.schema import (
     PrintRawStmt,
     PrintStmt,
     ProgramIR,
+    RandomFloatExpr,
     RandomIntExpr,
     RandomListExpr,
+    RandomUuidExpr,
+    SecureRandomHexExpr,
+    SecureRandomIntExpr,
+    SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
     ReadInputExpr,
@@ -211,6 +216,7 @@ def _cpp_type(meme_type: MemeType | str, records: set[str] | None = None) -> str
 class _CppGen(BaseGen):
     def __init__(self) -> None:
         self.uses_random = False
+        self.uses_csprng = False
         self.uses_input = False
         self.uses_str_helpers = False
         self.uses_json_io = False
@@ -674,6 +680,24 @@ class _CppGen(BaseGen):
             self.uses_terminal_size = True
             return "_meme_terminal_size()"
 
+        if isinstance(expr, RandomFloatExpr):
+            self.uses_random = True
+            if expr.min_val is not None and expr.max_val is not None:
+                return f"_meme_rand_float_range({self.gen_expr(expr.min_val, scope)}, {self.gen_expr(expr.max_val, scope)})"
+            return "_meme_rand_float()"
+
+        if isinstance(expr, SecureRandomHexExpr):
+            self.uses_csprng = True
+            return f"_meme_secure_random_hex({self.gen_expr(expr.num_bytes, scope)})"
+
+        if isinstance(expr, SecureRandomIntExpr):
+            self.uses_csprng = True
+            return f"_meme_secure_random_int({self.gen_expr(expr.min_val, scope)}, {self.gen_expr(expr.max_val, scope)})"
+
+        if isinstance(expr, RandomUuidExpr):
+            self.uses_csprng = True
+            return "_meme_random_uuid()"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -830,6 +854,10 @@ class _CppGen(BaseGen):
         if isinstance(stmt, SleepMsStmt):
             self.uses_sleep_ms = True
             return [f"{pad}_meme_sleep_ms({self.gen_expr(stmt.duration_ms, scope)});"]
+
+        if isinstance(stmt, SeedRandomStmt):
+            self.uses_random = True
+            return [f"{pad}_meme_seed_random({self.gen_expr(stmt.seed, scope)});"]
 
         if isinstance(stmt, IfStmt):
             lines = [f"{pad}if ({self.gen_expr(stmt.condition, scope)}) {{"]
@@ -1663,6 +1691,9 @@ def generate_cpp(ir: ProgramIR) -> str:
         main_lines.extend(gen.gen_stmt(stmt, main_scope, indent=1))
 
     headers: list[str] = [
+        "#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)",
+        "#define _DARWIN_C_SOURCE",
+        "#endif",
         "#include <algorithm>",
         "#include <cctype>",
         "#include <cerrno>",
@@ -1686,8 +1717,12 @@ def generate_cpp(ir: ProgramIR) -> str:
         "#include <utility>",
         "#include <vector>",
     ]
-    if gen.uses_random:
-        headers.append("#include <random>")
+    if gen.uses_csprng:
+        headers.extend([
+            "#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__) && !defined(__NetBSD__)",
+            "#include <sys/random.h>",
+            "#endif",
+        ])
     if gen.uses_run_command:
         headers.extend(["#include <new>", "#include <poll.h>"])
     elif gen.uses_read_key:
@@ -2143,14 +2178,49 @@ def generate_cpp(ir: ProgramIR) -> str:
     if gen.uses_random:
         helpers.extend(
             [
-                "inline std::mt19937_64& _meme_rng() {",
-                "    static std::mt19937_64 gen{std::random_device{}()};",
-                "    return gen;",
+                "inline uint64_t& _meme_rng_state() {",
+                "    static uint64_t state = 88172645463325252ULL;",
+                "    return state;",
+                "}",
+                "inline void _meme_seed_random(long long seed) {",
+                "    _meme_rng_state() = static_cast<uint64_t>(seed);",
+                "}",
+                "inline uint64_t _meme_rand64() {",
+                "    uint64_t& s = _meme_rng_state();",
+                "    s += 0x9E3779B97F4A7C15ULL;",
+                "    uint64_t z = s;",
+                "    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;",
+                "    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;",
+                "    return z ^ (z >> 31);",
+                "}",
+                "inline double _meme_rand_float() {",
+                "    return static_cast<double>(_meme_rand64() >> 11) * (1.0 / 9007199254740992.0);",
+                "}",
+                "inline double _meme_rand_float_range(double lo, double hi) {",
+                "    if (!std::isfinite(lo) || !std::isfinite(hi) || lo > hi || !std::isfinite(hi - lo)) {",
+                "        std::cerr << \"Error: random float range invalid\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    double r = _meme_rand_float();",
+                "    if (lo == hi) return lo;",
+                "    double v = lo + r * (hi - lo);",
+                "    if (v >= hi) v = std::nextafter(hi, lo);",
+                "    return v;",
                 "}",
                 "inline long long _meme_rand_int(long long lo, long long hi) {",
-                "    if (hi <= lo) return lo;",
-                "    std::uniform_int_distribution<long long> dist(lo, hi);",
-                "    return dist(_meme_rng());",
+                "    if (hi < lo) {",
+                "        std::cerr << \"Error: random integer range invalid\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    if (hi == lo) return lo;",
+                "    uint64_t diff = static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo);",
+                "    if (diff == UINT64_MAX) return static_cast<long long>(_meme_rand64());",
+                "    uint64_t range = diff + 1ULL;",
+                "    uint64_t threshold = (0ULL - range) % range;",
+                "    for (;;) {",
+                "        uint64_t r = _meme_rand64();",
+                "        if (r >= threshold) return static_cast<long long>(static_cast<uint64_t>(lo) + (r % range));",
+                "    }",
                 "}",
                 "inline _MemeCow<std::vector<long long>> _meme_rand_list(long long count, long long lo, long long hi) {",
                 "    std::vector<long long> out;",
@@ -2159,6 +2229,90 @@ def generate_cpp(ir: ProgramIR) -> str:
                 "        for (long long i = 0; i < count; ++i) out.push_back(_meme_rand_int(lo, hi));",
                 "    }",
                 "    return _MemeCow<std::vector<long long>>(std::move(out));",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_csprng:
+        helpers.extend(
+            [
+                "inline void _meme_os_random_bytes(unsigned char* buf, std::size_t len) {",
+                "#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)",
+                "    if (len > 0) arc4random_buf(buf, len);",
+                "#else",
+                "    std::size_t off = 0;",
+                "    while (off < len) {",
+                "        ssize_t n = ::getrandom(buf + off, len - off, 0);",
+                "        if (n > 0) { off += static_cast<std::size_t>(n); continue; }",
+                "        if (n < 0 && errno == EINTR) continue;",
+                "        if (n < 0 && errno == ENOSYS) {",
+                "            int fd = ::open(\"/dev/urandom\", O_RDONLY | O_CLOEXEC);",
+                "            if (fd < 0) { std::cerr << \"Error: failed to read OS random bytes\\n\"; std::exit(1); }",
+                "            while (off < len) {",
+                "                ssize_t r = ::read(fd, buf + off, len - off);",
+                "                if (r > 0) { off += static_cast<std::size_t>(r); continue; }",
+                "                if (r < 0 && errno == EINTR) continue;",
+                "                ::close(fd);",
+                "                std::cerr << \"Error: failed to read OS random bytes\\n\";",
+                "                std::exit(1);",
+                "            }",
+                "            ::close(fd);",
+                "            return;",
+                "        }",
+                "        std::cerr << \"Error: failed to read OS random bytes\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "#endif",
+                "}",
+                "inline std::string _meme_secure_random_hex(long long n_bytes) {",
+                "    if (n_bytes < 0 || n_bytes > 1048576) {",
+                "        std::cerr << \"Error: secure random byte count out of range (0..1048576)\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    if (n_bytes == 0) return \"\";",
+                "    std::vector<unsigned char> buf(static_cast<std::size_t>(n_bytes));",
+                "    _meme_os_random_bytes(buf.data(), buf.size());",
+                "    static const char kHex[] = \"0123456789abcdef\";",
+                "    std::string out(buf.size() * 2, '0');",
+                "    for (std::size_t i = 0; i < buf.size(); ++i) {",
+                "        out[i * 2] = kHex[(buf[i] >> 4) & 0x0F];",
+                "        out[i * 2 + 1] = kHex[buf[i] & 0x0F];",
+                "    }",
+                "    return out;",
+                "}",
+                "inline uint64_t _meme_csprng_u64() {",
+                "    unsigned char b[8];",
+                "    _meme_os_random_bytes(b, 8);",
+                "    uint64_t v = 0;",
+                "    for (int i = 0; i < 8; ++i) v |= static_cast<uint64_t>(b[i]) << (i * 8);",
+                "    return v;",
+                "}",
+                "inline long long _meme_secure_random_int(long long lo, long long hi) {",
+                "    if (hi < lo) {",
+                "        std::cerr << \"Error: secure random range invalid\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    if (hi == lo) return lo;",
+                "    uint64_t diff = static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo);",
+                "    if (diff == UINT64_MAX) return static_cast<long long>(_meme_csprng_u64());",
+                "    uint64_t range = diff + 1ULL;",
+                "    uint64_t threshold = (0ULL - range) % range;",
+                "    for (;;) {",
+                "        uint64_t r = _meme_csprng_u64();",
+                "        if (r >= threshold) return static_cast<long long>(static_cast<uint64_t>(lo) + (r % range));",
+                "    }",
+                "}",
+                "inline std::string _meme_random_uuid() {",
+                "    unsigned char b[16];",
+                "    _meme_os_random_bytes(b, 16);",
+                "    b[6] = static_cast<unsigned char>((b[6] & 0x0F) | 0x40);",
+                "    b[8] = static_cast<unsigned char>((b[8] & 0x3F) | 0x80);",
+                "    char out[37];",
+                "    std::snprintf(out, sizeof(out), \"%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x\",",
+                "                  b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],",
+                "                  b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);",
+                "    return std::string(out, 36);",
                 "}",
                 "",
             ]

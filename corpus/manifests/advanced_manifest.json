@@ -1,6 +1,6 @@
 {
   "corpus_version": 1,
-  "total_scripts": 41,
+  "total_scripts": 42,
   "scripts": [
     {
       "id": 501,
@@ -693,6 +693,23 @@
       "stdin": "",
       "expected_status": "ok",
       "expected_stdout_contains": "hypot: 5.000000",
+      "feature_tags": [],
+      "extensibility_gaps": {
+        "examples": [],
+        "language": []
+      }
+    },
+    {
+      "id": 542,
+      "slug": "546_random_and_csprng",
+      "path": "corpus/advanced/546_random_and_csprng.meme",
+      "course": "advanced",
+      "topic": "random_and_csprng",
+      "title": "Seeded PRNG and OS-Backed CSPRNG",
+      "style": "clean",
+      "stdin": "",
+      "expected_status": "ok",
+      "expected_stdout_contains": "csprng_ok",
       "feature_tags": [],
       "extensibility_gaps": {
         "examples": [],

@@ -970,6 +970,42 @@ function eval_builtin_sys_io(bname: String, args: List<Value>) -> PureEvalResult
         if rc_opt is nothing:
             return pure_ok(make_opt(nothing, "Optional<Int>"))
         return pure_ok(make_opt(optional make_int(value of rc_opt), "Optional<Int>"))
+    if bname == "random_float":
+        return pure_ok(make_float(random float))
+    if bname == "random_float_range":
+        if n < 2 or args[0].kind != "Float" or args[1].kind != "Float":
+            return pure_err("random float between requires Float bounds")
+        define lo_f: Float as args[0].float_val
+        define hi_f: Float as args[1].float_val
+        define span_f: Float as hi_f - lo_f
+        if lo_f - lo_f != 0.0 or hi_f - hi_f != 0.0 or lo_f > hi_f or span_f - span_f != 0.0:
+            return pure_err("Error: random float range invalid")
+        return pure_ok(make_float(random float between lo_f and hi_f))
+    if bname == "random_int":
+        if n < 2 or args[0].kind != "Int" or args[1].kind != "Int":
+            return pure_err("random integer between requires Int bounds")
+        define lo_i: Int as args[0].int_val
+        define hi_i: Int as args[1].int_val
+        if hi_i < lo_i:
+            return pure_err("Error: random integer range invalid")
+        return pure_ok(make_int(random integer between lo_i and hi_i))
+    if bname == "secure_random_hex":
+        if n < 1 or args[0].kind != "Int":
+            return pure_err("secure random hex requires Int byte count")
+        define nb: Int as args[0].int_val
+        if nb < 0 or nb > 1048576:
+            return pure_err("Error: secure random byte count out of range (0..1048576)")
+        return pure_ok(make_str(secure random hex nb))
+    if bname == "secure_random_int":
+        if n < 2 or args[0].kind != "Int" or args[1].kind != "Int":
+            return pure_err("secure random integer between requires Int bounds")
+        define slo: Int as args[0].int_val
+        define shi: Int as args[1].int_val
+        if shi < slo:
+            return pure_err("Error: secure random range invalid")
+        return pure_ok(make_int(secure random integer between slo and shi))
+    if bname == "random_uuid":
+        return pure_ok(make_str(random uuid))
     return pure_err("unsupported builtin: " + bname)
 
 function eval_builtin_vals(bname: String, args: List<Value>) -> PureEvalResult:
