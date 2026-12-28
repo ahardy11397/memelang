@@ -122,7 +122,7 @@ fi
 # Gate 8 (optional post-release): Live site health and install.sh version sync
 if [ "$CHECK_LIVE_SITE" -eq 1 ]; then
     VER="$(tr -d ' \r\n' < "$ROOT_DIR/VERSION")"
-    ver_re="v${VER//./\\.}([^0-9A-Za-z._-]|$)"
+    ver_re="(v|DEFAULT_VERSION=\")${VER//./\\.}([^0-9A-Za-z._-]|$)"
     install_sh=""
     if curl -fsSL --connect-timeout 10 --max-time 30 https://memelang.hardytech.us/healthz >/dev/null 2>&1 && \
        install_sh="$(curl -fsSL --connect-timeout 10 --max-time 30 https://memelang.hardytech.us/install.sh 2>/dev/null)" && \
