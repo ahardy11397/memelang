@@ -1,0 +1,3395 @@
+{
+  "lockfile_version": 1,
+  "entries": {
+    "corpus/advanced/547_bytes_and_binary_io.meme": {
+      "source_sha256": "41f982c5d31882a75d00dd80822a80a16488349cb0a129e52d0c2b328086ce9c",
+      "provider": "heuristic",
+      "resolutions": {},
+      "pending_ambiguities": [],
+      "draft_items": [
+        {
+          "op": "var_decl",
+          "name": "e",
+          "var_type": "Bytes",
+          "value": {
+            "expr_type": "empty_bytes"
+          },
+          "source_line": 3
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "e"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 4,
+          "source_text": "length of bytes e == 0"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_to_hex",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "e"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "",
+              "data_type": "String"
+            }
+          },
+          "source_line": 5,
+          "source_text": "hex of bytes e == \"\""
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "base64_encode",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "e"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "",
+              "data_type": "String"
+            }
+          },
+          "source_line": 6,
+          "source_text": "base64 encode e == \"\""
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "empty:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "e"
+            }
+          ],
+          "source_line": 7
+        },
+        {
+          "op": "var_decl",
+          "name": "z",
+          "var_type": "Bytes",
+          "value": {
+            "expr_type": "bytes_of_size",
+            "size": {
+              "expr_type": "literal",
+              "value": 4,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 9
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "z"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 4,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 10,
+          "source_text": "length of bytes z == 4"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_to_hex",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "z"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "00000000",
+              "data_type": "String"
+            }
+          },
+          "source_line": 11,
+          "source_text": "hex of bytes z == \"00000000\""
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "zeros:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "z"
+            },
+            {
+              "expr_type": "bytes_to_hex",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "z"
+              }
+            }
+          ],
+          "source_line": 12
+        },
+        {
+          "op": "var_decl",
+          "name": "s_bytes",
+          "var_type": "Bytes",
+          "value": {
+            "expr_type": "bytes_from_string",
+            "target": {
+              "expr_type": "literal",
+              "value": "hello",
+              "data_type": "String"
+            }
+          },
+          "source_line": 14
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "s_bytes"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 5,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 15,
+          "source_text": "length of bytes s_bytes == 5"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_to_hex",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "s_bytes"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "68656c6c6f",
+              "data_type": "String"
+            }
+          },
+          "source_line": 16,
+          "source_text": "hex of bytes s_bytes == \"68656c6c6f\""
+        },
+        {
+          "op": "var_decl",
+          "name": "round_s",
+          "var_type": "Optional<String>",
+          "value": {
+            "expr_type": "string_from_bytes",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "s_bytes"
+            }
+          },
+          "source_line": 17
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "round_s"
+            },
+            "negated": true
+          },
+          "source_line": 18,
+          "source_text": "round_s is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "round_s"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "hello",
+              "data_type": "String"
+            }
+          },
+          "source_line": 19,
+          "source_text": "(value of round_s) == \"hello\""
+        },
+        {
+          "op": "var_decl",
+          "name": "raw",
+          "var_type": "Bytes",
+          "value": {
+            "expr_type": "bytes_from_list",
+            "target": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 1,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 127,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 128,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 255,
+                  "data_type": "Int"
+                }
+              ],
+              "element_type": "Int"
+            }
+          },
+          "source_line": 22
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 5,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 23,
+          "source_text": "length of bytes raw == 5"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_to_hex",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "00017f80ff",
+              "data_type": "String"
+            }
+          },
+          "source_line": 24,
+          "source_text": "hex of bytes raw == \"00017f80ff\""
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "and",
+            "left": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "raw"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "raw"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 2,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 127,
+                  "data_type": "Int"
+                }
+              }
+            },
+            "right": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "raw"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 4,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 255,
+                "data_type": "Int"
+              }
+            }
+          },
+          "source_line": 25,
+          "source_text": "raw[0] == 0 and raw[2] == 127 and raw[4] == 255"
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "raw:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "raw"
+            },
+            {
+              "expr_type": "bytes_to_hex",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              }
+            }
+          ],
+          "source_line": 26
+        },
+        {
+          "op": "var_decl",
+          "name": "nul_opt",
+          "var_type": "Optional<String>",
+          "value": {
+            "expr_type": "string_from_bytes",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "raw"
+            }
+          },
+          "source_line": 29
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "nul_opt"
+            },
+            "negated": false
+          },
+          "source_line": 30,
+          "source_text": "nul_opt is nothing"
+        },
+        {
+          "op": "var_decl",
+          "name": "bad_utf8",
+          "var_type": "Bytes",
+          "value": {
+            "expr_type": "bytes_from_list",
+            "target": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": 255,
+                  "data_type": "Int"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 254,
+                  "data_type": "Int"
+                }
+              ],
+              "element_type": "Int"
+            }
+          },
+          "source_line": 31
+        },
+        {
+          "op": "var_decl",
+          "name": "bad_opt",
+          "var_type": "Optional<String>",
+          "value": {
+            "expr_type": "string_from_bytes",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "bad_utf8"
+            }
+          },
+          "source_line": 32
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "bad_opt"
+            },
+            "negated": false
+          },
+          "source_line": 33,
+          "source_text": "bad_opt is nothing"
+        },
+        {
+          "op": "var_decl",
+          "name": "copy_b",
+          "var_type": "Bytes",
+          "value": {
+            "expr_type": "var_ref",
+            "name": "raw"
+          },
+          "source_line": 36
+        },
+        {
+          "op": "list_set_index",
+          "target": "copy_b",
+          "index": {
+            "expr_type": "literal",
+            "value": 0,
+            "data_type": "Int"
+          },
+          "nested_index": null,
+          "value": {
+            "expr_type": "literal",
+            "value": 65,
+            "data_type": "Int"
+          },
+          "source_line": 37
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "list_index",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              },
+              "index": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 38,
+          "source_text": "raw[0] == 0"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "list_index",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "copy_b"
+              },
+              "index": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 65,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 39,
+          "source_text": "copy_b[0] == 65"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "!=",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "raw"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "copy_b"
+            }
+          },
+          "source_line": 40,
+          "source_text": "raw != copy_b"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "raw"
+            },
+            "right": {
+              "expr_type": "bytes_from_list",
+              "target": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 1,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 127,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 128,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 255,
+                    "data_type": "Int"
+                  }
+                ],
+                "element_type": "Int"
+              }
+            }
+          },
+          "source_line": 41,
+          "source_text": "raw == (bytes from list [0, 1, 127, 128, 255])"
+        },
+        {
+          "op": "var_decl",
+          "name": "mid",
+          "var_type": "Bytes",
+          "value": {
+            "expr_type": "bytes_slice",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "raw"
+            },
+            "start": {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            },
+            "end": {
+              "expr_type": "literal",
+              "value": 4,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 44
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_to_hex",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "mid"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "017f80",
+              "data_type": "String"
+            }
+          },
+          "source_line": 45,
+          "source_text": "hex of bytes mid == \"017f80\""
+        },
+        {
+          "op": "var_decl",
+          "name": "clamped",
+          "var_type": "Bytes",
+          "value": {
+            "expr_type": "bytes_slice",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "raw"
+            },
+            "start": {
+              "expr_type": "literal",
+              "value": 3,
+              "data_type": "Int"
+            },
+            "end": {
+              "expr_type": "literal",
+              "value": 99,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 46
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_to_hex",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "clamped"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "80ff",
+              "data_type": "String"
+            }
+          },
+          "source_line": 47,
+          "source_text": "hex of bytes clamped == \"80ff\""
+        },
+        {
+          "op": "var_decl",
+          "name": "empty_sl",
+          "var_type": "Bytes",
+          "value": {
+            "expr_type": "bytes_slice",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "raw"
+            },
+            "start": {
+              "expr_type": "literal",
+              "value": 4,
+              "data_type": "Int"
+            },
+            "end": {
+              "expr_type": "literal",
+              "value": 2,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 48
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "empty_sl"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 49,
+          "source_text": "length of bytes empty_sl == 0"
+        },
+        {
+          "op": "var_decl",
+          "name": "h_nul",
+          "var_type": "String",
+          "value": {
+            "expr_type": "sha256",
+            "target": {
+              "expr_type": "bytes_from_list",
+              "target": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  }
+                ],
+                "element_type": "Int"
+              }
+            }
+          },
+          "source_line": 52
+        },
+        {
+          "op": "var_decl",
+          "name": "h_empty",
+          "var_type": "String",
+          "value": {
+            "expr_type": "sha256",
+            "target": {
+              "expr_type": "literal",
+              "value": "",
+              "data_type": "String"
+            }
+          },
+          "source_line": 53
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "!=",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "h_nul"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "h_empty"
+            }
+          },
+          "source_line": 54,
+          "source_text": "h_nul != h_empty"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "h_nul"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+              "data_type": "String"
+            }
+          },
+          "source_line": 55,
+          "source_text": "h_nul == \"6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d\""
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "sha_nul:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "h_nul"
+            }
+          ],
+          "source_line": 56
+        },
+        {
+          "op": "var_decl",
+          "name": "b64_f",
+          "var_type": "String",
+          "value": {
+            "expr_type": "base64_encode",
+            "target": {
+              "expr_type": "bytes_from_string",
+              "target": {
+                "expr_type": "literal",
+                "value": "f",
+                "data_type": "String"
+              }
+            }
+          },
+          "source_line": 59
+        },
+        {
+          "op": "var_decl",
+          "name": "b64_fo",
+          "var_type": "String",
+          "value": {
+            "expr_type": "base64_encode",
+            "target": {
+              "expr_type": "bytes_from_string",
+              "target": {
+                "expr_type": "literal",
+                "value": "fo",
+                "data_type": "String"
+              }
+            }
+          },
+          "source_line": 60
+        },
+        {
+          "op": "var_decl",
+          "name": "b64_foo",
+          "var_type": "String",
+          "value": {
+            "expr_type": "base64_encode",
+            "target": {
+              "expr_type": "bytes_from_string",
+              "target": {
+                "expr_type": "literal",
+                "value": "foo",
+                "data_type": "String"
+              }
+            }
+          },
+          "source_line": 61
+        },
+        {
+          "op": "var_decl",
+          "name": "b64_raw",
+          "var_type": "String",
+          "value": {
+            "expr_type": "base64_encode",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "raw"
+            }
+          },
+          "source_line": 62
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "b64_f"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "Zg==",
+              "data_type": "String"
+            }
+          },
+          "source_line": 63,
+          "source_text": "b64_f == \"Zg==\""
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "b64_fo"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "Zm8=",
+              "data_type": "String"
+            }
+          },
+          "source_line": 64,
+          "source_text": "b64_fo == \"Zm8=\""
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "b64_foo"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "Zm9v",
+              "data_type": "String"
+            }
+          },
+          "source_line": 65,
+          "source_text": "b64_foo == \"Zm9v\""
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "b64:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "b64_f"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "b64_fo"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "b64_foo"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "b64_raw"
+            }
+          ],
+          "source_line": 66
+        },
+        {
+          "op": "var_decl",
+          "name": "dec_raw",
+          "var_type": "Optional<Bytes>",
+          "value": {
+            "expr_type": "base64_decode",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "b64_raw"
+            }
+          },
+          "source_line": 68
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "dec_raw"
+            },
+            "negated": true
+          },
+          "source_line": 69,
+          "source_text": "dec_raw is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "dec_raw"
+              }
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "raw"
+            }
+          },
+          "source_line": 70,
+          "source_text": "(value of dec_raw) == raw"
+        },
+        {
+          "op": "var_decl",
+          "name": "dec_empty",
+          "var_type": "Optional<Bytes>",
+          "value": {
+            "expr_type": "base64_decode",
+            "target": {
+              "expr_type": "literal",
+              "value": "",
+              "data_type": "String"
+            }
+          },
+          "source_line": 71
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "dec_empty"
+            },
+            "negated": true
+          },
+          "source_line": 72,
+          "source_text": "dec_empty is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_length",
+              "target": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "dec_empty"
+                }
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 73,
+          "source_text": "length of bytes (value of dec_empty) == 0"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "base64_decode",
+              "target": {
+                "expr_type": "literal",
+                "value": "Zg=",
+                "data_type": "String"
+              }
+            },
+            "negated": false
+          },
+          "source_line": 74,
+          "source_text": "(base64 decode \"Zg=\") is nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "base64_decode",
+              "target": {
+                "expr_type": "literal",
+                "value": "Zg=a",
+                "data_type": "String"
+              }
+            },
+            "negated": false
+          },
+          "source_line": 75,
+          "source_text": "(base64 decode \"Zg=a\") is nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "base64_decode",
+              "target": {
+                "expr_type": "literal",
+                "value": "Zh==",
+                "data_type": "String"
+              }
+            },
+            "negated": false
+          },
+          "source_line": 76,
+          "source_text": "(base64 decode \"Zh==\") is nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "base64_decode",
+              "target": {
+                "expr_type": "literal",
+                "value": "Zm9v\n",
+                "data_type": "String"
+              }
+            },
+            "negated": false
+          },
+          "source_line": 77,
+          "source_text": "(base64 decode \"Zm9v\\n\") is nothing"
+        },
+        {
+          "op": "var_decl",
+          "name": "path",
+          "var_type": "String",
+          "value": {
+            "expr_type": "literal",
+            "value": "_s3c_probe.bin",
+            "data_type": "String"
+          },
+          "source_line": 80
+        },
+        {
+          "op": "write_file_bytes",
+          "data": {
+            "expr_type": "var_ref",
+            "name": "raw"
+          },
+          "filepath": {
+            "expr_type": "var_ref",
+            "name": "path"
+          },
+          "source_line": 81
+        },
+        {
+          "op": "var_decl",
+          "name": "read_all",
+          "var_type": "Optional<Bytes>",
+          "value": {
+            "expr_type": "read_file_bytes",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "path"
+            }
+          },
+          "source_line": 82
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "read_all"
+            },
+            "negated": true
+          },
+          "source_line": 83,
+          "source_text": "read_all is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "read_all"
+              }
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "raw"
+            }
+          },
+          "source_line": 84,
+          "source_text": "(value of read_all) == raw"
+        },
+        {
+          "op": "var_decl",
+          "name": "chunk",
+          "var_type": "Optional<Bytes>",
+          "value": {
+            "expr_type": "read_file_bytes_chunk",
+            "count": {
+              "expr_type": "literal",
+              "value": 3,
+              "data_type": "Int"
+            },
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "path"
+            },
+            "offset": {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 86
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "chunk"
+            },
+            "negated": true
+          },
+          "source_line": 87,
+          "source_text": "chunk is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_to_hex",
+              "target": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "chunk"
+                }
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "017f80",
+              "data_type": "String"
+            }
+          },
+          "source_line": 88,
+          "source_text": "hex of bytes (value of chunk) == \"017f80\""
+        },
+        {
+          "op": "var_decl",
+          "name": "past_eof",
+          "var_type": "Optional<Bytes>",
+          "value": {
+            "expr_type": "read_file_bytes_chunk",
+            "count": {
+              "expr_type": "literal",
+              "value": 4,
+              "data_type": "Int"
+            },
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "path"
+            },
+            "offset": {
+              "expr_type": "literal",
+              "value": 99,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 90
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "past_eof"
+            },
+            "negated": true
+          },
+          "source_line": 91,
+          "source_text": "past_eof is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_length",
+              "target": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "past_eof"
+                }
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 92,
+          "source_text": "length of bytes (value of past_eof) == 0"
+        },
+        {
+          "op": "var_decl",
+          "name": "zero_read",
+          "var_type": "Optional<Bytes>",
+          "value": {
+            "expr_type": "read_file_bytes_chunk",
+            "count": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            },
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "path"
+            },
+            "offset": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 94
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "zero_read"
+            },
+            "negated": true
+          },
+          "source_line": 95,
+          "source_text": "zero_read is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_length",
+              "target": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "zero_read"
+                }
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 96,
+          "source_text": "length of bytes (value of zero_read) == 0"
+        },
+        {
+          "op": "var_decl",
+          "name": "file_hash",
+          "var_type": "Optional<String>",
+          "value": {
+            "expr_type": "sha256_file",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "path"
+            }
+          },
+          "source_line": 98
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "file_hash"
+            },
+            "negated": true
+          },
+          "source_line": 99,
+          "source_text": "file_hash is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "file_hash"
+              }
+            },
+            "right": {
+              "expr_type": "sha256",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              }
+            }
+          },
+          "source_line": 100,
+          "source_text": "(value of file_hash) == (sha256 of raw)"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "sha256_file",
+              "filepath": {
+                "expr_type": "literal",
+                "value": "_s3c_missing_file.bin",
+                "data_type": "String"
+              }
+            },
+            "negated": false
+          },
+          "source_line": 101,
+          "source_text": "(sha256 of file \"_s3c_missing_file.bin\") is nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "read_file_bytes",
+              "filepath": {
+                "expr_type": "literal",
+                "value": "_s3c_missing_file.bin",
+                "data_type": "String"
+              }
+            },
+            "negated": false
+          },
+          "source_line": 102,
+          "source_text": "(read bytes from file \"_s3c_missing_file.bin\") is nothing"
+        },
+        {
+          "op": "delete_file",
+          "path": {
+            "expr_type": "var_ref",
+            "name": "path"
+          },
+          "source_line": 103
+        },
+        {
+          "op": "var_decl",
+          "name": "bytes",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 1,
+            "data_type": "Int"
+          },
+          "source_line": 106
+        },
+        {
+          "op": "var_decl",
+          "name": "base64",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 2,
+            "data_type": "Int"
+          },
+          "source_line": 107
+        },
+        {
+          "op": "var_decl",
+          "name": "encode",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 3,
+            "data_type": "Int"
+          },
+          "source_line": 108
+        },
+        {
+          "op": "var_decl",
+          "name": "decode",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 4,
+            "data_type": "Int"
+          },
+          "source_line": 109
+        },
+        {
+          "op": "var_decl",
+          "name": "offset",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 5,
+            "data_type": "Int"
+          },
+          "source_line": 110
+        },
+        {
+          "op": "var_decl",
+          "name": "hex",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 6,
+            "data_type": "Int"
+          },
+          "source_line": 111
+        },
+        {
+          "op": "var_decl",
+          "name": "size",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 7,
+            "data_type": "Int"
+          },
+          "source_line": 112
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "shadow:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "+",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "+",
+                  "left": {
+                    "expr_type": "binary_op",
+                    "op": "+",
+                    "left": {
+                      "expr_type": "binary_op",
+                      "op": "+",
+                      "left": {
+                        "expr_type": "binary_op",
+                        "op": "+",
+                        "left": {
+                          "expr_type": "var_ref",
+                          "name": "bytes"
+                        },
+                        "right": {
+                          "expr_type": "var_ref",
+                          "name": "base64"
+                        }
+                      },
+                      "right": {
+                        "expr_type": "var_ref",
+                        "name": "encode"
+                      }
+                    },
+                    "right": {
+                      "expr_type": "var_ref",
+                      "name": "decode"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "var_ref",
+                    "name": "offset"
+                  }
+                },
+                "right": {
+                  "expr_type": "var_ref",
+                  "name": "hex"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "size"
+              }
+            }
+          ],
+          "source_line": 113
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "bytes_ok",
+              "data_type": "String"
+            }
+          ],
+          "source_line": 114
+        }
+      ],
+      "canonical_meme": "define e: Bytes as empty Bytes\nassert length of bytes e == 0\nassert hex of bytes e == \"\"\nassert base64 encode e == \"\"\nprint \"empty:\", e\ndefine z: Bytes as bytes of size 4\nassert length of bytes z == 4\nassert hex of bytes z == \"00000000\"\nprint \"zeros:\", z, hex of bytes z\ndefine s_bytes: Bytes as bytes from string \"hello\"\nassert length of bytes s_bytes == 5\nassert hex of bytes s_bytes == \"68656c6c6f\"\ndefine round_s: Optional<String> as string from bytes s_bytes\nassert round_s is not nothing\nassert value of round_s == \"hello\"\ndefine raw: Bytes as bytes from list [0, 1, 127, 128, 255]\nassert length of bytes raw == 5\nassert hex of bytes raw == \"00017f80ff\"\nassert raw[0] == 0 and raw[2] == 127 and raw[4] == 255\nprint \"raw:\", raw, hex of bytes raw\ndefine nul_opt: Optional<String> as string from bytes raw\nassert nul_opt is nothing\ndefine bad_utf8: Bytes as bytes from list [255, 254]\ndefine bad_opt: Optional<String> as string from bytes bad_utf8\nassert bad_opt is nothing\ndefine copy_b: Bytes as raw\nset copy_b[0] to 65\nassert raw[0] == 0\nassert copy_b[0] == 65\nassert raw != copy_b\nassert raw == bytes from list [0, 1, 127, 128, 255]\ndefine mid: Bytes as slice bytes raw from 1 to 4\nassert hex of bytes mid == \"017f80\"\ndefine clamped: Bytes as slice bytes raw from 3 to 99\nassert hex of bytes clamped == \"80ff\"\ndefine empty_sl: Bytes as slice bytes raw from 4 to 2\nassert length of bytes empty_sl == 0\ndefine h_nul: String as sha256 of (bytes from list [0])\ndefine h_empty: String as sha256 of \"\"\nassert h_nul != h_empty\nassert h_nul == \"6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d\"\nprint \"sha_nul:\", h_nul\ndefine b64_f: String as base64 encode (bytes from string \"f\")\ndefine b64_fo: String as base64 encode (bytes from string \"fo\")\ndefine b64_foo: String as base64 encode (bytes from string \"foo\")\ndefine b64_raw: String as base64 encode raw\nassert b64_f == \"Zg==\"\nassert b64_fo == \"Zm8=\"\nassert b64_foo == \"Zm9v\"\nprint \"b64:\", b64_f, b64_fo, b64_foo, b64_raw\ndefine dec_raw: Optional<Bytes> as base64 decode b64_raw\nassert dec_raw is not nothing\nassert value of dec_raw == raw\ndefine dec_empty: Optional<Bytes> as base64 decode \"\"\nassert dec_empty is not nothing\nassert length of bytes (value of dec_empty) == 0\nassert base64 decode \"Zg=\" is nothing\nassert base64 decode \"Zg=a\" is nothing\nassert base64 decode \"Zh==\" is nothing\nassert base64 decode \"Zm9v\\n\" is nothing\ndefine path: String as \"_s3c_probe.bin\"\nwrite bytes raw to file path\ndefine read_all: Optional<Bytes> as read bytes from file path\nassert read_all is not nothing\nassert value of read_all == raw\ndefine chunk: Optional<Bytes> as read 3 bytes from file path at 1\nassert chunk is not nothing\nassert hex of bytes (value of chunk) == \"017f80\"\ndefine past_eof: Optional<Bytes> as read 4 bytes from file path at 99\nassert past_eof is not nothing\nassert length of bytes (value of past_eof) == 0\ndefine zero_read: Optional<Bytes> as read 0 bytes from file path at 0\nassert zero_read is not nothing\nassert length of bytes (value of zero_read) == 0\ndefine file_hash: Optional<String> as sha256 of file path\nassert file_hash is not nothing\nassert value of file_hash == sha256 of raw\nassert sha256 of file \"_s3c_missing_file.bin\" is nothing\nassert read bytes from file \"_s3c_missing_file.bin\" is nothing\ndelete file path\ndefine bytes: Int as 1\ndefine base64: Int as 2\ndefine encode: Int as 3\ndefine decode: Int as 4\ndefine offset: Int as 5\ndefine hex: Int as 6\ndefine size: Int as 7\nprint \"shadow:\", bytes + base64 + encode + decode + offset + hex + size\nprint \"bytes_ok\"",
+      "ir": {
+        "statements": [
+          {
+            "op": "var_decl",
+            "name": "e",
+            "var_type": "Bytes",
+            "value": {
+              "expr_type": "empty_bytes"
+            },
+            "source_line": 3
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "e"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 4,
+            "source_text": "length of bytes e == 0"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_to_hex",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "e"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "",
+                "data_type": "String"
+              }
+            },
+            "source_line": 5,
+            "source_text": "hex of bytes e == \"\""
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "base64_encode",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "e"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "",
+                "data_type": "String"
+              }
+            },
+            "source_line": 6,
+            "source_text": "base64 encode e == \"\""
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "empty:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "e"
+              }
+            ],
+            "source_line": 7
+          },
+          {
+            "op": "var_decl",
+            "name": "z",
+            "var_type": "Bytes",
+            "value": {
+              "expr_type": "bytes_of_size",
+              "size": {
+                "expr_type": "literal",
+                "value": 4,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 9
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "z"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 4,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 10,
+            "source_text": "length of bytes z == 4"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_to_hex",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "z"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "00000000",
+                "data_type": "String"
+              }
+            },
+            "source_line": 11,
+            "source_text": "hex of bytes z == \"00000000\""
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "zeros:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "z"
+              },
+              {
+                "expr_type": "bytes_to_hex",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "z"
+                }
+              }
+            ],
+            "source_line": 12
+          },
+          {
+            "op": "var_decl",
+            "name": "s_bytes",
+            "var_type": "Bytes",
+            "value": {
+              "expr_type": "bytes_from_string",
+              "target": {
+                "expr_type": "literal",
+                "value": "hello",
+                "data_type": "String"
+              }
+            },
+            "source_line": 14
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "s_bytes"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 5,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 15,
+            "source_text": "length of bytes s_bytes == 5"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_to_hex",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "s_bytes"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "68656c6c6f",
+                "data_type": "String"
+              }
+            },
+            "source_line": 16,
+            "source_text": "hex of bytes s_bytes == \"68656c6c6f\""
+          },
+          {
+            "op": "var_decl",
+            "name": "round_s",
+            "var_type": "Optional<String>",
+            "value": {
+              "expr_type": "string_from_bytes",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "s_bytes"
+              }
+            },
+            "source_line": 17
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "round_s"
+              },
+              "negated": true
+            },
+            "source_line": 18,
+            "source_text": "round_s is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "round_s"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "hello",
+                "data_type": "String"
+              }
+            },
+            "source_line": 19,
+            "source_text": "(value of round_s) == \"hello\""
+          },
+          {
+            "op": "var_decl",
+            "name": "raw",
+            "var_type": "Bytes",
+            "value": {
+              "expr_type": "bytes_from_list",
+              "target": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 1,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 127,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 128,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 255,
+                    "data_type": "Int"
+                  }
+                ],
+                "element_type": "Int"
+              }
+            },
+            "source_line": 22
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "raw"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 5,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 23,
+            "source_text": "length of bytes raw == 5"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_to_hex",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "raw"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "00017f80ff",
+                "data_type": "String"
+              }
+            },
+            "source_line": 24,
+            "source_text": "hex of bytes raw == \"00017f80ff\""
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "and",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "==",
+                  "left": {
+                    "expr_type": "list_index",
+                    "target": {
+                      "expr_type": "var_ref",
+                      "name": "raw"
+                    },
+                    "index": {
+                      "expr_type": "literal",
+                      "value": 0,
+                      "data_type": "Int"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "binary_op",
+                  "op": "==",
+                  "left": {
+                    "expr_type": "list_index",
+                    "target": {
+                      "expr_type": "var_ref",
+                      "name": "raw"
+                    },
+                    "index": {
+                      "expr_type": "literal",
+                      "value": 2,
+                      "data_type": "Int"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "literal",
+                    "value": 127,
+                    "data_type": "Int"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "raw"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 4,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 255,
+                  "data_type": "Int"
+                }
+              }
+            },
+            "source_line": 25,
+            "source_text": "raw[0] == 0 and raw[2] == 127 and raw[4] == 255"
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "raw:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "raw"
+              },
+              {
+                "expr_type": "bytes_to_hex",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "raw"
+                }
+              }
+            ],
+            "source_line": 26
+          },
+          {
+            "op": "var_decl",
+            "name": "nul_opt",
+            "var_type": "Optional<String>",
+            "value": {
+              "expr_type": "string_from_bytes",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              }
+            },
+            "source_line": 29
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "nul_opt"
+              },
+              "negated": false
+            },
+            "source_line": 30,
+            "source_text": "nul_opt is nothing"
+          },
+          {
+            "op": "var_decl",
+            "name": "bad_utf8",
+            "var_type": "Bytes",
+            "value": {
+              "expr_type": "bytes_from_list",
+              "target": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": 255,
+                    "data_type": "Int"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 254,
+                    "data_type": "Int"
+                  }
+                ],
+                "element_type": "Int"
+              }
+            },
+            "source_line": 31
+          },
+          {
+            "op": "var_decl",
+            "name": "bad_opt",
+            "var_type": "Optional<String>",
+            "value": {
+              "expr_type": "string_from_bytes",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "bad_utf8"
+              }
+            },
+            "source_line": 32
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "bad_opt"
+              },
+              "negated": false
+            },
+            "source_line": 33,
+            "source_text": "bad_opt is nothing"
+          },
+          {
+            "op": "var_decl",
+            "name": "copy_b",
+            "var_type": "Bytes",
+            "value": {
+              "expr_type": "var_ref",
+              "name": "raw"
+            },
+            "source_line": 36
+          },
+          {
+            "op": "list_set_index",
+            "target": "copy_b",
+            "index": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            },
+            "nested_index": null,
+            "value": {
+              "expr_type": "literal",
+              "value": 65,
+              "data_type": "Int"
+            },
+            "source_line": 37
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "raw"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 38,
+            "source_text": "raw[0] == 0"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "copy_b"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 65,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 39,
+            "source_text": "copy_b[0] == 65"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "!=",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "copy_b"
+              }
+            },
+            "source_line": 40,
+            "source_text": "raw != copy_b"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              },
+              "right": {
+                "expr_type": "bytes_from_list",
+                "target": {
+                  "expr_type": "list_literal",
+                  "elements": [
+                    {
+                      "expr_type": "literal",
+                      "value": 0,
+                      "data_type": "Int"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 1,
+                      "data_type": "Int"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 127,
+                      "data_type": "Int"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 128,
+                      "data_type": "Int"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 255,
+                      "data_type": "Int"
+                    }
+                  ],
+                  "element_type": "Int"
+                }
+              }
+            },
+            "source_line": 41,
+            "source_text": "raw == (bytes from list [0, 1, 127, 128, 255])"
+          },
+          {
+            "op": "var_decl",
+            "name": "mid",
+            "var_type": "Bytes",
+            "value": {
+              "expr_type": "bytes_slice",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              },
+              "start": {
+                "expr_type": "literal",
+                "value": 1,
+                "data_type": "Int"
+              },
+              "end": {
+                "expr_type": "literal",
+                "value": 4,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 44
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_to_hex",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "mid"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "017f80",
+                "data_type": "String"
+              }
+            },
+            "source_line": 45,
+            "source_text": "hex of bytes mid == \"017f80\""
+          },
+          {
+            "op": "var_decl",
+            "name": "clamped",
+            "var_type": "Bytes",
+            "value": {
+              "expr_type": "bytes_slice",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              },
+              "start": {
+                "expr_type": "literal",
+                "value": 3,
+                "data_type": "Int"
+              },
+              "end": {
+                "expr_type": "literal",
+                "value": 99,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 46
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_to_hex",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "clamped"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "80ff",
+                "data_type": "String"
+              }
+            },
+            "source_line": 47,
+            "source_text": "hex of bytes clamped == \"80ff\""
+          },
+          {
+            "op": "var_decl",
+            "name": "empty_sl",
+            "var_type": "Bytes",
+            "value": {
+              "expr_type": "bytes_slice",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              },
+              "start": {
+                "expr_type": "literal",
+                "value": 4,
+                "data_type": "Int"
+              },
+              "end": {
+                "expr_type": "literal",
+                "value": 2,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 48
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "empty_sl"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 49,
+            "source_text": "length of bytes empty_sl == 0"
+          },
+          {
+            "op": "var_decl",
+            "name": "h_nul",
+            "var_type": "String",
+            "value": {
+              "expr_type": "sha256",
+              "target": {
+                "expr_type": "bytes_from_list",
+                "target": {
+                  "expr_type": "list_literal",
+                  "elements": [
+                    {
+                      "expr_type": "literal",
+                      "value": 0,
+                      "data_type": "Int"
+                    }
+                  ],
+                  "element_type": "Int"
+                }
+              }
+            },
+            "source_line": 52
+          },
+          {
+            "op": "var_decl",
+            "name": "h_empty",
+            "var_type": "String",
+            "value": {
+              "expr_type": "sha256",
+              "target": {
+                "expr_type": "literal",
+                "value": "",
+                "data_type": "String"
+              }
+            },
+            "source_line": 53
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "!=",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "h_nul"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "h_empty"
+              }
+            },
+            "source_line": 54,
+            "source_text": "h_nul != h_empty"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "h_nul"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+                "data_type": "String"
+              }
+            },
+            "source_line": 55,
+            "source_text": "h_nul == \"6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d\""
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "sha_nul:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "h_nul"
+              }
+            ],
+            "source_line": 56
+          },
+          {
+            "op": "var_decl",
+            "name": "b64_f",
+            "var_type": "String",
+            "value": {
+              "expr_type": "base64_encode",
+              "target": {
+                "expr_type": "bytes_from_string",
+                "target": {
+                  "expr_type": "literal",
+                  "value": "f",
+                  "data_type": "String"
+                }
+              }
+            },
+            "source_line": 59
+          },
+          {
+            "op": "var_decl",
+            "name": "b64_fo",
+            "var_type": "String",
+            "value": {
+              "expr_type": "base64_encode",
+              "target": {
+                "expr_type": "bytes_from_string",
+                "target": {
+                  "expr_type": "literal",
+                  "value": "fo",
+                  "data_type": "String"
+                }
+              }
+            },
+            "source_line": 60
+          },
+          {
+            "op": "var_decl",
+            "name": "b64_foo",
+            "var_type": "String",
+            "value": {
+              "expr_type": "base64_encode",
+              "target": {
+                "expr_type": "bytes_from_string",
+                "target": {
+                  "expr_type": "literal",
+                  "value": "foo",
+                  "data_type": "String"
+                }
+              }
+            },
+            "source_line": 61
+          },
+          {
+            "op": "var_decl",
+            "name": "b64_raw",
+            "var_type": "String",
+            "value": {
+              "expr_type": "base64_encode",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              }
+            },
+            "source_line": 62
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "b64_f"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "Zg==",
+                "data_type": "String"
+              }
+            },
+            "source_line": 63,
+            "source_text": "b64_f == \"Zg==\""
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "b64_fo"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "Zm8=",
+                "data_type": "String"
+              }
+            },
+            "source_line": 64,
+            "source_text": "b64_fo == \"Zm8=\""
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "b64_foo"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "Zm9v",
+                "data_type": "String"
+              }
+            },
+            "source_line": 65,
+            "source_text": "b64_foo == \"Zm9v\""
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "b64:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "b64_f"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "b64_fo"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "b64_foo"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "b64_raw"
+              }
+            ],
+            "source_line": 66
+          },
+          {
+            "op": "var_decl",
+            "name": "dec_raw",
+            "var_type": "Optional<Bytes>",
+            "value": {
+              "expr_type": "base64_decode",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "b64_raw"
+              }
+            },
+            "source_line": 68
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "dec_raw"
+              },
+              "negated": true
+            },
+            "source_line": 69,
+            "source_text": "dec_raw is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "dec_raw"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              }
+            },
+            "source_line": 70,
+            "source_text": "(value of dec_raw) == raw"
+          },
+          {
+            "op": "var_decl",
+            "name": "dec_empty",
+            "var_type": "Optional<Bytes>",
+            "value": {
+              "expr_type": "base64_decode",
+              "target": {
+                "expr_type": "literal",
+                "value": "",
+                "data_type": "String"
+              }
+            },
+            "source_line": 71
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "dec_empty"
+              },
+              "negated": true
+            },
+            "source_line": 72,
+            "source_text": "dec_empty is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_length",
+                "target": {
+                  "expr_type": "optional_unwrap",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "dec_empty"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 73,
+            "source_text": "length of bytes (value of dec_empty) == 0"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "base64_decode",
+                "target": {
+                  "expr_type": "literal",
+                  "value": "Zg=",
+                  "data_type": "String"
+                }
+              },
+              "negated": false
+            },
+            "source_line": 74,
+            "source_text": "(base64 decode \"Zg=\") is nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "base64_decode",
+                "target": {
+                  "expr_type": "literal",
+                  "value": "Zg=a",
+                  "data_type": "String"
+                }
+              },
+              "negated": false
+            },
+            "source_line": 75,
+            "source_text": "(base64 decode \"Zg=a\") is nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "base64_decode",
+                "target": {
+                  "expr_type": "literal",
+                  "value": "Zh==",
+                  "data_type": "String"
+                }
+              },
+              "negated": false
+            },
+            "source_line": 76,
+            "source_text": "(base64 decode \"Zh==\") is nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "base64_decode",
+                "target": {
+                  "expr_type": "literal",
+                  "value": "Zm9v\n",
+                  "data_type": "String"
+                }
+              },
+              "negated": false
+            },
+            "source_line": 77,
+            "source_text": "(base64 decode \"Zm9v\\n\") is nothing"
+          },
+          {
+            "op": "var_decl",
+            "name": "path",
+            "var_type": "String",
+            "value": {
+              "expr_type": "literal",
+              "value": "_s3c_probe.bin",
+              "data_type": "String"
+            },
+            "source_line": 80
+          },
+          {
+            "op": "write_file_bytes",
+            "data": {
+              "expr_type": "var_ref",
+              "name": "raw"
+            },
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "path"
+            },
+            "source_line": 81
+          },
+          {
+            "op": "var_decl",
+            "name": "read_all",
+            "var_type": "Optional<Bytes>",
+            "value": {
+              "expr_type": "read_file_bytes",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "path"
+              }
+            },
+            "source_line": 82
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "read_all"
+              },
+              "negated": true
+            },
+            "source_line": 83,
+            "source_text": "read_all is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "read_all"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              }
+            },
+            "source_line": 84,
+            "source_text": "(value of read_all) == raw"
+          },
+          {
+            "op": "var_decl",
+            "name": "chunk",
+            "var_type": "Optional<Bytes>",
+            "value": {
+              "expr_type": "read_file_bytes_chunk",
+              "count": {
+                "expr_type": "literal",
+                "value": 3,
+                "data_type": "Int"
+              },
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "path"
+              },
+              "offset": {
+                "expr_type": "literal",
+                "value": 1,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 86
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "chunk"
+              },
+              "negated": true
+            },
+            "source_line": 87,
+            "source_text": "chunk is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_to_hex",
+                "target": {
+                  "expr_type": "optional_unwrap",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "chunk"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "017f80",
+                "data_type": "String"
+              }
+            },
+            "source_line": 88,
+            "source_text": "hex of bytes (value of chunk) == \"017f80\""
+          },
+          {
+            "op": "var_decl",
+            "name": "past_eof",
+            "var_type": "Optional<Bytes>",
+            "value": {
+              "expr_type": "read_file_bytes_chunk",
+              "count": {
+                "expr_type": "literal",
+                "value": 4,
+                "data_type": "Int"
+              },
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "path"
+              },
+              "offset": {
+                "expr_type": "literal",
+                "value": 99,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 90
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "past_eof"
+              },
+              "negated": true
+            },
+            "source_line": 91,
+            "source_text": "past_eof is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_length",
+                "target": {
+                  "expr_type": "optional_unwrap",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "past_eof"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 92,
+            "source_text": "length of bytes (value of past_eof) == 0"
+          },
+          {
+            "op": "var_decl",
+            "name": "zero_read",
+            "var_type": "Optional<Bytes>",
+            "value": {
+              "expr_type": "read_file_bytes_chunk",
+              "count": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              },
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "path"
+              },
+              "offset": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 94
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "zero_read"
+              },
+              "negated": true
+            },
+            "source_line": 95,
+            "source_text": "zero_read is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_length",
+                "target": {
+                  "expr_type": "optional_unwrap",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "zero_read"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 96,
+            "source_text": "length of bytes (value of zero_read) == 0"
+          },
+          {
+            "op": "var_decl",
+            "name": "file_hash",
+            "var_type": "Optional<String>",
+            "value": {
+              "expr_type": "sha256_file",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "path"
+              }
+            },
+            "source_line": 98
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "file_hash"
+              },
+              "negated": true
+            },
+            "source_line": 99,
+            "source_text": "file_hash is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "file_hash"
+                }
+              },
+              "right": {
+                "expr_type": "sha256",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "raw"
+                }
+              }
+            },
+            "source_line": 100,
+            "source_text": "(value of file_hash) == (sha256 of raw)"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "sha256_file",
+                "filepath": {
+                  "expr_type": "literal",
+                  "value": "_s3c_missing_file.bin",
+                  "data_type": "String"
+                }
+              },
+              "negated": false
+            },
+            "source_line": 101,
+            "source_text": "(sha256 of file \"_s3c_missing_file.bin\") is nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "read_file_bytes",
+                "filepath": {
+                  "expr_type": "literal",
+                  "value": "_s3c_missing_file.bin",
+                  "data_type": "String"
+                }
+              },
+              "negated": false
+            },
+            "source_line": 102,
+            "source_text": "(read bytes from file \"_s3c_missing_file.bin\") is nothing"
+          },
+          {
+            "op": "delete_file",
+            "path": {
+              "expr_type": "var_ref",
+              "name": "path"
+            },
+            "source_line": 103
+          },
+          {
+            "op": "var_decl",
+            "name": "bytes",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            },
+            "source_line": 106
+          },
+          {
+            "op": "var_decl",
+            "name": "base64",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 2,
+              "data_type": "Int"
+            },
+            "source_line": 107
+          },
+          {
+            "op": "var_decl",
+            "name": "encode",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 3,
+              "data_type": "Int"
+            },
+            "source_line": 108
+          },
+          {
+            "op": "var_decl",
+            "name": "decode",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 4,
+              "data_type": "Int"
+            },
+            "source_line": 109
+          },
+          {
+            "op": "var_decl",
+            "name": "offset",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 5,
+              "data_type": "Int"
+            },
+            "source_line": 110
+          },
+          {
+            "op": "var_decl",
+            "name": "hex",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 6,
+              "data_type": "Int"
+            },
+            "source_line": 111
+          },
+          {
+            "op": "var_decl",
+            "name": "size",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 7,
+              "data_type": "Int"
+            },
+            "source_line": 112
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "shadow:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "binary_op",
+                "op": "+",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "+",
+                  "left": {
+                    "expr_type": "binary_op",
+                    "op": "+",
+                    "left": {
+                      "expr_type": "binary_op",
+                      "op": "+",
+                      "left": {
+                        "expr_type": "binary_op",
+                        "op": "+",
+                        "left": {
+                          "expr_type": "binary_op",
+                          "op": "+",
+                          "left": {
+                            "expr_type": "var_ref",
+                            "name": "bytes"
+                          },
+                          "right": {
+                            "expr_type": "var_ref",
+                            "name": "base64"
+                          }
+                        },
+                        "right": {
+                          "expr_type": "var_ref",
+                          "name": "encode"
+                        }
+                      },
+                      "right": {
+                        "expr_type": "var_ref",
+                        "name": "decode"
+                      }
+                    },
+                    "right": {
+                      "expr_type": "var_ref",
+                      "name": "offset"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "var_ref",
+                    "name": "hex"
+                  }
+                },
+                "right": {
+                  "expr_type": "var_ref",
+                  "name": "size"
+                }
+              }
+            ],
+            "source_line": 113
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "bytes_ok",
+                "data_type": "String"
+              }
+            ],
+            "source_line": 114
+          }
+        ],
+        "imported_definitions": [],
+        "module_files": {}
+      },
+      "module_files": {}
+    }
+  }
+}

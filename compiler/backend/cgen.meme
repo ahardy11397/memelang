@@ -60,6 +60,15 @@ record ProcessUsage:
     uses_sleep_ms: Bool
     uses_math_helpers: Bool
     uses_csprng_helpers: Bool
+    uses_bytes: Bool
+    uses_base64: Bool
+    uses_sha256_file: Bool
+    uses_bytes_from_list: Bool
+    uses_string_from_bytes: Bool
+    uses_base64_decode: Bool
+    uses_read_file_bytes: Bool
+    uses_read_file_bytes_chunk: Bool
+    uses_write_file_bytes: Bool
 
 function collect_modules_step(mod_path: String, pre_root: Optional<Node>, col: ModuleCollector, depth: Int) -> ModuleCollector:
     if length of string col.error > 0:
@@ -188,6 +197,8 @@ function c_type(t: String) -> String:
         return "bool"
     if t == "String":
         return "const char*"
+    if t == "Bytes":
+        return "meme_bytes"
     if t == "Void":
         return "void"
     return c_ident(t)
@@ -201,6 +212,8 @@ function fmt_function_name(t: String) -> String:
         return "_meme_fmt_bool"
     if t == "String":
         return "_meme_fmt_string"
+    if t == "Bytes":
+        return "_meme_fmt_bytes"
     if t starts with "List<" and t ends with ">":
         define inner: String as element_type_of(t)
         return "_meme_fmt_list_" + mangle_type(inner)
@@ -232,6 +245,8 @@ function c_copy_expr(val: String, t: String, records: List<RecordDef>) -> String
     if t starts with "Optional<" and t ends with ">":
         define inner: String as element_type_of(t)
         return "_meme_opt_" + mangle_type(inner) + "_copy(" + val + ")"
+    if t == "Bytes":
+        return "_meme_bytes_copy(" + val + ")"
     return val
 
 function get_indent(level: Int) -> String:
@@ -430,6 +445,8 @@ function emit_list_body(el_t: String, records: List<RecordDef>) -> List<String>:
     define elem_eq: String as ""
     if el_t == "String":
         set elem_eq to "(strcmp(a.data[i] ? a.data[i] : \"\", b.data[i] ? b.data[i] : \"\") == 0)"
+    else if el_t == "Bytes":
+        set elem_eq to "_meme_bytes_eq(a.data[i], b.data[i])"
     else if has_record(records, el_t):
         set elem_eq to c_ident(el_t) + "_eq(a.data[i], b.data[i])"
     else if el_t starts with "List<" and el_t ends with ">":
@@ -667,6 +684,8 @@ function emit_set_body(el_t: String, records: List<RecordDef>) -> List<String>:
     define elem_eq: String as ""
     if el_t == "String":
         set elem_eq to "(strcmp(a.data[i] ? a.data[i] : \"\", b.data[i] ? b.data[i] : \"\") == 0)"
+    else if el_t == "Bytes":
+        set elem_eq to "_meme_bytes_eq(a.data[i], b.data[i])"
     else if has_record(records, el_t):
         set elem_eq to c_ident(el_t) + "_eq(a.data[i], b.data[i])"
     else:
@@ -793,6 +812,8 @@ function emit_map_body(k_t: String, v_t: String, records: List<RecordDef>) -> Li
     define val_eq: String as ""
     if v_t == "String":
         set val_eq to "(strcmp(a.data[i].value ? a.data[i].value : \"\", b.data[i].value ? b.data[i].value : \"\") == 0)"
+    else if v_t == "Bytes":
+        set val_eq to "_meme_bytes_eq(a.data[i].value, b.data[i].value)"
     else if has_record(records, v_t):
         set val_eq to c_ident(v_t) + "_eq(a.data[i].value, b.data[i].value)"
     else if v_t starts with "List<" and v_t ends with ">":
@@ -979,6 +1000,8 @@ function emit_opt_body(inner: String, records: List<RecordDef>) -> List<String>:
         define val_eq: String as ""
         if inner == "String":
             set val_eq to "(strcmp(a.value ? a.value : \"\", b.value ? b.value : \"\") == 0)"
+        else if inner == "Bytes":
+            set val_eq to "_meme_bytes_eq(a.value, b.value)"
         else if inner starts with "List<" and inner ends with ">":
             define sub_m: String as mangle_type(element_type_of(inner))
             set val_eq to "_meme_list_" + sub_m + "_eq(a.value, b.value)"
@@ -1053,6 +1076,8 @@ function emit_record_body(r: RecordDef, records: List<RecordDef>) -> List<String
             define ft: String as f.field_type
             if ft == "String":
                 append "(strcmp(a." + f_id + " ? a." + f_id + " : \"\", b." + f_id + " ? b." + f_id + " : \"\") == 0)" to conds
+            else if ft == "Bytes":
+                append "_meme_bytes_eq(a." + f_id + ", b." + f_id + ")" to conds
             else if has_record(records, ft):
                 append c_ident(ft) + "_eq(a." + f_id + ", b." + f_id + ")" to conds
             else if ft starts with "List<" and ft ends with ">":
@@ -1706,6 +1731,8 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
             return ExprResult(code="_meme_map_" + m_k + "_" + m_v + "_get(" + tgt_res.code + ", " + idx_res.code + ")", inferred_type=vt, error="", error_line=0)
         if tt == "String":
             return ExprResult(code="_meme_char_at(" + tgt_res.code + ", " + idx_res.code + ")", inferred_type="String", error="", error_line=0)
+        if tt == "Bytes":
+            return ExprResult(code="_meme_bytes_get(" + tgt_res.code + ", " + idx_res.code + ")", inferred_type="Int", error="", error_line=0)
         return ExprResult(code=tgt_res.code + ".data[" + idx_res.code + "]", inferred_type="unknown", error="", error_line=0)
 
     if ekind == "call":
@@ -1949,6 +1976,10 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
         if op == "==" or op == "!=":
             if lt == "String" or rt == "String":
                 return ExprResult(code="(strcmp(" + l_res.code + ", " + r_res.code + ") " + op + " 0)", inferred_type="Bool", error="", error_line=0)
+            if lt == "Bytes" or rt == "Bytes":
+                if op == "==":
+                    return ExprResult(code="_meme_bytes_eq(" + l_res.code + ", " + r_res.code + ")", inferred_type="Bool", error="", error_line=0)
+                return ExprResult(code="(!_meme_bytes_eq(" + l_res.code + ", " + r_res.code + "))", inferred_type="Bool", error="", error_line=0)
             if has_record(records, lt):
                 if op == "==":
                     return ExprResult(code=c_ident(lt) + "_eq(" + l_res.code + ", " + r_res.code + ")", inferred_type="Bool", error="", error_line=0)
@@ -2012,7 +2043,87 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
             define t_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
             if length of string t_res.error > 0:
                 return t_res
+            if t_res.inferred_type == "Bytes":
+                return ExprResult(code="_meme_sha256_bytes(" + t_res.code + ")", inferred_type="String", error="", error_line=0)
             return ExprResult(code="_meme_sha256(" + t_res.code + ")", inferred_type="String", error="", error_line=0)
+        if bname == "empty_bytes":
+            return ExprResult(code="_meme_bytes_new()", inferred_type="Bytes", error="", error_line=0)
+        if bname == "bytes_of_size":
+            if expr.child is nothing:
+                return ExprResult(code="_meme_bytes_new()", inferred_type="Bytes", error="", error_line=0)
+            define sz_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string sz_res.error > 0:
+                return sz_res
+            return ExprResult(code="_meme_bytes_of_size(" + sz_res.code + ")", inferred_type="Bytes", error="", error_line=0)
+        if bname == "bytes_from_string":
+            if expr.child is nothing:
+                return ExprResult(code="_meme_bytes_new()", inferred_type="Bytes", error="", error_line=0)
+            define s_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string s_res.error > 0:
+                return s_res
+            return ExprResult(code="_meme_bytes_from_string(" + s_res.code + ")", inferred_type="Bytes", error="", error_line=0)
+        if bname == "bytes_from_list":
+            if expr.child is nothing:
+                return ExprResult(code="_meme_bytes_new()", inferred_type="Bytes", error="", error_line=0)
+            define l_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string l_res.error > 0:
+                return l_res
+            return ExprResult(code="_meme_bytes_from_list(" + l_res.code + ")", inferred_type="Bytes", error="", error_line=0)
+        if bname == "string_from_bytes":
+            if expr.child is nothing:
+                return ExprResult(code="(meme_opt_String){0}", inferred_type="Optional<String>", error="", error_line=0)
+            define b_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string b_res.error > 0:
+                return b_res
+            return ExprResult(code="_meme_string_from_bytes(" + b_res.code + ")", inferred_type="Optional<String>", error="", error_line=0)
+        if bname == "bytes_to_hex":
+            if expr.child is nothing:
+                return ExprResult(code="\"\"", inferred_type="String", error="", error_line=0)
+            define b_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string b_res.error > 0:
+                return b_res
+            return ExprResult(code="_meme_bytes_to_hex(" + b_res.code + ")", inferred_type="String", error="", error_line=0)
+        if bname == "sha256_file":
+            if expr.child is nothing:
+                return ExprResult(code="(meme_opt_String){0}", inferred_type="Optional<String>", error="", error_line=0)
+            define p_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string p_res.error > 0:
+                return p_res
+            return ExprResult(code="_meme_sha256_file(" + p_res.code + ")", inferred_type="Optional<String>", error="", error_line=0)
+        if bname == "read_file_bytes":
+            if expr.child is nothing:
+                return ExprResult(code="(meme_opt_Bytes){0}", inferred_type="Optional<Bytes>", error="", error_line=0)
+            define p_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string p_res.error > 0:
+                return p_res
+            return ExprResult(code="_meme_read_file_bytes(" + p_res.code + ")", inferred_type="Optional<Bytes>", error="", error_line=0)
+        if bname == "read_file_bytes_chunk":
+            if length of expr.children < 3:
+                return ExprResult(code="(meme_opt_Bytes){0}", inferred_type="Optional<Bytes>", error="", error_line=0)
+            define c_res: ExprResult as transpile_expr(expr.children[0], symbols, records, functions)
+            if length of string c_res.error > 0:
+                return c_res
+            define p_res: ExprResult as transpile_expr(expr.children[1], symbols, records, functions)
+            if length of string p_res.error > 0:
+                return p_res
+            define o_res: ExprResult as transpile_expr(expr.children[2], symbols, records, functions)
+            if length of string o_res.error > 0:
+                return o_res
+            return ExprResult(code="_meme_read_file_bytes_chunk(" + c_res.code + ", " + p_res.code + ", " + o_res.code + ")", inferred_type="Optional<Bytes>", error="", error_line=0)
+        if bname == "base64_encode":
+            if expr.child is nothing:
+                return ExprResult(code="\"\"", inferred_type="String", error="", error_line=0)
+            define b_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string b_res.error > 0:
+                return b_res
+            return ExprResult(code="_meme_base64_encode(" + b_res.code + ")", inferred_type="String", error="", error_line=0)
+        if bname == "base64_decode":
+            if expr.child is nothing:
+                return ExprResult(code="(meme_opt_Bytes){0}", inferred_type="Optional<Bytes>", error="", error_line=0)
+            define s_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string s_res.error > 0:
+                return s_res
+            return ExprResult(code="_meme_base64_decode(" + s_res.code + ")", inferred_type="Optional<Bytes>", error="", error_line=0)
         if bname == "char_at":
             if length of expr.children < 2:
                 return ExprResult(code="\"\"", inferred_type="String", error="", error_line=0)
@@ -2023,8 +2134,10 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
             if length of string s_res.error > 0:
                 return s_res
             return ExprResult(code="_meme_char_at(" + s_res.code + ", " + i_res.code + ")", inferred_type="String", error="", error_line=0)
-        if bname == "slice":
+        if bname == "slice" or bname == "bytes_slice":
             if length of expr.children < 3:
+                if bname == "bytes_slice":
+                    return ExprResult(code="_meme_bytes_new()", inferred_type="Bytes", error="", error_line=0)
                 return ExprResult(code="\"\"", inferred_type="String", error="", error_line=0)
             define s_res: ExprResult as transpile_expr(expr.children[0], symbols, records, functions)
             if length of string s_res.error > 0:
@@ -2035,6 +2148,8 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
             define t_res: ExprResult as transpile_expr(expr.children[2], symbols, records, functions)
             if length of string t_res.error > 0:
                 return t_res
+            if bname == "bytes_slice" or s_res.inferred_type == "Bytes":
+                return ExprResult(code="_meme_bytes_slice(" + s_res.code + ", " + f_res.code + ", " + t_res.code + ")", inferred_type="Bytes", error="", error_line=0)
             return ExprResult(code="_meme_str_slice(" + s_res.code + ", " + f_res.code + ", " + t_res.code + ")", inferred_type="String", error="", error_line=0)
         if bname == "index_of":
             if length of expr.children < 2:
@@ -2622,6 +2737,8 @@ function transpile_stmt(stmt: Node, symbols: List<VarSymbol>, records: List<Reco
             if base_t starts with "List<":
                 define m_el: String as mangle_type(element_type_of(base_t))
                 append pad + "_meme_list_" + m_el + "_set(&" + c_ident(base_name) + ", " + idx_trans_res.code + ", " + val_code + ");" to out_lines
+            else if base_t == "Bytes":
+                append pad + "_meme_bytes_set(&" + c_ident(base_name) + ", " + idx_trans_res.code + ", " + val_code + ");" to out_lines
             else if base_t starts with "Map<":
                 define vt: String as map_val_type_of(base_t)
                 define m_k: String as mangle_type(map_key_type_of(base_t))
@@ -3007,6 +3124,18 @@ function transpile_stmt(stmt: Node, symbols: List<VarSymbol>, records: List<Reco
         append pad + c_ident(fn_name) + "(" + joined + ");" to out_lines
         return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error="", error_line=0)
 
+    if skind == "write_bytes":
+        if stmt.child is nothing or length of stmt.children == 0:
+            return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error="missing args in write_bytes", error_line=stmt.line)
+        define d_res: ExprResult as transpile_expr(value of stmt.child, symbols, records, functions)
+        if length of string d_res.error > 0:
+            return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error=d_res.error, error_line=d_res.error_line)
+        define p_res: ExprResult as transpile_expr(stmt.children[0], symbols, records, functions)
+        if length of string p_res.error > 0:
+            return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error=p_res.error, error_line=p_res.error_line)
+        append pad + "_meme_write_file_bytes(" + p_res.code + ", " + d_res.code + ");" to out_lines
+        return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error="", error_line=0)
+
     if skind == "write":
         if stmt.child is nothing or length of stmt.children == 0:
             return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error="missing args in write", error_line=stmt.line)
@@ -3222,8 +3351,12 @@ function collect_types_from_expr_typed(expr: Node, symbols: List<VarSymbol>, rec
             if tname == "List<Int>" or tname == "List<Float>" or tname == "List<String>" or tname == "List<Bool>":
                 set out to add_type_recursive(out, tname)
                 set out to add_type_recursive(out, "Optional<" + tname + ">")
-        else if bname == "read_file" or bname == "read_line_opt" or bname == "read_key":
+        else if bname == "read_file" or bname == "read_line_opt" or bname == "read_key" or bname == "string_from_bytes" or bname == "sha256_file":
             set out to add_type_recursive(out, "Optional<String>")
+        else if bname == "read_file_bytes" or bname == "read_file_bytes_chunk" or bname == "base64_decode":
+            set out to add_type_recursive(out, "Optional<Bytes>")
+        else if bname == "bytes_from_list":
+            set out to add_type_recursive(out, "List<Int>")
         else if bname == "terminal_size":
             set out to add_type_recursive(out, "TerminalSize")
             set out to add_type_recursive(out, "Optional<TerminalSize>")
@@ -3397,6 +3530,13 @@ function collect_all_from_stmt(stmt: Node, symbols: List<VarSymbol>, records: Li
             set out_j to sub.json_recs
         return TypeCollectResult(types=out_types, symbols=out_syms, json_recs=out_j)
 
+    if skind == "write_bytes":
+        if stmt.child is not nothing:
+            set out_types to collect_types_from_expr_typed(value of stmt.child, symbols, records, functions, out_types)
+        if length of stmt.children > 0:
+            set out_types to collect_types_from_expr_typed(stmt.children[0], symbols, records, functions, out_types)
+        return TypeCollectResult(types=out_types, symbols=out_syms, json_recs=out_j)
+
     if skind == "write":
         if stmt.value != "file" and stmt.child is not nothing:
             define e_inf: InferResult as infer_expr(value of stmt.child, symbols, records, functions)
@@ -3552,12 +3692,23 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
     define u_slp: Bool as u.uses_sleep_ms
     define u_math: Bool as u.uses_math_helpers
     define u_csprng: Bool as u.uses_csprng_helpers
+    define u_bytes: Bool as u.uses_bytes
+    define u_b64: Bool as u.uses_base64
+    define u_sha_f: Bool as u.uses_sha256_file
+    define u_bfl: Bool as u.uses_bytes_from_list
+    define u_sfb: Bool as u.uses_string_from_bytes
+    define u_b64d: Bool as u.uses_base64_decode
+    define u_rfb: Bool as u.uses_read_file_bytes
+    define u_rfbc: Bool as u.uses_read_file_bytes_chunk
+    define u_wfb: Bool as u.uses_write_file_bytes
     define nkind: String as node.kind
     if nkind == "type":
         if not has_pr and type_mentions_name(node.value, "ProcessResult"):
             set has_pr to true
         if not has_ts and type_mentions_name(node.value, "TerminalSize"):
             set has_ts to true
+        if not u_bytes and type_mentions_name(node.value, "Bytes"):
+            set u_bytes to true
     else if nkind == "signature":
         if node.value starts with "-> ":
             define sig_len: Int as length of string node.value
@@ -3567,8 +3718,10 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
                     set has_pr to true
                 if not has_ts and type_mentions_name(sig_ret, "TerminalSize"):
                     set has_ts to true
+                if not u_bytes and type_mentions_name(sig_ret, "Bytes"):
+                    set u_bytes to true
     else if nkind == "define":
-        if not has_pr or not has_ts:
+        if not has_pr or not has_ts or not u_bytes:
             define cpos: Int as index of ": " in node.value
             if cpos != -1:
                 define ann_t: String as slice node.value from cpos + 2 to length of string node.value
@@ -3576,6 +3729,8 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
                     set has_pr to true
                 if not has_ts and type_mentions_name(ann_t, "TerminalSize"):
                     set has_ts to true
+                if not u_bytes and type_mentions_name(ann_t, "Bytes"):
+                    set u_bytes to true
     else if nkind == "record_init":
         if node.value == "ProcessResult":
             set has_pr to true
@@ -3603,6 +3758,28 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
             set u_rk to true
         else if node.value == "secure_random_hex" or node.value == "secure_random_int" or node.value == "random_uuid":
             set u_csprng to true
+        else if node.value == "empty_bytes" or node.value == "bytes_of_size" or node.value == "bytes_from_string" or node.value == "bytes_to_hex" or node.value == "bytes_slice":
+            set u_bytes to true
+        else if node.value == "bytes_from_list":
+            set u_bytes to true
+            set u_bfl to true
+        else if node.value == "string_from_bytes":
+            set u_bytes to true
+            set u_sfb to true
+        else if node.value == "sha256_file":
+            set u_sha_f to true
+        else if node.value == "read_file_bytes":
+            set u_bytes to true
+            set u_rfb to true
+        else if node.value == "read_file_bytes_chunk":
+            set u_bytes to true
+            set u_rfbc to true
+        else if node.value == "base64_encode":
+            set u_bytes to true
+            set u_b64 to true
+        else if node.value == "base64_decode":
+            set u_bytes to true
+            set u_b64d to true
         else if node.value == "int_of":
             set u_math to true
         else if node.value == "read_line_opt":
@@ -3613,6 +3790,9 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
             set has_pr to true
         else if node.value == "read_json_record: TerminalSize" or node.value == "read_json_records: TerminalSize":
             set has_ts to true
+    else if nkind == "write_bytes":
+        set u_bytes to true
+        set u_wfb to true
     else if nkind == "change_dir":
         set u_chg to true
     else if nkind == "set_env_var":
@@ -3623,7 +3803,7 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
         set u_slp to true
     else if nkind == "call" and is_math_builtin_name(node.value):
         set u_math to true
-    define cur: ProcessUsage as ProcessUsage(has_process_result=has_pr, uses_run_cmd=u_cmd, uses_run_inter=u_inter, uses_cur_dir=u_cur, uses_chg_dir=u_chg, uses_set_env=u_env, uses_rl_opt=u_rl, uses_input=u_inp, has_terminal_size=has_ts, uses_raw_mode=u_raw, uses_terminal_size=u_ts, uses_read_key=u_rk, uses_sleep_ms=u_slp, uses_math_helpers=u_math, uses_csprng_helpers=u_csprng)
+    define cur: ProcessUsage as ProcessUsage(has_process_result=has_pr, uses_run_cmd=u_cmd, uses_run_inter=u_inter, uses_cur_dir=u_cur, uses_chg_dir=u_chg, uses_set_env=u_env, uses_rl_opt=u_rl, uses_input=u_inp, has_terminal_size=has_ts, uses_raw_mode=u_raw, uses_terminal_size=u_ts, uses_read_key=u_rk, uses_sleep_ms=u_slp, uses_math_helpers=u_math, uses_csprng_helpers=u_csprng, uses_bytes=u_bytes, uses_base64=u_b64, uses_sha256_file=u_sha_f, uses_bytes_from_list=u_bfl, uses_string_from_bytes=u_sfb, uses_base64_decode=u_b64d, uses_read_file_bytes=u_rfb, uses_read_file_bytes_chunk=u_rfbc, uses_write_file_bytes=u_wfb)
     if node.child is not nothing:
         set cur to scan_node_process_usage(value of node.child, cur)
     for each ch in node.children:
@@ -3681,7 +3861,7 @@ function transpile_file_to_result(path: String) -> TranspileResult:
 
     define parsed_roots: List<Node> as full_col.roots
 
-    define p_usage: ProcessUsage as ProcessUsage(has_process_result=false, uses_run_cmd=false, uses_run_inter=false, uses_cur_dir=false, uses_chg_dir=false, uses_set_env=false, uses_rl_opt=false, uses_input=false, has_terminal_size=false, uses_raw_mode=false, uses_terminal_size=false, uses_read_key=false, uses_sleep_ms=false, uses_math_helpers=false, uses_csprng_helpers=false)
+    define p_usage: ProcessUsage as ProcessUsage(has_process_result=false, uses_run_cmd=false, uses_run_inter=false, uses_cur_dir=false, uses_chg_dir=false, uses_set_env=false, uses_rl_opt=false, uses_input=false, has_terminal_size=false, uses_raw_mode=false, uses_terminal_size=false, uses_read_key=false, uses_sleep_ms=false, uses_math_helpers=false, uses_csprng_helpers=false, uses_bytes=false, uses_base64=false, uses_sha256_file=false, uses_bytes_from_list=false, uses_string_from_bytes=false, uses_base64_decode=false, uses_read_file_bytes=false, uses_read_file_bytes_chunk=false, uses_write_file_bytes=false)
     for each m_root in parsed_roots:
         set p_usage to scan_node_process_usage(m_root, p_usage)
     if p_usage.has_process_result or p_usage.has_terminal_size:
@@ -3768,6 +3948,9 @@ function transpile_file_to_result(path: String) -> TranspileResult:
             append l to out_lines
     for each l in get_c_json_helpers():
         append l to out_lines
+    if p_usage.uses_bytes:
+        for each l in get_c_bytes_core_helpers(p_usage.uses_base64):
+            append l to out_lines
 
     # Forward declare all records
     for each r in records:
@@ -3920,6 +4103,9 @@ function transpile_file_to_result(path: String) -> TranspileResult:
     if p_usage.uses_math_helpers:
         for each l in get_c_math_helpers():
             append l to out_lines
+
+    for each l in get_c_bytes_late_helpers(p_usage.uses_sha256_file, p_usage.uses_bytes_from_list, p_usage.uses_string_from_bytes, p_usage.uses_base64_decode, p_usage.uses_read_file_bytes, p_usage.uses_read_file_bytes_chunk, p_usage.uses_write_file_bytes):
+        append l to out_lines
 
     # Function prototypes
     for each f in functions:

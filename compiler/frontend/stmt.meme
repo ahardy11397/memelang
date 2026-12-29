@@ -566,9 +566,41 @@ function parse_statements_depth(lines: List<Line>, start_idx: Int, end_idx: Int,
             append stmt_node to statements
             set idx to idx + 1
 
-        # 19. write <expr> as json to file <path> / write file <path> with <expr>
+        # 19. write bytes <data> to file <path> / write <expr> as json to file <path> / write file <path> with <expr>
         else if tok.value == "write":
-            if num_toks > 2 and l_tokens[1].value == "file":
+            if num_toks > 4 and l_tokens[1].kind != "string" and l_tokens[1].value == "bytes":
+                define wb_to_pos: Int as -1
+                define wb_pd: Int as 0
+                define wb_bd: Int as 0
+                define wb_cd: Int as 0
+                for i from 2 to num_toks - 2:
+                    if l_tokens[i].kind != "string":
+                        define tv: String as l_tokens[i].value
+                        if tv == "(":
+                            set wb_pd to wb_pd + 1
+                        else if tv == ")":
+                            set wb_pd to wb_pd - 1
+                        else if tv == "[":
+                            set wb_bd to wb_bd + 1
+                        else if tv == "]":
+                            set wb_bd to wb_bd - 1
+                        else if tv == "{":
+                            set wb_cd to wb_cd + 1
+                        else if tv == "}":
+                            set wb_cd to wb_cd - 1
+                        else if wb_pd == 0 and wb_bd == 0 and wb_cd == 0 and tv == "to" and l_tokens[i + 1].kind != "string" and l_tokens[i + 1].value == "file":
+                            set wb_to_pos to i
+                            break
+                if wb_to_pos != -1 and wb_to_pos > 2 and wb_to_pos + 2 < num_toks:
+                    set is_handled to true
+                    define d_res: ParseExprResult as parse_expr(l_tokens, 2, wb_to_pos)
+                    define p_res: ParseExprResult as parse_expr(l_tokens, wb_to_pos + 2, num_toks)
+                    define ch_list: List<Node> as empty List<Node>
+                    append p_res.node to ch_list
+                    define stmt_node: Node as make_node("write_bytes", "", stmt_line, optional d_res.node, ch_list)
+                    append stmt_node to statements
+                    set idx to idx + 1
+            if not is_handled and num_toks > 2 and l_tokens[1].value == "file":
                 define with_pos: Int as -1
                 for i from 2 to num_toks - 1:
                     if l_tokens[i].value == "with":

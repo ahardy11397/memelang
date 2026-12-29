@@ -117,7 +117,14 @@ function router_is_multiword_starter(words: List<String>) -> Bool:
     if (w0 == "create" or w0 == "change") and w1 == "directory":
         return true
     if w0 == "read":
-        return w1 == "String" or w1 == "Int" or w1 == "Float" or w1 == "Bool" or w1 == "line" or w1 == "string" or w1 == "lines" or w1 == "json"
+        if w1 == "String" or w1 == "Int" or w1 == "Float" or w1 == "Bool" or w1 == "line" or w1 == "string" or w1 == "lines" or w1 == "json" or w1 == "bytes":
+            return true
+        define ri: Int as 2
+        while ri + 2 < length of words:
+            if words[ri] == "bytes" and words[ri + 1] == "from" and words[ri + 2] == "file":
+                return true
+            set ri to ri + 1
+        return false
     if w0 == "seed" and w1 == "random" and length of words >= 3 and words[2] == "with":
         return true
     return false

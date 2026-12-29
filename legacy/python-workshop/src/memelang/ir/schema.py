@@ -554,6 +554,74 @@ class RandomUuidExpr(IRNode):
     expr_type: Literal["random_uuid"] = "random_uuid"
 
 
+class EmptyBytesExpr(IRNode):
+    expr_type: Literal["empty_bytes"] = "empty_bytes"
+
+
+class BytesOfSizeExpr(IRNode):
+    expr_type: Literal["bytes_of_size"] = "bytes_of_size"
+    size: IRExpr
+
+
+class BytesFromStringExpr(IRNode):
+    expr_type: Literal["bytes_from_string"] = "bytes_from_string"
+    target: IRExpr
+
+
+class BytesFromListExpr(IRNode):
+    expr_type: Literal["bytes_from_list"] = "bytes_from_list"
+    target: IRExpr
+
+
+class StringFromBytesExpr(IRNode):
+    expr_type: Literal["string_from_bytes"] = "string_from_bytes"
+    target: IRExpr
+
+
+class BytesToHexExpr(IRNode):
+    expr_type: Literal["bytes_to_hex"] = "bytes_to_hex"
+    target: IRExpr
+
+
+class BytesLengthExpr(IRNode):
+    expr_type: Literal["bytes_length"] = "bytes_length"
+    target: IRExpr
+
+
+class BytesSliceExpr(IRNode):
+    expr_type: Literal["bytes_slice"] = "bytes_slice"
+    target: IRExpr
+    start: IRExpr
+    end: IRExpr
+
+
+class Sha256FileExpr(IRNode):
+    expr_type: Literal["sha256_file"] = "sha256_file"
+    filepath: IRExpr
+
+
+class ReadFileBytesExpr(IRNode):
+    expr_type: Literal["read_file_bytes"] = "read_file_bytes"
+    filepath: IRExpr
+
+
+class ReadFileBytesChunkExpr(IRNode):
+    expr_type: Literal["read_file_bytes_chunk"] = "read_file_bytes_chunk"
+    count: IRExpr
+    filepath: IRExpr
+    offset: IRExpr
+
+
+class Base64EncodeExpr(IRNode):
+    expr_type: Literal["base64_encode"] = "base64_encode"
+    target: IRExpr
+
+
+class Base64DecodeExpr(IRNode):
+    expr_type: Literal["base64_decode"] = "base64_decode"
+    target: IRExpr
+
+
 IRExpr = Annotated[
     LiteralExpr
     | ListLiteralExpr
@@ -630,7 +698,20 @@ IRExpr = Annotated[
     | RandomFloatExpr
     | SecureRandomHexExpr
     | SecureRandomIntExpr
-    | RandomUuidExpr,
+    | RandomUuidExpr
+    | EmptyBytesExpr
+    | BytesOfSizeExpr
+    | BytesFromStringExpr
+    | BytesFromListExpr
+    | StringFromBytesExpr
+    | BytesToHexExpr
+    | BytesLengthExpr
+    | BytesSliceExpr
+    | Sha256FileExpr
+    | ReadFileBytesExpr
+    | ReadFileBytesChunkExpr
+    | Base64EncodeExpr
+    | Base64DecodeExpr,
     Field(discriminator="expr_type"),
 ]
 
@@ -1014,6 +1095,13 @@ class SeedRandomStmt(IRNode):
     source_line: int | None = None
 
 
+class WriteFileBytesStmt(IRNode):
+    op: Literal["write_file_bytes"] = "write_file_bytes"
+    data: IRExpr
+    filepath: IRExpr
+    source_line: int | None = None
+
+
 IRStatement = Annotated[
     VarDeclStmt
     | AssignStmt
@@ -1061,7 +1149,8 @@ IRStatement = Annotated[
     | ExitRawModeStmt
     | PrintRawStmt
     | SleepMsStmt
-    | SeedRandomStmt,
+    | SeedRandomStmt
+    | WriteFileBytesStmt,
     Field(discriminator="op"),
 ]
 
@@ -1233,6 +1322,20 @@ ExitRawModeStmt.model_rebuild()
 PrintRawStmt.model_rebuild()
 SleepMsStmt.model_rebuild()
 SeedRandomStmt.model_rebuild()
+EmptyBytesExpr.model_rebuild()
+BytesOfSizeExpr.model_rebuild()
+BytesFromStringExpr.model_rebuild()
+BytesFromListExpr.model_rebuild()
+StringFromBytesExpr.model_rebuild()
+BytesToHexExpr.model_rebuild()
+BytesLengthExpr.model_rebuild()
+BytesSliceExpr.model_rebuild()
+Sha256FileExpr.model_rebuild()
+ReadFileBytesExpr.model_rebuild()
+ReadFileBytesChunkExpr.model_rebuild()
+Base64EncodeExpr.model_rebuild()
+Base64DecodeExpr.model_rebuild()
+WriteFileBytesStmt.model_rebuild()
 AmbiguityCandidate.model_rebuild()
 AmbiguityDiagnostic.model_rebuild()
 SynthesisResult.model_rebuild()

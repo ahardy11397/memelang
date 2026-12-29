@@ -15,11 +15,20 @@ from memelang.ir.schema import (
     ArgAtExpr,
     ArgCountExpr,
     BUILTIN_RECORDS,
+    Base64DecodeExpr,
+    Base64EncodeExpr,
     BinaryOpExpr,
+    BytesFromListExpr,
+    BytesFromStringExpr,
+    BytesLengthExpr,
+    BytesOfSizeExpr,
+    BytesSliceExpr,
+    BytesToHexExpr,
     CallExpr,
     CharacterOfExpr,
     CurrentDirExpr,
     CurrentEpochExpr,
+    EmptyBytesExpr,
     EmptySetExpr,
     EnvVarExpr,
     FileExistsExpr,
@@ -61,6 +70,8 @@ from memelang.ir.schema import (
     RandomUuidExpr,
     SecureRandomHexExpr,
     SecureRandomIntExpr,
+    ReadFileBytesChunkExpr,
+    ReadFileBytesExpr,
     ReadFileLinesExpr,
     ReadFileStringExpr,
     ReadInputExpr,
@@ -78,10 +89,12 @@ from memelang.ir.schema import (
     SetLengthExpr,
     SetLiteralExpr,
     Sha256Expr,
+    Sha256FileExpr,
     StrContainsExpr,
     StrEndsWithExpr,
     StrStartsWithExpr,
     StringCharAtExpr,
+    StringFromBytesExpr,
     StringIndexOfExpr,
     StringJoinExpr,
     StringLengthExpr,
@@ -405,6 +418,16 @@ class BaseGen:
             return "String"
         if isinstance(expr, SecureRandomIntExpr):
             return "Int"
+        if isinstance(expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+            return "Bytes"
+        if isinstance(expr, (BytesToHexExpr, Base64EncodeExpr)):
+            return "String"
+        if isinstance(expr, BytesLengthExpr):
+            return "Int"
+        if isinstance(expr, (StringFromBytesExpr, Sha256FileExpr)):
+            return "Optional<String>"
+        if isinstance(expr, (ReadFileBytesExpr, ReadFileBytesChunkExpr, Base64DecodeExpr)):
+            return "Optional<Bytes>"
         if isinstance(expr, StringSplitExpr):
             return "List<String>"
         if isinstance(expr, ListFilesExpr):
@@ -435,6 +458,8 @@ class BaseGen:
             return "String"
         if isinstance(expr, ListIndexExpr):
             col_t = self.infer_type(expr.target, scope)
+            if col_t == "Bytes":
+                return "Int"
             if col_t.startswith("List<"):
                 return col_t[5:-1]
             map_t = _map_types_of(col_t)

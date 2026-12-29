@@ -14,6 +14,7 @@ record Value:
     rec_name: String
     rec_fields: List<String>
     rec_vals: List<Value>
+    bytes_val: Bytes
 
 record MapPair:
     keys: List<Value>
@@ -73,22 +74,25 @@ function empty_str_list() -> List<String>:
     return xs
 
 function make_void() -> Value:
-    return Value(kind="Void", type_name="Void", int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    return Value(kind="Void", type_name="Void", int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
 
 function make_nothing() -> Value:
-    return Value(kind="Nothing", type_name="nothing", int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    return Value(kind="Nothing", type_name="nothing", int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
 
 function make_int(n: Int) -> Value:
-    return Value(kind="Int", type_name="Int", int_val=n, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    return Value(kind="Int", type_name="Int", int_val=n, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
 
 function make_float(f: Float) -> Value:
-    return Value(kind="Float", type_name="Float", int_val=0, float_val=f, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    return Value(kind="Float", type_name="Float", int_val=0, float_val=f, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
 
 function make_str(s: String) -> Value:
-    return Value(kind="String", type_name="String", int_val=0, float_val=0.0, str_val=s, bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    return Value(kind="String", type_name="String", int_val=0, float_val=0.0, str_val=s, bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
 
 function make_bool(b: Bool) -> Value:
-    return Value(kind="Bool", type_name="Bool", int_val=0, float_val=0.0, str_val="", bool_val=b, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    return Value(kind="Bool", type_name="Bool", int_val=0, float_val=0.0, str_val="", bool_val=b, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
+
+function make_bytes(b: Bytes) -> Value:
+    return Value(kind="Bytes", type_name="Bytes", int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=b)
 
 function deep_copy_value_depth(v: Value, depth: Int) -> Value:
     if depth > 256:
@@ -101,6 +105,8 @@ function deep_copy_value_depth(v: Value, depth: Int) -> Value:
         return make_str(v.str_val)
     if v.kind == "Bool":
         return make_bool(v.bool_val)
+    if v.kind == "Bytes":
+        return make_bytes(v.bytes_val)
     if v.kind == "Void":
         return make_void()
     if v.kind == "Nothing":
@@ -109,12 +115,12 @@ function deep_copy_value_depth(v: Value, depth: Int) -> Value:
         define opt_copy: Optional<Value> as nothing
         if v.opt_inner is not nothing:
             set opt_copy to optional deep_copy_value_depth(value of v.opt_inner, depth + 1)
-        return Value(kind="Optional", type_name=v.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=opt_copy, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+        return Value(kind="Optional", type_name=v.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=opt_copy, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
     if v.kind == "List" or v.kind == "Set":
         define items_copy: List<Value> as empty List<Value>
         for each el in v.list_val:
             append deep_copy_value_depth(el, depth + 1) to items_copy
-        return Value(kind=v.kind, type_name=v.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=items_copy, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+        return Value(kind=v.kind, type_name=v.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=items_copy, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
     if v.kind == "Map":
         define keys_copy: List<Value> as empty List<Value>
         define vals_copy: List<Value> as empty List<Value>
@@ -126,7 +132,7 @@ function deep_copy_value_depth(v: Value, depth: Int) -> Value:
             append deep_copy_value_depth(v.map_keys[i], depth + 1) to keys_copy
             append deep_copy_value_depth(v.map_vals[i], depth + 1) to vals_copy
             set i to i + 1
-        return Value(kind="Map", type_name=v.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=keys_copy, map_vals=vals_copy, rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+        return Value(kind="Map", type_name=v.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=keys_copy, map_vals=vals_copy, rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
     if v.kind == "Record":
         define rf_copy: List<String> as empty List<String>
         define rv_copy: List<Value> as empty List<Value>
@@ -134,7 +140,7 @@ function deep_copy_value_depth(v: Value, depth: Int) -> Value:
             append fn to rf_copy
         for each fv in v.rec_vals:
             append deep_copy_value_depth(fv, depth + 1) to rv_copy
-        return Value(kind="Record", type_name=v.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name=v.rec_name, rec_fields=rf_copy, rec_vals=rv_copy)
+        return Value(kind="Record", type_name=v.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name=v.rec_name, rec_fields=rf_copy, rec_vals=rv_copy, bytes_val=empty Bytes)
     return make_void()
 
 function deep_copy_value(v: Value) -> Value:
@@ -273,6 +279,8 @@ function values_equal_depth(a: Value, b: Value, depth: Int) -> Bool:
         return a.str_val == b.str_val
     if a.kind == "Bool" and b.kind == "Bool":
         return a.bool_val == b.bool_val
+    if a.kind == "Bytes" and b.kind == "Bytes":
+        return a.bytes_val == b.bytes_val
     if is_opt_or_nothing(a) and is_opt_or_nothing(b):
         define a_abs: Bool as is_absent_opt(a)
         define b_abs: Bool as is_absent_opt(b)
@@ -412,13 +420,13 @@ function make_opt(inner: Optional<Value>, tname: String) -> Value:
     define opt_copy: Optional<Value> as nothing
     if inner is not nothing:
         set opt_copy to optional deep_copy_value(value of inner)
-    return Value(kind="Optional", type_name=tname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=opt_copy, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    return Value(kind="Optional", type_name=tname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=opt_copy, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
 
 function make_list(items: List<Value>, tname: String) -> Value:
     define out: List<Value> as empty List<Value>
     for each el in items:
         append deep_copy_value(el) to out
-    return Value(kind="List", type_name=tname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    return Value(kind="List", type_name=tname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
 
 function merge_sort_values_rec(items: List<Value>, left: Int, right: Int, descending: Bool) -> List<Value>:
     if left > right:
@@ -503,7 +511,7 @@ function make_set(items: List<Value>, tname: String) -> Value:
                 append deep_copy_value(cur) to out
                 set prev to cur
             set i to i + 1
-    return Value(kind="Set", type_name=tname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    return Value(kind="Set", type_name=tname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
 
 function make_map(keys: List<Value>, vals: List<Value>, tname: String) -> Value:
     define n: Int as length of keys
@@ -528,7 +536,7 @@ function make_map(keys: List<Value>, vals: List<Value>, tname: String) -> Value:
             append deep_copy_value(first_k) to out_keys
             append deep_copy_value(last_v) to out_vals
             set p to p + 1
-    return Value(kind="Map", type_name=tname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=out_keys, map_vals=out_vals, rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    return Value(kind="Map", type_name=tname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=out_keys, map_vals=out_vals, rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
 
 function make_record(rname: String, fnames: List<String>, fvals: List<Value>) -> Value:
     define rf: List<String> as empty List<String>
@@ -541,7 +549,7 @@ function make_record(rname: String, fnames: List<String>, fvals: List<Value>) ->
         append fnames[i] to rf
         append deep_copy_value(fvals[i]) to rv
         set i to i + 1
-    return Value(kind="Record", type_name=rname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name=rname, rec_fields=rf, rec_vals=rv)
+    return Value(kind="Record", type_name=rname, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name=rname, rec_fields=rf, rec_vals=rv, bytes_val=empty Bytes)
 
 function pow10_pos(e: Int) -> Float:
     define res: Float as 1.0
@@ -670,6 +678,8 @@ function format_value_depth(v: Value, depth: Int) -> String:
         if v.bool_val:
             return "true"
         return "false"
+    if v.kind == "Bytes":
+        return "Bytes(" + text of (length of bytes v.bytes_val) + ")"
     if v.kind == "List" or v.kind == "Set":
         define open_ch: String as "["
         define close_ch: String as "]"

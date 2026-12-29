@@ -51,6 +51,22 @@ function is_unary_case_operand_next(tok: Token) -> Bool:
         return false
     return true
 
+function is_expr_operand_start(tok: Token) -> Bool:
+    if tok.kind == "string" or tok.kind == "int" or tok.kind == "float":
+        return true
+    define v: String as tok.value
+    if v == ")" or v == "]" or v == "}" or v == "," or v == "." or v == "[" or v == ":":
+        return false
+    if v == "+" or v == "-" or v == "*" or v == "/" or v == "//" or v == "%":
+        return false
+    if v == "==" or v == "!=" or v == "<" or v == ">" or v == "<=" or v == ">=":
+        return false
+    if v == "and" or v == "or" or v == "is" or v == "contains" or v == "has" or v == "starts" or v == "ends" or v == "starts_with" or v == "ends_with":
+        return false
+    if v == "to" or v == "as" or v == "from" or v == "in" or v == "with" or v == "by" or v == "on" or v == "at" or v == "default" or v == "then" or v == "else":
+        return false
+    return true
+
 function is_expr_stop_tok(tokens: List<Token>, idx: Int, end_pos: Int, stop_or_else: Bool) -> Bool:
     if idx >= end_pos:
         return true
@@ -108,13 +124,31 @@ function try_consume_unary_prefix(tokens: List<Token>, cur_pos: Int, end_pos: In
     if u_tok.value == "is" and cur_pos + 1 < end_pos and (tokens[cur_pos + 1].value == "digit" or tokens[cur_pos + 1].value == "letter" or tokens[cur_pos + 1].value == "upper" or tokens[cur_pos + 1].value == "lower"):
         return UnaryPrefixStep(matched=true, kind="is_" + tokens[cur_pos + 1].value, val="", next_pos=cur_pos + 2)
     if u_tok.value == "length" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].value == "of":
-        if cur_pos + 3 < end_pos and (tokens[cur_pos + 2].value == "string" or tokens[cur_pos + 2].value == "set"):
+        if cur_pos + 3 < end_pos and tokens[cur_pos + 2].kind != "string" and (tokens[cur_pos + 2].value == "string" or tokens[cur_pos + 2].value == "set" or tokens[cur_pos + 2].value == "bytes") and is_expr_operand_start(tokens[cur_pos + 3]):
             return UnaryPrefixStep(matched=true, kind="builtin", val="length", next_pos=cur_pos + 3)
         return UnaryPrefixStep(matched=true, kind="builtin", val="length", next_pos=cur_pos + 2)
     if u_tok.value == "argument" and (cur_pos + 1 >= end_pos or tokens[cur_pos + 1].value != "count"):
         return UnaryPrefixStep(matched=true, kind="builtin", val="argument", next_pos=cur_pos + 1)
     if u_tok.value == "sha256" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].value == "of":
+        if cur_pos + 3 < end_pos and tokens[cur_pos + 2].kind != "string" and tokens[cur_pos + 2].value == "file" and is_expr_operand_start(tokens[cur_pos + 3]):
+            return UnaryPrefixStep(matched=true, kind="builtin", val="sha256_file", next_pos=cur_pos + 3)
         return UnaryPrefixStep(matched=true, kind="builtin", val="sha256", next_pos=cur_pos + 2)
+    if u_tok.kind != "string" and u_tok.value == "bytes" and cur_pos + 2 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 2].kind != "string":
+        if tokens[cur_pos + 1].value == "of" and tokens[cur_pos + 2].value == "size":
+            return UnaryPrefixStep(matched=true, kind="builtin", val="bytes_of_size", next_pos=cur_pos + 3)
+        if tokens[cur_pos + 1].value == "from" and tokens[cur_pos + 2].value == "string":
+            return UnaryPrefixStep(matched=true, kind="builtin", val="bytes_from_string", next_pos=cur_pos + 3)
+        if tokens[cur_pos + 1].value == "from" and tokens[cur_pos + 2].value == "list":
+            return UnaryPrefixStep(matched=true, kind="builtin", val="bytes_from_list", next_pos=cur_pos + 3)
+    if u_tok.kind != "string" and u_tok.value == "string" and cur_pos + 2 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "from" and tokens[cur_pos + 2].kind != "string" and tokens[cur_pos + 2].value == "bytes":
+        return UnaryPrefixStep(matched=true, kind="builtin", val="string_from_bytes", next_pos=cur_pos + 3)
+    if u_tok.kind != "string" and u_tok.value == "hex" and cur_pos + 2 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "of" and tokens[cur_pos + 2].kind != "string" and tokens[cur_pos + 2].value == "bytes":
+        return UnaryPrefixStep(matched=true, kind="builtin", val="bytes_to_hex", next_pos=cur_pos + 3)
+    if u_tok.kind != "string" and u_tok.value == "base64" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].kind != "string":
+        if tokens[cur_pos + 1].value == "encode":
+            return UnaryPrefixStep(matched=true, kind="builtin", val="base64_encode", next_pos=cur_pos + 2)
+        if tokens[cur_pos + 1].value == "decode":
+            return UnaryPrefixStep(matched=true, kind="builtin", val="base64_decode", next_pos=cur_pos + 2)
     if u_tok.value == "read" and cur_pos + 3 < end_pos and tokens[cur_pos + 1].value == "string" and tokens[cur_pos + 2].value == "from" and tokens[cur_pos + 3].value == "file":
         return UnaryPrefixStep(matched=true, kind="builtin", val="read_file", next_pos=cur_pos + 4)
     if u_tok.value == "file" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].value == "exists":
@@ -525,6 +559,8 @@ function parse_empty_collection(tokens: List<Token>, pos: Int, end_pos: Int) -> 
     if pos + 1 >= end_pos:
         return ParseExprResult(node=make_leaf("empty_collection", "", tok0.line), next_pos=pos + 1, has_error=false)
     define tok1: Token as tokens[pos + 1]
+    if tok1.kind != "string" and tok1.value == "Bytes":
+        return ParseExprResult(node=make_leaf("builtin", "empty_bytes", tok0.line), next_pos=pos + 2, has_error=false)
     if tok1.value == "set" and pos + 3 < end_pos and tokens[pos + 2].value == "of":
         define type_name: String as tokens[pos + 3].value
         return ParseExprResult(node=make_leaf("empty_collection", "Set<" + type_name + ">", tok0.line), next_pos=pos + 4, has_error=false)
@@ -689,11 +725,57 @@ function parse_primary_or_prefix_depth(tokens: List<Token>, cur_pos: Int, end_po
         set prim_node to rl_res.node
         set next_pos to rl_res.next_pos
         set handled to true
+    else if tok.value == "read" and cur_pos + 3 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "bytes" and tokens[cur_pos + 2].kind != "string" and tokens[cur_pos + 2].value == "from" and tokens[cur_pos + 3].kind != "string" and tokens[cur_pos + 3].value == "file":
+        define rb_res: ParseExprResult as parse_fs_env_prefix_expr_depth(tokens, cur_pos, end_pos, paren_map, base_pos, "read_file_bytes", 4, depth + 1)
+        set prim_node to rb_res.node
+        set next_pos to rb_res.next_pos
+        set handled to true
     else if tok.value == "read" and cur_pos + 3 < end_pos and tokens[cur_pos + 1].value == "lines" and tokens[cur_pos + 2].value == "from" and tokens[cur_pos + 3].value == "file":
         define fs_res: ParseExprResult as parse_fs_env_prefix_expr_depth(tokens, cur_pos, end_pos, paren_map, base_pos, "read_file_lines", 4, depth + 1)
         set prim_node to fs_res.node
         set next_pos to fs_res.next_pos
         set handled to true
+    else if tok.value == "read" and cur_pos + 5 < end_pos and (cur_pos + 1 >= end_pos or tokens[cur_pos + 1].value != "("):
+        define bff_pos: Int as -1
+        define scan_b: Int as cur_pos + 1
+        while scan_b + 2 < end_pos:
+            define b_off: Int as scan_b - base_pos
+            if b_off >= 0 and b_off < length of paren_map and paren_map[b_off] != -1:
+                set scan_b to paren_map[b_off] + 1
+            else:
+                if is_expr_stop_tok(tokens, scan_b, end_pos, true):
+                    break
+                if tokens[scan_b].kind != "string" and tokens[scan_b].value == "bytes" and tokens[scan_b + 1].kind != "string" and tokens[scan_b + 1].value == "from" and tokens[scan_b + 2].kind != "string" and tokens[scan_b + 2].value == "file":
+                    set bff_pos to scan_b
+                    break
+                set scan_b to scan_b + 1
+        if bff_pos > cur_pos + 1:
+            define at_pos: Int as -1
+            define scan_a: Int as bff_pos + 3
+            while scan_a < end_pos:
+                define a_off: Int as scan_a - base_pos
+                if a_off >= 0 and a_off < length of paren_map and paren_map[a_off] != -1:
+                    set scan_a to paren_map[a_off] + 1
+                else:
+                    if is_expr_stop_tok(tokens, scan_a, end_pos, true):
+                        break
+                    if tokens[scan_a].kind != "string" and tokens[scan_a].value == "at":
+                        set at_pos to scan_a
+                        break
+                    set scan_a to scan_a + 1
+            if at_pos > bff_pos + 3 and at_pos + 1 < end_pos:
+                define off_end: Int as scan_stop_tok_end(tokens, at_pos + 1, end_pos, paren_map, base_pos, true, false)
+                if off_end > at_pos + 1:
+                    define cnt_res: ParseExprResult as parse_expr_depth(tokens, cur_pos + 1, bff_pos, depth + 1)
+                    define fp_res: ParseExprResult as parse_expr_depth(tokens, bff_pos + 3, at_pos, depth + 1)
+                    define off_res: ParseExprResult as parse_expr_depth(tokens, at_pos + 1, off_end, depth + 1)
+                    define ch_list: List<Node> as empty List<Node>
+                    append cnt_res.node to ch_list
+                    append fp_res.node to ch_list
+                    append off_res.node to ch_list
+                    set prim_node to make_block("builtin", "read_file_bytes_chunk", tok.line, ch_list)
+                    set next_pos to off_end
+                    set handled to true
     else if tok.value == "list" and cur_pos + 2 < end_pos and tokens[cur_pos + 1].value == "files" and tokens[cur_pos + 2].value == "in":
         define fs_res: ParseExprResult as parse_fs_env_prefix_expr_depth(tokens, cur_pos, end_pos, paren_map, base_pos, "list_files", 3, depth + 1)
         set prim_node to fs_res.node
@@ -748,9 +830,14 @@ function parse_primary_or_prefix_depth(tokens: List<Token>, cur_pos: Int, end_po
                 set next_pos to s_res.next_pos
                 set handled to true
         else if tok.value == "slice" and (cur_pos + 1 >= end_pos or tokens[cur_pos + 1].value != "("):
+            define slice_is_bytes: Bool as false
+            define slice_start: Int as cur_pos + 1
+            if slice_start + 1 < end_pos and tokens[slice_start].kind != "string" and tokens[slice_start].value == "bytes" and is_expr_operand_start(tokens[slice_start + 1]):
+                set slice_is_bytes to true
+                set slice_start to slice_start + 1
             define from_pos: Int as -1
             define to_pos: Int as -1
-            define scan_i: Int as cur_pos + 1
+            define scan_i: Int as slice_start
             while scan_i < end_pos:
                 define scan_off: Int as scan_i - base_pos
                 if scan_off >= 0 and scan_off < length of paren_map and paren_map[scan_off] != -1:
@@ -764,7 +851,7 @@ function parse_primary_or_prefix_depth(tokens: List<Token>, cur_pos: Int, end_po
                         set to_pos to scan_i
                     set scan_i to scan_i + 1
             if from_pos != -1 and to_pos != -1 and from_pos < to_pos:
-                define s_res: ParseExprResult as parse_expr_depth(tokens, cur_pos + 1, from_pos, depth + 1)
+                define s_res: ParseExprResult as parse_expr_depth(tokens, slice_start, from_pos, depth + 1)
                 define a_res: ParseExprResult as parse_expr_depth(tokens, from_pos + 1, to_pos, depth + 1)
                 define b_end: Int as scan_stop_tok_end(tokens, to_pos + 1, end_pos, paren_map, base_pos, true, false)
                 define b_res: ParseExprResult as parse_expr_depth(tokens, to_pos + 1, b_end, depth + 1)
@@ -772,7 +859,10 @@ function parse_primary_or_prefix_depth(tokens: List<Token>, cur_pos: Int, end_po
                 append s_res.node to ch_list
                 append a_res.node to ch_list
                 append b_res.node to ch_list
-                set prim_node to make_block("builtin", "slice", tok.line, ch_list)
+                define sl_kind: String as "slice"
+                if slice_is_bytes:
+                    set sl_kind to "bytes_slice"
+                set prim_node to make_block("builtin", sl_kind, tok.line, ch_list)
                 set next_pos to b_end
                 set handled to true
         else if tok.value == "index" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].value == "of":

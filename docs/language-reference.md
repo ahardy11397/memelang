@@ -42,6 +42,7 @@ English** as compiled by the native self-hosted Memelang compiler.
 | `Float` | IEEE-754 binary64 (`double`) | Deterministic formatting via `format ... with N decimals` |
 | `Bool` | Boolean | `true` / `false` |
 | `String` | UTF-8 byte sequence | NUL-terminated in C11 backend |
+| `Bytes` | Refcounted CoW raw byte buffer | NUL-safe; supports `==`/`!=` (no ordering, `Map` key, `Set`, `match`, or JSON) |
 | `Void` | No value | Allowed only as a function return type |
 | `List<T>` | Refcounted CoW dynamic array | Supports nested `List<List<T>>` |
 | `Set<T>` | Ordered unique element set | Element type: `Int`, `Float`, `Bool`, `String`, or `record` |
@@ -248,6 +249,7 @@ The native compiler refuses to guess on unparseable or ambiguous input:
 | Optionals | `nothing` / `optional v` / `x is nothing` / `x is not nothing` / `value of x` / `value of x or else d` |
 | Math & hashing | `float of n` / `int of f` / `math pi` / `abs` / `min` / `max` / `clamp` / `floor` / `ceil` / `round` / `sqrt` / `exp` / `log` / `tanh` / `sin` / `cos` / `pow` / `atan2` / `hypot` / `format f with N decimals` / `sha256 of s` |
 | Random & CSPRNG | `seed random with n` / `random float` / `random float between lo and hi` / `random integer between lo and hi` / `secure random hex n` / `secure random integer between lo and hi` / `random uuid` |
+| Bytes & binary I/O | `empty Bytes` / `bytes of size n` / `bytes from string s` / `bytes from list xs` / `string from bytes b` / `hex of bytes b` / `length of bytes b` / `b[i]` / `set b[i] to v` / `slice bytes b from a to b` / `sha256 of b` / `sha256 of file p` / `read bytes from file p` / `read n bytes from file p at off` / `write bytes b to file p` / `base64 encode b` / `base64 decode s` |
 | File I/O | `file exists p` / `write file p with s` / `append s to file p` / `read string from file p` (+ `or else`) / `read lines from file p` (+ `or else`) |
 | File management | `copy file a to b` / `move file a to b` / `rename file a to b` / `delete file p` / `create directory p` / `list files in p` |
 | JSON | `write x as json to file p` / `read json record T from file p or else nothing` / `read json records T from file p or else nothing` / `read json file p as List<T>` |

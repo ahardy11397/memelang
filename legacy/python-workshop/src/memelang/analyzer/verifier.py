@@ -19,8 +19,16 @@ from memelang.ir.schema import (
     AssertStmt,
     AssignStmt,
     BUILTIN_RECORDS,
+    Base64DecodeExpr,
+    Base64EncodeExpr,
     BinaryOpExpr,
     BreakStmt,
+    BytesFromListExpr,
+    BytesFromStringExpr,
+    BytesLengthExpr,
+    BytesOfSizeExpr,
+    BytesSliceExpr,
+    BytesToHexExpr,
     CallExpr,
     CallStmt,
     ChangeDirStmt,
@@ -33,6 +41,7 @@ from memelang.ir.schema import (
     CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
+    EmptyBytesExpr,
     EmptySetExpr,
     EnterRawModeStmt,
     EnvVarExpr,
@@ -96,6 +105,8 @@ from memelang.ir.schema import (
     SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
+    ReadFileBytesExpr,
+    ReadFileBytesChunkExpr,
     ReadInputExpr,
     ReadJsonListExpr,
     ReadJsonRecordExpr,
@@ -117,12 +128,14 @@ from memelang.ir.schema import (
     SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
+    Sha256FileExpr,
     SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
     StrStartsWithExpr,
     StringCharAtExpr,
+    StringFromBytesExpr,
     StringIndexOfExpr,
     StringJoinExpr,
     StringLengthExpr,
@@ -142,6 +155,7 @@ from memelang.ir.schema import (
     VarDeclStmt,
     VarRefExpr,
     WhileStmt,
+    WriteFileBytesStmt,
     WriteFileStmt,
     WriteJsonStmt,
 )
@@ -614,6 +628,10 @@ def _validate_identifier(name: str, kind: str, stmt_idx: int | None = None) -> N
 
 
 def _reject_builtin_record(name: str, stmt_idx: int | None = None) -> None:
+    if name == "Bytes":
+        raise StaticVerificationError(
+            "cannot redefine built-in type: Bytes", stmt_idx
+        )
     if name in BUILTIN_RECORDS:
         raise StaticVerificationError(
             f"cannot redefine built-in record {name}", stmt_idx
@@ -720,7 +738,7 @@ class _StaticChecker:
             if allow_void:
                 return
             raise StaticVerificationError("Type `Void` is not allowed here", stmt_idx)
-        if meme_type in ("Int", "Float", "Bool", "String"):
+        if meme_type in ("Int", "Float", "Bool", "String", "Bytes"):
             return
         if meme_type in self.records:
             return
@@ -751,9 +769,39 @@ class _StaticChecker:
                 raise StaticVerificationError(
                     f"Set element type must be Int, Float, Bool, String, or record, got `{set_t}`", stmt_idx
                 )
+            if self._type_contains_bytes(set_t):
+                raise StaticVerificationError(
+                    f"Set element type cannot contain Bytes: `{set_t}`", stmt_idx
+                )
             self._validate_type(set_t, stmt_idx, allow_void=False)
             return
         raise StaticVerificationError(f"Unknown type `{meme_type}`", stmt_idx)
+
+    def _type_contains_bytes(self, meme_type: str, visited: set[str] | None = None) -> bool:
+        if meme_type == "Bytes":
+            return True
+        opt_t = _optional_type_of(meme_type)
+        if opt_t is not None:
+            return self._type_contains_bytes(opt_t, visited)
+        list_t = _element_type_of(meme_type)
+        if list_t is not None:
+            return self._type_contains_bytes(list_t, visited)
+        set_t = _set_type_of(meme_type)
+        if set_t is not None:
+            return self._type_contains_bytes(set_t, visited)
+        map_t = _map_types_of(meme_type)
+        if map_t is not None:
+            _, v_t = map_t
+            return self._type_contains_bytes(v_t, visited)
+        if meme_type in self.records:
+            vis = set() if visited is None else set(visited)
+            if meme_type in vis:
+                return False
+            vis.add(meme_type)
+            for ftype in self.records[meme_type].values():
+                if self._type_contains_bytes(ftype, vis):
+                    return True
+        return False
 
     def _validate_json_field_type(
         self,
@@ -996,6 +1044,19 @@ class _StaticChecker:
 
         if isinstance(expr, ListIndexExpr):
             target_t = self.infer_expr_type(expr.target, scope, stmt_idx)
+            if target_t == "Bytes":
+                idx_t = self.infer_expr_type(expr.index, scope, stmt_idx)
+                if idx_t != "Int":
+                    raise StaticVerificationError(
+                        f"Bytes index must be Int, got {idx_t}", stmt_idx
+                    )
+                neg_idx = _extract_negative_int_literal(expr.index)
+                if neg_idx is not None:
+                    raise StaticVerificationError(
+                        f"Negative bytes index ({neg_idx}) is not allowed",
+                        stmt_idx,
+                    )
+                return "Int"
             map_t = _map_types_of(target_t)
             if map_t is not None:
                 k_t, v_t = map_t
@@ -1101,10 +1162,18 @@ class _StaticChecker:
                 )
             return "String"
 
-        if isinstance(expr, (StringUpperExpr, StringLowerExpr, StringTrimExpr, Sha256Expr)):
+        if isinstance(expr, (StringUpperExpr, StringLowerExpr, StringTrimExpr)):
             self._expect_type(
                 expr.target, "String", scope, stmt_idx, f"`{expr.expr_type}` requires a String target"
             )
+            return "String"
+
+        if isinstance(expr, Sha256Expr):
+            tgt_t = self.infer_expr_type(expr.target, scope, stmt_idx)
+            if tgt_t not in ("String", "Bytes"):
+                raise StaticVerificationError(
+                    f"`sha256` requires a String or Bytes target, got {tgt_t}", stmt_idx
+                )
             return "String"
 
         if isinstance(expr, StringSplitExpr):
@@ -1495,6 +1564,71 @@ class _StaticChecker:
         if isinstance(expr, RandomUuidExpr):
             return "String"
 
+        if isinstance(expr, EmptyBytesExpr):
+            return "Bytes"
+
+        if isinstance(expr, BytesOfSizeExpr):
+            self._expect_type(expr.size, "Int", scope, stmt_idx, "`bytes_of_size` size must be Int")
+            if _extract_negative_int_literal(expr.size) is not None:
+                raise StaticVerificationError("bytes size cannot be negative", stmt_idx)
+            return "Bytes"
+
+        if isinstance(expr, BytesFromStringExpr):
+            self._expect_type(expr.target, "String", scope, stmt_idx, "`bytes_from_string` requires String")
+            return "Bytes"
+
+        if isinstance(expr, BytesFromListExpr):
+            self._expect_type(expr.target, "List<Int>", scope, stmt_idx, "`bytes_from_list` requires List<Int>")
+            return "Bytes"
+
+        if isinstance(expr, StringFromBytesExpr):
+            self._expect_type(expr.target, "Bytes", scope, stmt_idx, "`string_from_bytes` requires Bytes")
+            return "Optional<String>"
+
+        if isinstance(expr, BytesToHexExpr):
+            self._expect_type(expr.target, "Bytes", scope, stmt_idx, "`bytes_to_hex` requires Bytes")
+            return "String"
+
+        if isinstance(expr, BytesLengthExpr):
+            self._expect_type(expr.target, "Bytes", scope, stmt_idx, "`bytes_length` requires Bytes")
+            return "Int"
+
+        if isinstance(expr, BytesSliceExpr):
+            self._expect_type(expr.target, "Bytes", scope, stmt_idx, "`bytes_slice` requires Bytes target")
+            self._expect_type(expr.start, "Int", scope, stmt_idx, "`bytes_slice` start must be Int")
+            self._expect_type(expr.end, "Int", scope, stmt_idx, "`bytes_slice` end must be Int")
+            if _extract_negative_int_literal(expr.start) is not None:
+                raise StaticVerificationError("bytes slice start cannot be negative", stmt_idx)
+            if _extract_negative_int_literal(expr.end) is not None:
+                raise StaticVerificationError("bytes slice end cannot be negative", stmt_idx)
+            return "Bytes"
+
+        if isinstance(expr, Sha256FileExpr):
+            self._expect_type(expr.filepath, "String", scope, stmt_idx, "`sha256_file` requires String filepath")
+            return "Optional<String>"
+
+        if isinstance(expr, ReadFileBytesExpr):
+            self._expect_type(expr.filepath, "String", scope, stmt_idx, "`read_file_bytes` requires String filepath")
+            return "Optional<Bytes>"
+
+        if isinstance(expr, ReadFileBytesChunkExpr):
+            self._expect_type(expr.count, "Int", scope, stmt_idx, "`read_file_bytes_chunk` byte count must be Int")
+            self._expect_type(expr.filepath, "String", scope, stmt_idx, "`read_file_bytes_chunk` requires String filepath")
+            self._expect_type(expr.offset, "Int", scope, stmt_idx, "`read_file_bytes_chunk` offset must be Int")
+            if _extract_negative_int_literal(expr.count) is not None:
+                raise StaticVerificationError("byte count cannot be negative", stmt_idx)
+            if _extract_negative_int_literal(expr.offset) is not None:
+                raise StaticVerificationError("byte offset cannot be negative", stmt_idx)
+            return "Optional<Bytes>"
+
+        if isinstance(expr, Base64EncodeExpr):
+            self._expect_type(expr.target, "Bytes", scope, stmt_idx, "`base64_encode` requires Bytes")
+            return "String"
+
+        if isinstance(expr, Base64DecodeExpr):
+            self._expect_type(expr.target, "String", scope, stmt_idx, "`base64_decode` requires String")
+            return "Optional<Bytes>"
+
         if isinstance(expr, (ReadJsonRecordExpr, ReadJsonRecordsExpr)):
             self._expect_type(
                 expr.filepath,
@@ -1673,6 +1807,11 @@ class _StaticChecker:
                     f"Set element type must be Int, Float, Bool, String, or record, got `{expr.element_type}`",
                     stmt_idx,
                 )
+            if self._type_contains_bytes(expr.element_type):
+                raise StaticVerificationError(
+                    f"Set element type cannot contain Bytes: `{expr.element_type}`",
+                    stmt_idx,
+                )
             return cast(MemeType, f"Set<{expr.element_type}>")
 
         if isinstance(expr, SetLiteralExpr):
@@ -1680,6 +1819,11 @@ class _StaticChecker:
             if expr.element_type not in ("Int", "Float", "Bool", "String") and expr.element_type not in self.records:
                 raise StaticVerificationError(
                     f"Set element type must be Int, Float, Bool, String, or record, got `{expr.element_type}`",
+                    stmt_idx,
+                )
+            if self._type_contains_bytes(expr.element_type):
+                raise StaticVerificationError(
+                    f"Set element type cannot contain Bytes: `{expr.element_type}`",
                     stmt_idx,
                 )
             for el in expr.elements:
@@ -1902,6 +2046,28 @@ class _StaticChecker:
                 raise StaticVerificationError(
                     f"Cannot set index of undeclared variable `{stmt.target}`", stmt_idx
                 )
+            if target_t == "Bytes":
+                if stmt.nested_index is not None:
+                    raise StaticVerificationError(
+                        "Cannot nested-index into Bytes", stmt_idx
+                    )
+                idx_t = self.infer_expr_type(stmt.index, scope, stmt_idx)
+                if idx_t != "Int":
+                    raise StaticVerificationError(
+                        f"`bytes` set index must be Int, got {idx_t}", stmt_idx
+                    )
+                neg_idx = _extract_negative_int_literal(stmt.index)
+                if neg_idx is not None:
+                    raise StaticVerificationError(
+                        f"Negative bytes index ({neg_idx}) is not allowed",
+                        stmt_idx,
+                    )
+                val_t = self.infer_expr_type(stmt.value, scope, stmt_idx)
+                if val_t != "Int":
+                    raise StaticVerificationError(
+                        f"Cannot assign {val_t} to byte element of Bytes", stmt_idx
+                    )
+                return False
             elem_t = _element_type_of(target_t)
             if elem_t is None:
                 raise StaticVerificationError(
@@ -2399,6 +2565,15 @@ class _StaticChecker:
             )
             self._expect_type(
                 stmt.content, "String", scope, stmt_idx, f"`{stmt.op}` requires String content"
+            )
+            return False
+
+        if isinstance(stmt, WriteFileBytesStmt):
+            self._expect_type(
+                stmt.data, "Bytes", scope, stmt_idx, "`write_file_bytes` requires Bytes data"
+            )
+            self._expect_type(
+                stmt.filepath, "String", scope, stmt_idx, "`write_file_bytes` requires String filepath"
             )
             return False
 

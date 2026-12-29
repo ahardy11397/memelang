@@ -380,3 +380,48 @@ print "ok"
 - **`random uuid`:** returns a lowercase RFC 9562 UUID v4 (36 characters).
 - The words `seed`, `random`, `secure`, and `uuid` are contextual and remain
   valid variable names.
+
+---
+
+## 10. Bytes, Binary File I/O & Base64 (Wave S3C-1)
+
+```meme
+define buf: Bytes as bytes from list [0, 1, 127, 255]
+define slice_mid: Bytes as slice bytes buf from 1 to 3
+define b64: String as base64 encode buf
+define dec: Optional<Bytes> as base64 decode b64
+
+assert length of bytes buf == 4
+assert hex of bytes slice_mid == "017f"
+assert dec is not nothing
+assert (value of dec) == buf
+assert (string from bytes buf) is nothing
+assert (sha256 of buf) != (sha256 of "")
+print "ok", buf, b64
+```
+
+- **`Bytes`** is a copy-on-write binary buffer type valid in variables,
+  parameters, returns, `Optional<Bytes>`, `List<Bytes>`, `Map<K, Bytes>`, and
+  record fields. It cannot be a `Map` key, `Set` element, `match` target, or
+  JSON record field. `==`/`!=` compare bytewise; ordering (`<`, `<=`, `>`, `>=`)
+  is rejected statically. Printing formats as `Bytes(<len>)`.
+- **Construction & conversion:** `empty Bytes`, `bytes of size <n>` (`0..268435456`),
+  `bytes from string <s>` (UTF-8), `bytes from list <xs>` (`0..255`),
+  `string from bytes <b>` (`Optional<String>`, rejecting NUL and invalid
+  RFC 3629 UTF-8), `hex of bytes <b>` (lowercase hex).
+- **Access & mutation:** `length of bytes <b>` (or `length of <b>`), `b[i]`,
+  `set b[i] to <v>` (CoW detach, `0..255`), `slice bytes <b> from <start> to <end>`
+  (clamped to `[0, len]`, empty when `end <= start`).
+- **Hashing & Base64:** `sha256 of <Bytes>` hashes all bytes including `0x00`;
+  `sha256 of file <path>` streams in 64 KB chunks and returns `Optional<String>`;
+  `base64 encode <b>` emits standard RFC 4648 with `=` padding (no wrapping);
+  `base64 decode <s>` is strict RFC 4648 (`""` succeeds with empty `Bytes`;
+  rejects bad length, whitespace, invalid chars, bad `=` placement, or non-zero
+  pad bits).
+- **NUL-safe binary file I/O (symlink-hardened):** `read bytes from file <path>`
+  and `read <n> bytes from file <path> at <offset>` return `Optional<Bytes>`
+  (`O_NOFOLLOW`, symlink-ancestor and non-regular file rejection; valid EOF or
+  zero-count reads return `optional (empty Bytes)`). `write bytes <data> to file <path>`
+  writes atomically via temp file + `rename` and exits `1` on error.
+- The words `bytes`, `base64`, `encode`, `decode`, `offset`, `hex`, and `size`
+  are contextual and remain valid variable names.

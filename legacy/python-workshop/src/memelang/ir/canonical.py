@@ -9,8 +9,16 @@ from memelang.ir.schema import (
     ArgCountExpr,
     AssertStmt,
     AssignStmt,
+    Base64DecodeExpr,
+    Base64EncodeExpr,
     BinaryOpExpr,
     BreakStmt,
+    BytesFromListExpr,
+    BytesFromStringExpr,
+    BytesLengthExpr,
+    BytesOfSizeExpr,
+    BytesSliceExpr,
+    BytesToHexExpr,
     CallExpr,
     CallStmt,
     ChangeDirStmt,
@@ -23,6 +31,7 @@ from memelang.ir.schema import (
     CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
+    EmptyBytesExpr,
     EmptySetExpr,
     EnvVarExpr,
     EnterRawModeStmt,
@@ -84,6 +93,8 @@ from memelang.ir.schema import (
     SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
+    ReadFileBytesExpr,
+    ReadFileBytesChunkExpr,
     ReadInputExpr,
     ReadJsonListExpr,
     ReadJsonRecordExpr,
@@ -105,12 +116,14 @@ from memelang.ir.schema import (
     SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
+    Sha256FileExpr,
     SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
     StrStartsWithExpr,
     StringCharAtExpr,
+    StringFromBytesExpr,
     StringIndexOfExpr,
     StringJoinExpr,
     StringLengthExpr,
@@ -128,6 +141,7 @@ from memelang.ir.schema import (
     VarDeclStmt,
     VarRefExpr,
     WhileStmt,
+    WriteFileBytesStmt,
     WriteFileStmt,
     WriteJsonStmt,
 )
@@ -368,6 +382,63 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
 
     if isinstance(expr, Sha256Expr):
         res = f"sha256 of {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, EmptyBytesExpr):
+        return "empty Bytes"
+
+    if isinstance(expr, BytesOfSizeExpr):
+        res = f"bytes of size {format_expr(expr.size, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, BytesFromStringExpr):
+        res = f"bytes from string {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, BytesFromListExpr):
+        res = f"bytes from list {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, StringFromBytesExpr):
+        res = f"string from bytes {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, BytesToHexExpr):
+        res = f"hex of bytes {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, BytesLengthExpr):
+        res = f"length of bytes {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, BytesSliceExpr):
+        res = (
+            f"slice bytes {format_expr(expr.target, 6)} "
+            f"from {format_expr(expr.start, 4)} to {format_expr(expr.end, 4)}"
+        )
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, Sha256FileExpr):
+        res = f"sha256 of file {format_expr(expr.filepath, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, ReadFileBytesExpr):
+        res = f"read bytes from file {format_expr(expr.filepath, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, ReadFileBytesChunkExpr):
+        res = (
+            f"read {format_expr(expr.count, 5)} bytes from file "
+            f"{format_expr(expr.filepath, 6)} at {format_expr(expr.offset, 5)}"
+        )
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, Base64EncodeExpr):
+        res = f"base64 encode {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, Base64DecodeExpr):
+        res = f"base64 decode {format_expr(expr.target, 6)}"
         return f"({res})" if parent_prec > 5 else res
 
     if isinstance(expr, CurrentEpochExpr):
@@ -663,6 +734,9 @@ def _format_stmt(stmt: IRStatement, indent: int = 0) -> list[str]:
 
     if isinstance(stmt, WriteFileStmt):
         return [f"{pad}write file {format_expr(stmt.filepath)} with {format_expr(stmt.content)}"]
+
+    if isinstance(stmt, WriteFileBytesStmt):
+        return [f"{pad}write bytes {format_expr(stmt.data)} to file {format_expr(stmt.filepath)}"]
 
     if isinstance(stmt, WriteJsonStmt):
         return [f"{pad}write {format_expr(stmt.target)} as json to file {format_expr(stmt.filepath)}"]

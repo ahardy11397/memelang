@@ -513,6 +513,8 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
         define el_t: String as "unknown"
         if tr.expr_type starts with "List<":
             set el_t to element_type_of(tr.expr_type)
+        else if tr.expr_type == "Bytes":
+            set el_t to "Int"
         define j: String as "{\n" + p1 + "\"expr_type\": \"list_index\",\n" + p1 + "\"target\": " + tr.json + ",\n" + p1 + "\"index\": " + ir.json + "\n" + p0 + "}"
         return ok_expr(j, tr.canon + "[" + ir.canon + "]", 7, el_t)
 
@@ -860,6 +862,65 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
             if not tr.ok:
                 return tr
             return ok_expr("{\n" + p1 + "\"expr_type\": \"sha256\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("sha256 of " + tr.canon, 5, parent_prec), 5, "String")
+        if bv == "empty_bytes":
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"empty_bytes\"\n" + p0 + "}", "empty Bytes", 7, "Bytes")
+        if bv == "bytes_of_size" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"bytes_of_size\",\n" + p1 + "\"size\": " + tr.json + "\n" + p0 + "}", canon_wrap("bytes of size " + tr.canon, 5, parent_prec), 5, "Bytes")
+        if bv == "bytes_from_string" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"bytes_from_string\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("bytes from string " + tr.canon, 5, parent_prec), 5, "Bytes")
+        if bv == "bytes_from_list" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"bytes_from_list\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("bytes from list " + tr.canon, 5, parent_prec), 5, "Bytes")
+        if bv == "string_from_bytes" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"string_from_bytes\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("string from bytes " + tr.canon, 5, parent_prec), 5, "Optional<String>")
+        if bv == "bytes_to_hex" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"bytes_to_hex\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("hex of bytes " + tr.canon, 5, parent_prec), 5, "String")
+        if bv == "sha256_file" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"sha256_file\",\n" + p1 + "\"filepath\": " + tr.json + "\n" + p0 + "}", canon_wrap("sha256 of file " + tr.canon, 5, parent_prec), 5, "Optional<String>")
+        if bv == "read_file_bytes" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"read_file_bytes\",\n" + p1 + "\"filepath\": " + tr.json + "\n" + p0 + "}", canon_wrap("read bytes from file " + tr.canon, 5, parent_prec), 5, "Optional<Bytes>")
+        if bv == "read_file_bytes_chunk" and length of node.children >= 3:
+            define cr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 5)
+            if not cr.ok:
+                return cr
+            define fpr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 6)
+            if not fpr.ok:
+                return fpr
+            define offr: ExprLowerResult as lower_expr(node.children[2], sub_env, indent + 1, 5)
+            if not offr.ok:
+                return offr
+            define j: String as "{\n" + p1 + "\"expr_type\": \"read_file_bytes_chunk\",\n" + p1 + "\"count\": " + cr.json + ",\n" + p1 + "\"filepath\": " + fpr.json + ",\n" + p1 + "\"offset\": " + offr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap("read " + cr.canon + " bytes from file " + fpr.canon + " at " + offr.canon, 5, parent_prec), 5, "Optional<Bytes>")
+        if bv == "base64_encode" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"base64_encode\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("base64 encode " + tr.canon, 5, parent_prec), 5, "String")
+        if bv == "base64_decode" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"base64_decode\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("base64 decode " + tr.canon, 5, parent_prec), 5, "Optional<Bytes>")
         if bv == "length" and node.child is not nothing:
             define ch: Node as value of node.child
             define tr: ExprLowerResult as lower_expr(ch, sub_env, indent + 1, 0)
@@ -867,6 +928,8 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
                 return tr
             if tr.expr_type == "String":
                 return ok_expr("{\n" + p1 + "\"expr_type\": \"string_length\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", "length of string " + tr.canon, 7, "Int")
+            if tr.expr_type == "Bytes":
+                return ok_expr("{\n" + p1 + "\"expr_type\": \"bytes_length\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", "length of bytes " + canon_wrap(tr.canon, tr.prec, 6), 7, "Int")
             if tr.expr_type starts with "Set<":
                 return ok_expr("{\n" + p1 + "\"expr_type\": \"set_length\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", "length of set " + canon_wrap(tr.canon, tr.prec, 6), 7, "Int")
             return ok_expr("{\n" + p1 + "\"expr_type\": \"list_length\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", "length of " + tr.canon, 7, "Int")
@@ -963,7 +1026,7 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
                 return sr
             define j: String as "{\n" + p1 + "\"expr_type\": \"string_index_of\",\n" + p1 + "\"target\": " + sr.json + ",\n" + p1 + "\"substring\": " + subr.json + "\n" + p0 + "}"
             return ok_expr(j, canon_wrap("index of " + subr.canon + " in " + sr.canon, 5, parent_prec), 5, "Int")
-        if bv == "slice" and length of node.children >= 3:
+        if (bv == "slice" or bv == "bytes_slice") and length of node.children >= 3:
             define sr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 0)
             if not sr.ok:
                 return sr
@@ -973,6 +1036,9 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
             define br: ExprLowerResult as lower_expr(node.children[2], sub_env, indent + 1, 0)
             if not br.ok:
                 return br
+            if bv == "bytes_slice" or sr.expr_type == "Bytes":
+                define j: String as "{\n" + p1 + "\"expr_type\": \"bytes_slice\",\n" + p1 + "\"target\": " + sr.json + ",\n" + p1 + "\"start\": " + ar.json + ",\n" + p1 + "\"end\": " + br.json + "\n" + p0 + "}"
+                return ok_expr(j, canon_wrap("slice bytes " + canon_wrap(sr.canon, sr.prec, 6) + " from " + canon_wrap(ar.canon, ar.prec, 4) + " to " + canon_wrap(br.canon, br.prec, 4), 5, parent_prec), 5, "Bytes")
             define j: String as "{\n" + p1 + "\"expr_type\": \"string_slice\",\n" + p1 + "\"target\": " + sr.json + ",\n" + p1 + "\"start\": " + ar.json + ",\n" + p1 + "\"end\": " + br.json + "\n" + p0 + "}"
             return ok_expr(j, "slice " + sr.canon + " from " + ar.canon + " to " + br.canon, 7, "String")
         if bv == "split" and length of node.children >= 2:
@@ -1546,6 +1612,19 @@ function lower_stmt(node: Node, env: LowerEnv, indent: Int, canon_level: Int) ->
             append pad + "write file " + pr.canon + " with " + cr.canon to clines
             return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
         return err_stmt(refuse_lower(env.file_path, "write:" + node.value, node.line), env.symbols)
+
+    if sk == "write_bytes":
+        if node.child is nothing or length of node.children == 0:
+            return err_stmt(refuse_lower(env.file_path, "write_bytes", node.line), env.symbols)
+        define dr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not dr.ok:
+            return err_stmt(dr.error, env.symbols)
+        define pr: ExprLowerResult as lower_expr(node.children[0], env, indent + 1, 0)
+        if not pr.ok:
+            return err_stmt(pr.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"write_file_bytes\",\n" + p1 + "\"data\": " + dr.json + ",\n" + p1 + "\"filepath\": " + pr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "write bytes " + dr.canon + " to file " + pr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
 
     if sk == "append-file":
         if node.child is nothing or length of node.children == 0:

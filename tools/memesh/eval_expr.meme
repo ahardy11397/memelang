@@ -398,6 +398,12 @@ function eval_index_val(target: Value, idx: Value) -> PureEvalResult:
         if idx.int_val < 0 or idx.int_val >= slen:
             return pure_err("Error: string index " + text of idx.int_val + " out of range")
         return pure_ok(make_str(char at idx.int_val of target.str_val))
+    if target.kind == "Bytes":
+        if idx.kind != "Int":
+            return pure_err("bytes index must be Int, got " + idx.kind)
+        if idx.int_val < 0 or idx.int_val >= length of bytes target.bytes_val:
+            return pure_err("Error: bytes index out of range")
+        return pure_ok(make_int(target.bytes_val[idx.int_val]))
     return pure_err("cannot index into type " + target.kind)
 
 function eval_map_get_default_val(target: Value, key: Value, dflt: Value) -> PureEvalResult:
@@ -549,6 +555,14 @@ function safe_write_file(raw_path: String, content: String) -> String:
     if err != "":
         return "Error writing file: " + raw_path
     write file p with content
+    return ""
+
+function safe_write_file_bytes(raw_path: String, data: Bytes) -> String:
+    define p: String as trim_ascii_ws(raw_path)
+    define err: String as safe_check_write_target(p, "Error writing file: ", false)
+    if err != "":
+        return "Error writing file: " + raw_path
+    write bytes data to file p
     return ""
 
 function safe_append_file(raw_path: String, content: String) -> String:
@@ -795,15 +809,21 @@ function eval_builtin_str_math(bname: String, args: List<Value>) -> PureEvalResu
         define v: Value as args[0]
         if v.kind == "String":
             return pure_ok(make_int(length of string v.str_val))
+        if v.kind == "Bytes":
+            return pure_ok(make_int(length of bytes v.bytes_val))
         if v.kind == "List" or v.kind == "Set":
             return pure_ok(make_int(length of v.list_val))
         if v.kind == "Map":
             return pure_ok(make_int(length of v.map_keys))
         return pure_err("length of requires String or collection, got " + v.kind)
     if bname == "sha256":
-        if n < 1 or args[0].kind != "String":
-            return pure_err("sha256 requires String operand")
-        return pure_ok(make_str(sha256 of args[0].str_val))
+        if n < 1:
+            return pure_err("sha256 missing operand")
+        if args[0].kind == "String":
+            return pure_ok(make_str(sha256 of args[0].str_val))
+        if args[0].kind == "Bytes":
+            return pure_ok(make_str(sha256 of args[0].bytes_val))
+        return pure_err("sha256 requires String or Bytes operand")
     if bname == "char_at":
         if n < 2 or args[0].kind != "Int" or args[1].kind != "String":
             return pure_err("char_at requires (Int, String)")
@@ -812,8 +832,14 @@ function eval_builtin_str_math(bname: String, args: List<Value>) -> PureEvalResu
         if idx < 0 or idx >= length of string s:
             return pure_err("Error: string index " + text of idx + " out of range")
         return pure_ok(make_str(char at idx of s))
-    if bname == "slice":
-        if n < 3 or args[0].kind != "String" or args[1].kind != "Int" or args[2].kind != "Int":
+    if bname == "slice" or bname == "bytes_slice":
+        if n < 3 or args[1].kind != "Int" or args[2].kind != "Int":
+            return pure_err("slice requires (String|Bytes, Int, Int)")
+        if bname == "bytes_slice" or args[0].kind == "Bytes":
+            if args[0].kind != "Bytes":
+                return pure_err("bytes slice requires Bytes target")
+            return pure_ok(make_bytes(slice bytes args[0].bytes_val from args[1].int_val to args[2].int_val))
+        if args[0].kind != "String":
             return pure_err("slice requires (String, Int, Int)")
         return pure_ok(make_str(slice args[0].str_val from args[1].int_val to args[2].int_val))
     if bname == "index_of":
@@ -1006,10 +1032,83 @@ function eval_builtin_sys_io(bname: String, args: List<Value>) -> PureEvalResult
         return pure_ok(make_int(secure random integer between slo and shi))
     if bname == "random_uuid":
         return pure_ok(make_str(random uuid))
+    if bname == "empty_bytes":
+        return pure_ok(make_bytes(empty Bytes))
+    if bname == "bytes_of_size":
+        if n < 1 or args[0].kind != "Int":
+            return pure_err("bytes of size requires Int size")
+        define bsz: Int as args[0].int_val
+        if bsz < 0 or bsz > 268435456:
+            return pure_err("Error: bytes size out of range (0..268435456)")
+        return pure_ok(make_bytes(bytes of size bsz))
+    if bname == "bytes_from_string":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("bytes from string requires String operand")
+        return pure_ok(make_bytes(bytes from string args[0].str_val))
+    if bname == "bytes_from_list":
+        if n < 1 or args[0].kind != "List":
+            return pure_err("bytes from list requires List<Int> operand")
+        define ints: List<Int> as empty List<Int>
+        for each el in args[0].list_val:
+            if el.kind != "Int":
+                return pure_err("bytes from list requires List<Int> elements")
+            if el.int_val < 0 or el.int_val > 255:
+                return pure_err("Error: byte value out of range (0..255)")
+            append el.int_val to ints
+        return pure_ok(make_bytes(bytes from list ints))
+    if bname == "string_from_bytes":
+        if n < 1 or args[0].kind != "Bytes":
+            return pure_err("string from bytes requires Bytes operand")
+        define opt_s: Optional<String> as string from bytes args[0].bytes_val
+        if opt_s is nothing:
+            return pure_ok(make_opt(nothing, "Optional<String>"))
+        return pure_ok(make_opt(optional make_str(value of opt_s), "Optional<String>"))
+    if bname == "bytes_to_hex":
+        if n < 1 or args[0].kind != "Bytes":
+            return pure_err("hex of bytes requires Bytes operand")
+        return pure_ok(make_str(hex of bytes args[0].bytes_val))
+    if bname == "sha256_file":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("sha256 of file requires String filepath")
+        define opt_h: Optional<String> as sha256 of file args[0].str_val
+        if opt_h is nothing:
+            return pure_ok(make_opt(nothing, "Optional<String>"))
+        return pure_ok(make_opt(optional make_str(value of opt_h), "Optional<String>"))
+    if bname == "read_file_bytes":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("read bytes from file requires String filepath")
+        define opt_b: Optional<Bytes> as read bytes from file args[0].str_val
+        if opt_b is nothing:
+            return pure_ok(make_opt(nothing, "Optional<Bytes>"))
+        return pure_ok(make_opt(optional make_bytes(value of opt_b), "Optional<Bytes>"))
+    if bname == "read_file_bytes_chunk":
+        if n < 3 or args[0].kind != "Int" or args[1].kind != "String" or args[2].kind != "Int":
+            return pure_err("read N bytes from file requires (Int, String, Int)")
+        define cnt: Int as args[0].int_val
+        define off: Int as args[2].int_val
+        if cnt < 0:
+            return pure_ok(make_opt(nothing, "Optional<Bytes>"))
+        if off < 0:
+            return pure_ok(make_opt(nothing, "Optional<Bytes>"))
+        define opt_cb: Optional<Bytes> as read cnt bytes from file args[1].str_val at off
+        if opt_cb is nothing:
+            return pure_ok(make_opt(nothing, "Optional<Bytes>"))
+        return pure_ok(make_opt(optional make_bytes(value of opt_cb), "Optional<Bytes>"))
+    if bname == "base64_encode":
+        if n < 1 or args[0].kind != "Bytes":
+            return pure_err("base64 encode requires Bytes operand")
+        return pure_ok(make_str(base64 encode args[0].bytes_val))
+    if bname == "base64_decode":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("base64 decode requires String operand")
+        define opt_db: Optional<Bytes> as base64 decode args[0].str_val
+        if opt_db is nothing:
+            return pure_ok(make_opt(nothing, "Optional<Bytes>"))
+        return pure_ok(make_opt(optional make_bytes(value of opt_db), "Optional<Bytes>"))
     return pure_err("unsupported builtin: " + bname)
 
 function eval_builtin_vals(bname: String, args: List<Value>) -> PureEvalResult:
-    if bname == "length" or bname == "sha256" or bname == "char_at" or bname == "slice" or bname == "index_of" or bname == "trim" or bname == "upper" or bname == "lower" or bname == "replace" or bname == "number_of" or bname == "character_of" or bname == "parse_int" or bname == "float_of" or bname == "split" or bname == "join" or bname == "format_decimals":
+    if bname == "length" or bname == "sha256" or bname == "char_at" or bname == "slice" or bname == "bytes_slice" or bname == "index_of" or bname == "trim" or bname == "upper" or bname == "lower" or bname == "replace" or bname == "number_of" or bname == "character_of" or bname == "parse_int" or bname == "float_of" or bname == "split" or bname == "join" or bname == "format_decimals":
         return eval_builtin_str_math(bname, args)
     return eval_builtin_sys_io(bname, args)
 
@@ -1028,12 +1127,12 @@ function eval_add_to_target_val(target: Value, val: Value, raw_is_set: Bool) -> 
         for each el in target.list_val:
             append deep_copy_value(el) to xs
         append deep_copy_value(val) to xs
-        return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=xs, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list()))
+        return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=xs, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes))
     if target.kind == "Set" or raw_is_set:
         if target.kind != "Set":
             return pure_err("Set add requires Set target, got " + target.kind)
         define new_items: List<Value> as set_insert_sorted(target.list_val, val)
-        return pure_ok(Value(kind="Set", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=new_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list()))
+        return pure_ok(Value(kind="Set", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=new_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes))
     if target.kind == "Int":
         if val.kind != "Int":
             return pure_err("compound add requires Int, got " + val.kind)
@@ -1080,7 +1179,7 @@ function eval_remove_from_target_val(target: Value, arg: Optional<Value>, raw_is
         for each el in target.list_val:
             if not values_equal(el, elem):
                 append deep_copy_value(el) to out_items
-        return pure_ok(Value(kind="Set", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list()))
+        return pure_ok(Value(kind="Set", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes))
     if target.kind == "List":
         define n: Int as length of target.list_val
         if arg is nothing:
@@ -1091,7 +1190,7 @@ function eval_remove_from_target_val(target: Value, arg: Optional<Value>, raw_is
             while i < n - 1:
                 append deep_copy_value(target.list_val[i]) to out_items
                 set i to i + 1
-            return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list()))
+            return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes))
         define idx_v: Value as value of arg
         if idx_v.kind != "Int":
             return pure_err("list remove index must be Int, got " + idx_v.kind)
@@ -1103,5 +1202,5 @@ function eval_remove_from_target_val(target: Value, arg: Optional<Value>, raw_is
             if i != idx_v.int_val:
                 append deep_copy_value(target.list_val[i]) to out_items
             set i to i + 1
-        return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list()))
+        return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes))
     return pure_err("remove requires a List or Set variable, got " + target.kind)

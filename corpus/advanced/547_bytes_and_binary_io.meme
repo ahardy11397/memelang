@@ -1,0 +1,114 @@
+# First-class Bytes, NUL-safe binary file I/O, streaming SHA-256, and strict Base64 (Wave S3C-1)
+
+define e: Bytes as empty Bytes
+assert length of bytes e == 0
+assert hex of bytes e == ""
+assert base64 encode e == ""
+print "empty:", e
+
+define z: Bytes as bytes of size 4
+assert length of bytes z == 4
+assert hex of bytes z == "00000000"
+print "zeros:", z, hex of bytes z
+
+define s_bytes: Bytes as bytes from string "hello"
+assert length of bytes s_bytes == 5
+assert hex of bytes s_bytes == "68656c6c6f"
+define round_s: Optional<String> as string from bytes s_bytes
+assert round_s is not nothing
+assert (value of round_s) == "hello"
+
+# Raw bytes including NUL (0x00) and high bytes (>= 0x80)
+define raw: Bytes as bytes from list [0, 1, 127, 128, 255]
+assert length of bytes raw == 5
+assert hex of bytes raw == "00017f80ff"
+assert raw[0] == 0 and raw[2] == 127 and raw[4] == 255
+print "raw:", raw, hex of bytes raw
+
+# Strict UTF-8 decoding rejects NUL and invalid byte sequences
+define nul_opt: Optional<String> as string from bytes raw
+assert nul_opt is nothing
+define bad_utf8: Bytes as bytes from list [255, 254]
+define bad_opt: Optional<String> as string from bytes bad_utf8
+assert bad_opt is nothing
+
+# Copy-on-write isolation and equality
+define copy_b: Bytes as raw
+set copy_b[0] to 65
+assert raw[0] == 0
+assert copy_b[0] == 65
+assert raw != copy_b
+assert raw == (bytes from list [0, 1, 127, 128, 255])
+
+# Slicing with clamping and empty range
+define mid: Bytes as slice bytes raw from 1 to 4
+assert hex of bytes mid == "017f80"
+define clamped: Bytes as slice bytes raw from 3 to 99
+assert hex of bytes clamped == "80ff"
+define empty_sl: Bytes as slice bytes raw from 4 to 2
+assert length of bytes empty_sl == 0
+
+# Exact NUL-safe SHA-256 on Bytes vs String
+define h_nul: String as sha256 of (bytes from list [0])
+define h_empty: String as sha256 of ""
+assert h_nul != h_empty
+assert h_nul == "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+print "sha_nul:", h_nul
+
+# Strict RFC 4648 Base64 encode and decode
+define b64_f: String as base64 encode (bytes from string "f")
+define b64_fo: String as base64 encode (bytes from string "fo")
+define b64_foo: String as base64 encode (bytes from string "foo")
+define b64_raw: String as base64 encode raw
+assert b64_f == "Zg=="
+assert b64_fo == "Zm8="
+assert b64_foo == "Zm9v"
+print "b64:", b64_f, b64_fo, b64_foo, b64_raw
+
+define dec_raw: Optional<Bytes> as base64 decode b64_raw
+assert dec_raw is not nothing
+assert (value of dec_raw) == raw
+define dec_empty: Optional<Bytes> as base64 decode ""
+assert dec_empty is not nothing
+assert length of bytes (value of dec_empty) == 0
+assert (base64 decode "Zg=") is nothing
+assert (base64 decode "Zg=a") is nothing
+assert (base64 decode "Zh==") is nothing
+assert (base64 decode "Zm9v\n") is nothing
+
+# NUL-safe binary file write, full read, chunked read, and streaming SHA-256
+define path: String as "_s3c_probe.bin"
+write bytes raw to file path
+define read_all: Optional<Bytes> as read bytes from file path
+assert read_all is not nothing
+assert (value of read_all) == raw
+
+define chunk: Optional<Bytes> as read 3 bytes from file path at 1
+assert chunk is not nothing
+assert hex of bytes (value of chunk) == "017f80"
+
+define past_eof: Optional<Bytes> as read 4 bytes from file path at 99
+assert past_eof is not nothing
+assert length of bytes (value of past_eof) == 0
+
+define zero_read: Optional<Bytes> as read 0 bytes from file path at 0
+assert zero_read is not nothing
+assert length of bytes (value of zero_read) == 0
+
+define file_hash: Optional<String> as sha256 of file path
+assert file_hash is not nothing
+assert (value of file_hash) == (sha256 of raw)
+assert (sha256 of file "_s3c_missing_file.bin") is nothing
+assert (read bytes from file "_s3c_missing_file.bin") is nothing
+delete file path
+
+# Contextual names remain valid variable identifiers
+define bytes: Int as 1
+define base64: Int as 2
+define encode: Int as 3
+define decode: Int as 4
+define offset: Int as 5
+define hex: Int as 6
+define size: Int as 7
+print "shadow:", bytes + base64 + encode + decode + offset + hex + size
+print "bytes_ok"

@@ -1,6 +1,6 @@
 {
   "corpus_version": 1,
-  "total_scripts": 42,
+  "total_scripts": 43,
   "scripts": [
     {
       "id": 501,
@@ -710,6 +710,23 @@
       "stdin": "",
       "expected_status": "ok",
       "expected_stdout_contains": "csprng_ok",
+      "feature_tags": [],
+      "extensibility_gaps": {
+        "examples": [],
+        "language": []
+      }
+    },
+    {
+      "id": 543,
+      "slug": "547_bytes_and_binary_io",
+      "path": "corpus/advanced/547_bytes_and_binary_io.meme",
+      "course": "advanced",
+      "topic": "bytes_and_binary_io",
+      "title": "First-Class Bytes, NUL-Safe Binary I/O, Streaming SHA-256, and Base64",
+      "style": "clean",
+      "stdin": "",
+      "expected_status": "ok",
+      "expected_stdout_contains": "bytes_ok",
       "feature_tags": [],
       "extensibility_gaps": {
         "examples": [],

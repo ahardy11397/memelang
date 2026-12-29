@@ -88,6 +88,7 @@ run_san_case "543_terminal_and_timing" "corpus/advanced/543_terminal_and_timing.
 run_san_case "544_set_literals_and_int_div" "corpus/advanced/544_set_literals_and_int_div.meme"
 run_san_case "545_math_builtins" "corpus/advanced/545_math_builtins.meme"
 run_san_case "546_random_and_csprng" "corpus/advanced/546_random_and_csprng.meme"
+run_san_case "547_bytes_and_binary_io" "corpus/advanced/547_bytes_and_binary_io.meme"
 
 # Self-hosted toolchain smoke checks under ASan + UBSan
 for tool_spec in \

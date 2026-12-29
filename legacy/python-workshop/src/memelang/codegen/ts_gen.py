@@ -34,8 +34,16 @@ from memelang.ir.schema import (
     ArgCountExpr,
     AssertStmt,
     AssignStmt,
+    Base64DecodeExpr,
+    Base64EncodeExpr,
     BinaryOpExpr,
     BreakStmt,
+    BytesFromListExpr,
+    BytesFromStringExpr,
+    BytesLengthExpr,
+    BytesOfSizeExpr,
+    BytesSliceExpr,
+    BytesToHexExpr,
     CallExpr,
     CallStmt,
     ChangeDirStmt,
@@ -48,6 +56,7 @@ from memelang.ir.schema import (
     CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
+    EmptyBytesExpr,
     EnterRawModeStmt,
     EnvVarExpr,
     ExitRawModeStmt,
@@ -116,6 +125,8 @@ from memelang.ir.schema import (
     SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
+    ReadFileBytesExpr,
+    ReadFileBytesChunkExpr,
     ReadInputExpr,
     ReadJsonListExpr,
     ReadJsonRecordExpr,
@@ -132,12 +143,14 @@ from memelang.ir.schema import (
     RunInteractiveExpr,
     SetEnvVarStmt,
     Sha256Expr,
+    Sha256FileExpr,
     SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
     StrStartsWithExpr,
     StringCharAtExpr,
+    StringFromBytesExpr,
     StringIndexOfExpr,
     StringJoinExpr,
     StringLengthExpr,
@@ -156,6 +169,7 @@ from memelang.ir.schema import (
     VarDeclStmt,
     VarRefExpr,
     WhileStmt,
+    WriteFileBytesStmt,
     WriteFileStmt,
     WriteJsonStmt,
 )
@@ -220,6 +234,8 @@ def _ts_type(t: str) -> str:
         return "number"
     if t == "String":
         return "string"
+    if t == "Bytes":
+        return "Uint8Array"
     if t == "Bool":
         return "boolean"
     if t == "Void":
@@ -281,6 +297,16 @@ class _TSGen(BaseGen):
                 return "Float"
             return "Int"
         return super().infer_type(expr, scope)
+
+    def _copy_bytes_expr(
+        self, expr: IRExpr, scope: dict[str, MemeType], expected_type: str | None = None
+    ) -> str:
+        code = self.gen_expr(expr, scope, expected_type)
+        if (expected_type == "Bytes" or self.infer_type(expr, scope) == "Bytes") and not isinstance(
+            expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)
+        ):
+            return f"new Uint8Array({code})"
+        return code
 
     def gen_expr(self, expr: IRExpr, scope: dict[str, MemeType], expected_type: str | None = None) -> str:
         if isinstance(expr, LiteralExpr):
@@ -351,17 +377,19 @@ class _TSGen(BaseGen):
             return f"({expr.op}{op})"
 
         if isinstance(expr, CallExpr):
-            args = ", ".join(self.gen_expr(a, scope) for a in expr.args)
+            args = ", ".join(self._copy_bytes_expr(a, scope) for a in expr.args)
             return f"{_ts_ident(expr.func_name)}({args})"
 
         if isinstance(expr, ListLiteralExpr):
-            elems = ", ".join(self.gen_expr(e, scope, expr.element_type) for e in expr.elements)
+            elems = ", ".join(self._copy_bytes_expr(e, scope, expr.element_type) for e in expr.elements)
             return f"[{elems}]"
 
         if isinstance(expr, ListIndexExpr):
             tgt_t = self.infer_type(expr.target, scope)
             idx = self.gen_expr(expr.index, scope)
             tgt = self.gen_expr(expr.target, scope)
+            if tgt_t == "Bytes":
+                return f"_meme_bytes_get({tgt}, {idx})"
             if tgt_t.startswith("Map<"):
                 return f"_meme_map_get({tgt}, {idx})"
             return f"_meme_list_get({tgt}, {idx})"
@@ -375,7 +403,7 @@ class _TSGen(BaseGen):
 
         if isinstance(expr, MapLiteralExpr):
             entries = ", ".join(
-                f"[{self.gen_expr(e.key, scope, expr.key_type)}, {self.gen_expr(e.value, scope, expr.value_type)}]"
+                f"[{self.gen_expr(e.key, scope, expr.key_type)}, {self._copy_bytes_expr(e.value, scope, expr.value_type)}]"
                 for e in expr.entries
             )
             return f"new Map([{entries}])"
@@ -397,7 +425,7 @@ class _TSGen(BaseGen):
             r_schema = self.records.get(expr.record_name, {})
             for f in expr.fields:
                 f_type = r_schema.get(f.name)
-                field_init.append(f"{_ts_ident(f.name)}: {self.gen_expr(f.value, scope, f_type)}")
+                field_init.append(f"{_ts_ident(f.name)}: {self._copy_bytes_expr(f.value, scope, f_type)}")
             return f"({{ {', '.join(field_init)} }})"
 
         if isinstance(expr, RecordFieldExpr):
@@ -407,7 +435,7 @@ class _TSGen(BaseGen):
             return "null"
 
         if isinstance(expr, OptionalWrapExpr):
-            return self.gen_expr(expr.value, scope)
+            return self._copy_bytes_expr(expr.value, scope)
 
         if isinstance(expr, OptionalIsNothingExpr):
             tgt = self.gen_expr(expr.target, scope)
@@ -538,6 +566,8 @@ class _TSGen(BaseGen):
             return f"_meme_character_of({self.gen_expr(expr.target, scope)})"
 
         if isinstance(expr, Sha256Expr):
+            if self.infer_type(expr.target, scope) == "Bytes":
+                return f"_meme_sha256_bytes({self.gen_expr(expr.target, scope)})"
             return f"_meme_sha256({self.gen_expr(expr.target, scope)})"
 
         if isinstance(expr, CurrentEpochExpr):
@@ -706,6 +736,51 @@ class _TSGen(BaseGen):
         if isinstance(expr, RandomUuidExpr):
             return "_meme_random_uuid()"
 
+        if isinstance(expr, EmptyBytesExpr):
+            return "new Uint8Array(0)"
+
+        if isinstance(expr, BytesOfSizeExpr):
+            return f"_meme_bytes_of_size({self.gen_expr(expr.size, scope)})"
+
+        if isinstance(expr, BytesFromStringExpr):
+            return f"new Uint8Array(Buffer.from({self.gen_expr(expr.target, scope)}, \"utf-8\"))"
+
+        if isinstance(expr, BytesFromListExpr):
+            return f"_meme_bytes_from_list({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, StringFromBytesExpr):
+            return f"_meme_string_from_bytes({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, BytesToHexExpr):
+            return f"Buffer.from({self.gen_expr(expr.target, scope)}).toString(\"hex\")"
+
+        if isinstance(expr, BytesLengthExpr):
+            return f"({self.gen_expr(expr.target, scope)}).length"
+
+        if isinstance(expr, BytesSliceExpr):
+            return (
+                f"_meme_bytes_slice({self.gen_expr(expr.target, scope)}, "
+                f"{self.gen_expr(expr.start, scope)}, {self.gen_expr(expr.end, scope)})"
+            )
+
+        if isinstance(expr, Sha256FileExpr):
+            return f"_meme_sha256_file({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, ReadFileBytesExpr):
+            return f"_meme_read_file_bytes({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, ReadFileBytesChunkExpr):
+            return (
+                f"_meme_read_file_bytes_chunk({self.gen_expr(expr.count, scope)}, "
+                f"{self.gen_expr(expr.filepath, scope)}, {self.gen_expr(expr.offset, scope)})"
+            )
+
+        if isinstance(expr, Base64EncodeExpr):
+            return f"Buffer.from({self.gen_expr(expr.target, scope)}).toString(\"base64\")"
+
+        if isinstance(expr, Base64DecodeExpr):
+            return f"_meme_base64_decode({self.gen_expr(expr.target, scope)})"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -724,6 +799,8 @@ class _TSGen(BaseGen):
             val = self.gen_expr(stmt.value, scope, stmt.var_type)
             if isinstance(stmt.value, VarRefExpr) and stmt.var_type.startswith("List<"):
                 val = f"{val}.slice()"
+            elif stmt.var_type == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+                val = f"new Uint8Array({val})"
             return [f"{pad}let {name}: {t} = {val};"]
 
         if isinstance(stmt, AssignStmt):
@@ -732,6 +809,8 @@ class _TSGen(BaseGen):
             val = self.gen_expr(stmt.value, scope, tgt_t)
             if isinstance(stmt.value, VarRefExpr) and tgt_t.startswith("List<"):
                 val = f"{val}.slice()"
+            elif tgt_t == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+                val = f"new Uint8Array({val})"
             return [f"{pad}{name} = {val};"]
 
         if isinstance(stmt, CompoundAssignStmt):
@@ -938,7 +1017,7 @@ class _TSGen(BaseGen):
             tgt = _ts_ident(stmt.target)
             tgt_t = scope.get(stmt.target, "List<Int>")
             el_t = tgt_t[5:-1] if tgt_t.startswith("List<") else "Int"
-            val = self.gen_expr(stmt.value, scope, el_t)
+            val = self._copy_bytes_expr(stmt.value, scope, el_t)
             return [f"{pad}{tgt}.push({val});"]
 
         if isinstance(stmt, ListInsertStmt):
@@ -946,18 +1025,22 @@ class _TSGen(BaseGen):
             tgt_t = scope.get(stmt.target, "List<Int>")
             el_t = tgt_t[5:-1] if tgt_t.startswith("List<") else "Int"
             idx = self.gen_expr(stmt.index, scope)
-            val = self.gen_expr(stmt.value, scope, el_t)
+            val = self._copy_bytes_expr(stmt.value, scope, el_t)
             return [f"{pad}_meme_list_insert({tgt}, {idx}, {val});"]
 
         if isinstance(stmt, ListSetIndexStmt):
             tgt = _ts_ident(stmt.target)
             col_t = scope.get(stmt.target, "List<Int>")
             idx = self.gen_expr(stmt.index, scope)
+            if col_t == "Bytes":
+                val = self.gen_expr(stmt.value, scope, "Int")
+                return [f"{pad}_meme_bytes_set({tgt}, {idx}, {val});"]
             if col_t.startswith("Map<"):
-                val = self.gen_expr(stmt.value, scope)
+                v_t = col_t.split(",", 1)[1].strip()[:-1] if "," in col_t else None
+                val = self._copy_bytes_expr(stmt.value, scope, v_t)
                 return [f"{pad}{tgt}.set({idx}, {val});"]
             el_t = col_t[5:-1] if col_t.startswith("List<") else "Int"
-            val = self.gen_expr(stmt.value, scope, el_t)
+            val = self._copy_bytes_expr(stmt.value, scope, el_t)
             if stmt.nested_index is not None:
                 nidx = self.gen_expr(stmt.nested_index, scope)
                 return [f"{pad}_meme_list_set({tgt}[{idx}], {nidx}, {val});"]
@@ -997,7 +1080,7 @@ class _TSGen(BaseGen):
             k_t = map_t[0] if map_t else "String"
             v_t = map_t[1] if map_t else "String"
             key = self.gen_expr(stmt.key, scope, k_t)
-            val = self.gen_expr(stmt.value, scope, v_t)
+            val = self._copy_bytes_expr(stmt.value, scope, v_t)
             return [f"{pad}{tgt}.set({key}, {val});"]
 
         if isinstance(stmt, SetAddStmt):
@@ -1024,13 +1107,18 @@ class _TSGen(BaseGen):
             tgt = _ts_ident(stmt.target)
             r_type = scope.get(stmt.target, "")
             f_type = self.records.get(r_type, {}).get(stmt.field_name)
-            val = self.gen_expr(stmt.value, scope, f_type)
+            val = self._copy_bytes_expr(stmt.value, scope, f_type)
             return [f"{pad}{tgt}.{_ts_ident(stmt.field_name)} = {val};"]
 
         if isinstance(stmt, WriteFileStmt):
             p = self.gen_expr(stmt.filepath, scope)
             c = self.gen_expr(stmt.content, scope)
             return [f"{pad}_meme_write_file({p}, {c});"]
+
+        if isinstance(stmt, WriteFileBytesStmt):
+            p = self.gen_expr(stmt.filepath, scope)
+            d = self.gen_expr(stmt.data, scope)
+            return [f"{pad}_meme_write_file_bytes({p}, {d});"]
 
         if isinstance(stmt, WriteJsonStmt):
             self.uses_file_io = True
@@ -1091,7 +1179,7 @@ class _TSGen(BaseGen):
             return []
 
         if isinstance(stmt, CallStmt):
-            args = ", ".join(self.gen_expr(a, scope) for a in stmt.args)
+            args = ", ".join(self._copy_bytes_expr(a, scope) for a in stmt.args)
             return [f"{pad}{_ts_ident(stmt.func_name)}({args});"]
 
         raise TypeError(f"Unsupported IRStatement: {type(stmt)!r}")
@@ -1113,6 +1201,8 @@ class _TSGen(BaseGen):
                 lines.append(f"    {p_id} = {p_id}.slice();")
             elif p.param_type.startswith("Map<"):
                 lines.append(f"    {p_id} = new Map({p_id});")
+            elif p.param_type == "Bytes":
+                lines.append(f"    {p_id} = new Uint8Array({p_id});")
         for ch in fn.body:
             lines.extend(self.gen_stmt(ch, fn_scope, indent=1))
         if fn.return_type != "Void" and not (fn.body and isinstance(fn.body[-1], ReturnStmt)):
@@ -1384,6 +1474,187 @@ def generate_ts(ir: ProgramIR) -> str:
         "function _meme_sha256(s: string): string {",
         "    return _crypto.createHash(\"sha256\").update(Buffer.from(s, \"utf-8\")).digest(\"hex\");",
         "}",
+        "function _meme_sha256_bytes(b: Uint8Array): string {",
+        "    return _crypto.createHash(\"sha256\").update(b).digest(\"hex\");",
+        "}",
+        "function _meme_bytes_of_size(n: number): Uint8Array {",
+        "    const ni = Math.trunc(n);",
+        "    if (!Number.isFinite(n) || ni < 0 || ni > 268435456) {",
+        "        process.stderr.write(\"Error: bytes size out of range (0..268435456)\\n\");",
+        "        process.exit(1);",
+        "    }",
+        "    return new Uint8Array(ni);",
+        "}",
+        "function _meme_bytes_from_list(xs: number[]): Uint8Array {",
+        "    const out = new Uint8Array(xs.length);",
+        "    for (let i = 0; i < xs.length; i++) {",
+        "        const v = Math.trunc(xs[i]);",
+        "        if (v < 0 || v > 255) {",
+        "            process.stderr.write(\"Error: byte value out of range (0..255)\\n\");",
+        "            process.exit(1);",
+        "        }",
+        "        out[i] = v;",
+        "    }",
+        "    return out;",
+        "}",
+        "function _meme_bytes_get(b: Uint8Array, idx: number): number {",
+        "    const i = Math.trunc(idx);",
+        "    if (i < 0 || i >= b.length) {",
+        "        process.stderr.write(\"Error: bytes index out of range\\n\");",
+        "        process.exit(1);",
+        "    }",
+        "    return b[i];",
+        "}",
+        "function _meme_bytes_set(b: Uint8Array, idx: number, val: number): void {",
+        "    const i = Math.trunc(idx);",
+        "    if (i < 0 || i >= b.length) {",
+        "        process.stderr.write(\"Error: bytes index out of range\\n\");",
+        "        process.exit(1);",
+        "    }",
+        "    const v = Math.trunc(val);",
+        "    if (v < 0 || v > 255) {",
+        "        process.stderr.write(\"Error: byte value out of range (0..255)\\n\");",
+        "        process.exit(1);",
+        "    }",
+        "    b[i] = v;",
+        "}",
+        "function _meme_bytes_slice(b: Uint8Array, start: number, end: number): Uint8Array {",
+        "    const n = b.length;",
+        "    const s = Math.max(0, Math.min(n, Math.trunc(start)));",
+        "    const e = Math.max(0, Math.min(n, Math.trunc(end)));",
+        "    if (e <= s) return new Uint8Array(0);",
+        "    return new Uint8Array(b.subarray(s, e));",
+        "}",
+        "function _meme_string_from_bytes(b: Uint8Array): string | null {",
+        "    if (b.includes(0)) return null;",
+        "    try {",
+        "        return new TextDecoder(\"utf-8\", { fatal: true }).decode(b);",
+        "    } catch {",
+        "        return null;",
+        "    }",
+        "}",
+        "function _meme_base64_decode(s: string): Uint8Array | null {",
+        "    if (s === \"\") return new Uint8Array(0);",
+        "    if (s.length % 4 !== 0) return null;",
+        "    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(s)) return null;",
+        "    const buf = Buffer.from(s, \"base64\");",
+        "    if (buf.toString(\"base64\") !== s) return null;",
+        "    return new Uint8Array(buf);",
+        "}",
+        "function _meme_open_readonly_nofollow(path: string): number | null {",
+        "    const p = path.trim();",
+        "    if (!p || p.endsWith(\"/\") || p.includes(\"\\0\") || _meme_has_symlink_ancestor(p)) return null;",
+        "    try {",
+        "        const flags = _fs.constants.O_RDONLY | (_fs.constants.O_NOFOLLOW || 0) | (_fs.constants.O_NONBLOCK || 0);",
+        "        const fd = _fs.openSync(p, flags);",
+        "        const st = _fs.fstatSync(fd);",
+        "        if (!st.isFile()) { _fs.closeSync(fd); return null; }",
+        "        return fd;",
+        "    } catch {",
+        "        return null;",
+        "    }",
+        "}",
+        "function _meme_sha256_file(path: string): string | null {",
+        "    const fd = _meme_open_readonly_nofollow(path);",
+        "    if (fd === null) return null;",
+        "    try {",
+        "        const h = _crypto.createHash(\"sha256\");",
+        "        const buf = Buffer.allocUnsafe(65536);",
+        "        for (;;) {",
+        "            const n = _fs.readSync(fd, buf, 0, 65536, null);",
+        "            if (n === 0) break;",
+        "            h.update(buf.subarray(0, n));",
+        "        }",
+        "        return h.digest(\"hex\");",
+        "    } catch {",
+        "        return null;",
+        "    } finally {",
+        "        try { _fs.closeSync(fd); } catch {}",
+        "    }",
+        "}",
+        "function _meme_read_file_bytes(path: string): Uint8Array | null {",
+        "    const fd = _meme_open_readonly_nofollow(path);",
+        "    if (fd === null) return null;",
+        "    try {",
+        "        const st = _fs.fstatSync(fd);",
+        "        if (st.size < 0 || st.size > 268435456) return null;",
+        "        const out = Buffer.allocUnsafe(st.size);",
+        "        let got = 0;",
+        "        while (got < st.size) {",
+        "            const n = _fs.readSync(fd, out, got, Math.min(65536, st.size - got), got);",
+        "            if (n === 0) break;",
+        "            got += n;",
+        "        }",
+        "        return new Uint8Array(out.subarray(0, got));",
+        "    } catch {",
+        "        return null;",
+        "    } finally {",
+        "        try { _fs.closeSync(fd); } catch {}",
+        "    }",
+        "}",
+        "function _meme_read_file_bytes_chunk(count: number, path: string, offset: number): Uint8Array | null {",
+        "    const cnt = Math.trunc(count);",
+        "    const off = Math.trunc(offset);",
+        "    if (cnt < 0 || cnt > 268435456 || off < 0) return null;",
+        "    const fd = _meme_open_readonly_nofollow(path);",
+        "    if (fd === null) return null;",
+        "    try {",
+        "        const st = _fs.fstatSync(fd);",
+        "        if (cnt === 0 || off >= st.size) return new Uint8Array(0);",
+        "        const want = Math.min(cnt, st.size - off);",
+        "        const out = Buffer.allocUnsafe(want);",
+        "        let got = 0;",
+        "        while (got < want) {",
+        "            const n = _fs.readSync(fd, out, got, Math.min(65536, want - got), off + got);",
+        "            if (n === 0) break;",
+        "            got += n;",
+        "        }",
+        "        return new Uint8Array(out.subarray(0, got));",
+        "    } catch {",
+        "        return null;",
+        "    } finally {",
+        "        try { _fs.closeSync(fd); } catch {}",
+        "    }",
+        "}",
+        "function _meme_write_file_bytes(path: string, data: Uint8Array): void {",
+        "    const p = path.trim();",
+        "    if (!p || p.endsWith(\"/\") || p.includes(\"\\0\") || _meme_has_symlink_ancestor(p)) {",
+        "        console.log(`Error writing file: ${path}`);",
+        "        process.exit(1);",
+        "    }",
+        "    try {",
+        "        const st = _fs.lstatSync(p);",
+        "        if (st.isSymbolicLink() || !st.isFile()) throw new Error(\"invalid target\");",
+        "    } catch (e: any) {",
+        "        if (e?.code !== \"ENOENT\") { console.log(`Error writing file: ${path}`); process.exit(1); }",
+        "    }",
+        "    const dir = _path.dirname(p) || \".\";",
+        "    const tmp = _path.join(dir, `.meme_tmp_${process.pid}_${Date.now()}_${_crypto.randomBytes(6).toString(\"hex\")}`);",
+        "    let fd: number | null = null;",
+        "    try {",
+        "        fd = _fs.openSync(tmp, _fs.constants.O_WRONLY | _fs.constants.O_CREAT | _fs.constants.O_EXCL, 0o666);",
+        "        let off = 0;",
+        "        while (off < data.length) {",
+        "            const n = _fs.writeSync(fd, data, off, data.length - off);",
+        "            if (n <= 0) throw new Error(\"short write\");",
+        "            off += n;",
+        "        }",
+        "        _fs.closeSync(fd);",
+        "        fd = null;",
+        "        try {",
+        "            const st = _fs.lstatSync(p);",
+        "            if (st.isSymbolicLink() || !st.isFile()) throw new Error(\"invalid target\");",
+        "        } catch (e: any) {",
+        "            if (e?.code !== \"ENOENT\") throw e;",
+        "        }",
+        "        _fs.renameSync(tmp, p);",
+        "    } catch {",
+        "        if (fd !== null) { try { _fs.closeSync(fd); } catch {} }",
+        "        try { _fs.unlinkSync(tmp); } catch {}",
+        "        console.log(`Error writing file: ${path}`);",
+        "        process.exit(1);",
+        "    }",
+        "}",
         "",
         "const _meme_argv: string[] = process.argv.slice(1);",
         "function _meme_arg_at(idx: number): string {",
@@ -1415,6 +1686,9 @@ def generate_ts(ir: ProgramIR) -> str:
         "    if (typeof val === \"string\") {",
         "        return val;",
         "    }",
+        "    if (val instanceof Uint8Array) {",
+        "        return `Bytes(${val.length})`;",
+        "    }",
         "    if (Array.isArray(val)) {",
         "        return \"[\" + val.map((x) => _meme_fmt(x)).join(\", \") + \"]\";",
         "    }",
@@ -1436,6 +1710,13 @@ def generate_ts(ir: ProgramIR) -> str:
         "    if (a === b) return true;",
         "    if (a === null || a === undefined || b === null || b === undefined) return a === b;",
         "    if (typeof a !== \"object\" || typeof b !== \"object\") return false;",
+        "    if (a instanceof Uint8Array && b instanceof Uint8Array) {",
+        "        if (a.length !== b.length) return false;",
+        "        for (let i = 0; i < a.length; i++) {",
+        "            if (a[i] !== b[i]) return false;",
+        "        }",
+        "        return true;",
+        "    }",
         "    if (Array.isArray(a) && Array.isArray(b)) {",
         "        if (a.length !== b.length) return false;",
         "        for (let i = 0; i < a.length; i++) {",

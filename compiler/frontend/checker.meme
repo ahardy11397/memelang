@@ -87,7 +87,7 @@ function builtin_record_defs() -> List<RecordDef>:
     return out
 
 function is_base_type(t: String) -> Bool:
-    if t == "Int" or t == "Float" or t == "String" or t == "Bool":
+    if t == "Int" or t == "Float" or t == "String" or t == "Bool" or t == "Bytes":
         return true
     return false
 
@@ -188,6 +188,33 @@ function has_function(functions: List<FnDef>, name: String) -> Bool:
     define f_opt: Optional<FnDef> as find_function(functions, name)
     return f_opt is not nothing
 
+function type_contains_bytes_depth(type_str: String, records: List<RecordDef>, visited: Set<String>, depth: Int) -> Bool:
+    if depth > 64:
+        return false
+    if type_str == "Bytes":
+        return true
+    if type_str starts with "Optional<" and type_str ends with ">":
+        return type_contains_bytes_depth(element_type_of(type_str), records, visited, depth + 1)
+    if type_str starts with "List<" and type_str ends with ">":
+        return type_contains_bytes_depth(element_type_of(type_str), records, visited, depth + 1)
+    if type_str starts with "Set<" and type_str ends with ">":
+        return type_contains_bytes_depth(element_type_of(type_str), records, visited, depth + 1)
+    if type_str starts with "Map<" and type_str ends with ">":
+        define v: String as map_val_type_of(type_str)
+        return type_contains_bytes_depth(v, records, visited, depth + 1)
+    if has_record(records, type_str):
+        if visited contains type_str:
+            return false
+        define next_vis: Set<String> as visited
+        add type_str to set next_vis
+        define r_opt: Optional<RecordDef> as find_record(records, type_str)
+        if r_opt is not nothing:
+            define rec: RecordDef as value of r_opt
+            for each rf in rec.fields:
+                if type_contains_bytes_depth(rf.field_type, records, next_vis, depth + 1):
+                    return true
+    return false
+
 function is_valid_type_depth(type_str: String, records: List<RecordDef>, current_rec: String, depth: Int) -> Bool:
     if depth > 64:
         return false
@@ -211,6 +238,9 @@ function is_valid_type_depth(type_str: String, records: List<RecordDef>, current
         return is_valid_type_depth(inner, records, "", depth + 1)
     if type_str starts with "Set<" and type_str ends with ">":
         define inner: String as element_type_of(type_str)
+        define empty_vis: Set<String> as empty set of String
+        if inner == "Bytes" or type_contains_bytes_depth(inner, records, empty_vis, depth + 1):
+            return false
         if length of string current_rec > 0 and inner == current_rec:
             return true
         return is_valid_type_depth(inner, records, "", depth + 1)
@@ -424,8 +454,11 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
             append e to errs
         define elem_t: String as first_res.inferred_type
         if elem_t != "unknown":
+            define empty_vis: Set<String> as empty set of String
             if elem_t != "Int" and elem_t != "Float" and elem_t != "Bool" and elem_t != "String" and not has_record(records, elem_t):
                 append TypeError(line=expr.line, message="Set element type must be Int, Float, Bool, String, or record, got " + elem_t) to errs
+            else if type_contains_bytes_depth(elem_t, records, empty_vis, 0):
+                append TypeError(line=expr.line, message="Set element type cannot contain Bytes: " + elem_t) to errs
         for i from 1 to num_elems - 1:
             define er: InferResult as infer_expr_depth(expr.children[i], symbols, records, functions, depth + 1)
             for each e in er.errors:
@@ -565,6 +598,14 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
             if idx_t != "Int" and idx_t != "unknown":
                 append TypeError(line=expr.line, message="string index must be Int, got " + idx_t) to errs
             return InferResult(inferred_type="String", errors=errs)
+        if target_t == "Bytes":
+            if idx_t != "Int" and idx_t != "unknown":
+                append TypeError(line=expr.line, message="bytes index must be Int, got " + idx_t) to errs
+            define neg_bi_opt: Optional<Int> as extract_negative_int_literal(expr.children[0])
+            if neg_bi_opt is not nothing:
+                define neg_bv: Int as value of neg_bi_opt
+                append TypeError(line=expr.line, message="Negative bytes index (" + text of neg_bv + ") is not allowed") to errs
+            return InferResult(inferred_type="Int", errors=errs)
         if target_t != "unknown":
             append TypeError(line=expr.line, message="cannot index into type " + target_t) to errs
         return InferResult(inferred_type="unknown", errors=errs)
@@ -705,8 +746,8 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
                 for each e in t_res.errors:
                     append e to errs
                 define t: String as t_res.inferred_type
-                if t != "String" and not (t starts with "List<") and not (t starts with "Set<") and not (t starts with "Map<") and t != "unknown":
-                    append TypeError(line=expr.line, message="length of requires String or collection, got " + t) to errs
+                if t != "String" and t != "Bytes" and not (t starts with "List<") and not (t starts with "Set<") and not (t starts with "Map<") and t != "unknown":
+                    append TypeError(line=expr.line, message="length of requires String, Bytes, or collection, got " + t) to errs
             return InferResult(inferred_type="Int", errors=errs)
         if expr.value == "sha256":
             define errs: List<TypeError> as empty List<TypeError>
@@ -715,8 +756,8 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
                 for each e in t_res.errors:
                     append e to errs
                 define t: String as t_res.inferred_type
-                if t != "String" and t != "unknown":
-                    append TypeError(line=expr.line, message="sha256 requires String operand, got " + t) to errs
+                if t != "String" and t != "Bytes" and t != "unknown":
+                    append TypeError(line=expr.line, message="sha256 requires String or Bytes operand, got " + t) to errs
             return InferResult(inferred_type="String", errors=errs)
         if expr.value == "char_at":
             define errs: List<TypeError> as empty List<TypeError>
@@ -736,8 +777,9 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
                 if s_res.inferred_type != "String" and s_res.inferred_type != "unknown":
                     append TypeError(line=expr.line, message="char at target must be String, got " + s_res.inferred_type) to errs
             return InferResult(inferred_type="String", errors=errs)
-        if expr.value == "slice":
+        if expr.value == "slice" or expr.value == "bytes_slice":
             define errs: List<TypeError> as empty List<TypeError>
+            define is_bs: Bool as expr.value == "bytes_slice"
             if length of expr.children >= 3:
                 define s_res: InferResult as infer_expr_depth(expr.children[0], symbols, records, functions, depth + 1)
                 define f_res: InferResult as infer_expr_depth(expr.children[1], symbols, records, functions, depth + 1)
@@ -748,18 +790,32 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
                     append e to errs
                 for each e in t_res.errors:
                     append e to errs
-                if s_res.inferred_type != "String" and s_res.inferred_type != "unknown":
-                    append TypeError(line=expr.line, message="slice target must be String, got " + s_res.inferred_type) to errs
+                if s_res.inferred_type == "Bytes":
+                    set is_bs to true
+                if is_bs:
+                    if s_res.inferred_type != "Bytes" and s_res.inferred_type != "unknown":
+                        append TypeError(line=expr.line, message="bytes slice target must be Bytes, got " + s_res.inferred_type) to errs
+                else:
+                    if s_res.inferred_type != "String" and s_res.inferred_type != "unknown":
+                        append TypeError(line=expr.line, message="slice target must be String, got " + s_res.inferred_type) to errs
                 if (f_res.inferred_type != "Int" and f_res.inferred_type != "unknown") or (t_res.inferred_type != "Int" and t_res.inferred_type != "unknown"):
                     append TypeError(line=expr.line, message="slice bounds must be Int") to errs
                 define neg_fs_opt: Optional<Int> as extract_negative_int_literal(expr.children[1])
                 if neg_fs_opt is not nothing:
-                    define neg_fv: Int as value of neg_fs_opt
-                    append TypeError(line=expr.line, message="Negative string slice index (" + text of neg_fv + ") is not allowed") to errs
+                    if is_bs:
+                        append TypeError(line=expr.line, message="bytes slice start cannot be negative") to errs
+                    else:
+                        define neg_fv: Int as value of neg_fs_opt
+                        append TypeError(line=expr.line, message="Negative string slice index (" + text of neg_fv + ") is not allowed") to errs
                 define neg_ts_opt: Optional<Int> as extract_negative_int_literal(expr.children[2])
                 if neg_ts_opt is not nothing:
-                    define neg_tv: Int as value of neg_ts_opt
-                    append TypeError(line=expr.line, message="Negative string slice index (" + text of neg_tv + ") is not allowed") to errs
+                    if is_bs:
+                        append TypeError(line=expr.line, message="bytes slice end cannot be negative") to errs
+                    else:
+                        define neg_tv: Int as value of neg_ts_opt
+                        append TypeError(line=expr.line, message="Negative string slice index (" + text of neg_tv + ") is not allowed") to errs
+            if is_bs:
+                return InferResult(inferred_type="Bytes", errors=errs)
             return InferResult(inferred_type="String", errors=errs)
         if expr.value == "index_of":
             define errs: List<TypeError> as empty List<TypeError>
@@ -985,6 +1041,116 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
             return ok_infer("Float")
         if expr.value == "random_uuid":
             return ok_infer("String")
+        if expr.value == "empty_bytes":
+            return ok_infer("Bytes")
+        if expr.value == "bytes_of_size":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is nothing:
+                append TypeError(line=expr.line, message="`bytes_of_size` size must be Int") to errs
+            else:
+                define sz_r: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in sz_r.errors:
+                    append e to errs
+                if sz_r.inferred_type != "Int" and sz_r.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`bytes_of_size` size must be Int, got " + sz_r.inferred_type) to errs
+                if extract_negative_int_literal(value of expr.child) is not nothing:
+                    append TypeError(line=expr.line, message="bytes size cannot be negative") to errs
+            return InferResult(inferred_type="Bytes", errors=errs)
+        if expr.value == "bytes_from_string":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "String" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`bytes_from_string` requires String, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="Bytes", errors=errs)
+        if expr.value == "bytes_from_list":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "List<Int>" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`bytes_from_list` requires List<Int>, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="Bytes", errors=errs)
+        if expr.value == "string_from_bytes":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "Bytes" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`string_from_bytes` requires Bytes, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="Optional<String>", errors=errs)
+        if expr.value == "bytes_to_hex":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "Bytes" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`bytes_to_hex` requires Bytes, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="String", errors=errs)
+        if expr.value == "sha256_file":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "String" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`sha256_file` requires String filepath, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="Optional<String>", errors=errs)
+        if expr.value == "read_file_bytes":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "String" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`read_file_bytes` requires String filepath, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="Optional<Bytes>", errors=errs)
+        if expr.value == "read_file_bytes_chunk":
+            define errs: List<TypeError> as empty List<TypeError>
+            if length of expr.children >= 3:
+                define cr: InferResult as infer_expr_depth(expr.children[0], symbols, records, functions, depth + 1)
+                define pr: InferResult as infer_expr_depth(expr.children[1], symbols, records, functions, depth + 1)
+                define orr: InferResult as infer_expr_depth(expr.children[2], symbols, records, functions, depth + 1)
+                for each e in cr.errors:
+                    append e to errs
+                for each e in pr.errors:
+                    append e to errs
+                for each e in orr.errors:
+                    append e to errs
+                if cr.inferred_type != "Int" and cr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`read_file_bytes_chunk` byte count must be Int") to errs
+                if pr.inferred_type != "String" and pr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`read_file_bytes_chunk` requires String filepath") to errs
+                if orr.inferred_type != "Int" and orr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`read_file_bytes_chunk` offset must be Int") to errs
+                if extract_negative_int_literal(expr.children[0]) is not nothing:
+                    append TypeError(line=expr.line, message="byte count cannot be negative") to errs
+                if extract_negative_int_literal(expr.children[2]) is not nothing:
+                    append TypeError(line=expr.line, message="byte offset cannot be negative") to errs
+            return InferResult(inferred_type="Optional<Bytes>", errors=errs)
+        if expr.value == "base64_encode":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "Bytes" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`base64_encode` requires Bytes, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="String", errors=errs)
+        if expr.value == "base64_decode":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "String" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`base64_decode` requires String, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="Optional<Bytes>", errors=errs)
         if expr.value == "random_float_range":
             define errs: List<TypeError> as empty List<TypeError>
             if length of expr.children < 2:
@@ -1560,6 +1726,15 @@ function check_stmt(stmt: Node, symbols: List<VarSymbol>, records: List<RecordDe
                         define elem_t: String as element_type_of(base_t)
                         if not types_compatible(elem_t, val_t) and val_t != "unknown":
                             append TypeError(line=stmt.line, message="cannot assign " + val_t + " to element of " + base_t) to errs
+                    else if base_t == "Bytes":
+                        if idx_inf.inferred_type != "Int" and idx_inf.inferred_type != "unknown":
+                            append TypeError(line=stmt.line, message="bytes index must be Int, got " + idx_inf.inferred_type) to errs
+                        define neg_bsi_opt: Optional<Int> as extract_negative_int_literal(idx_expr_res.node)
+                        if neg_bsi_opt is not nothing:
+                            define neg_bsv: Int as value of neg_bsi_opt
+                            append TypeError(line=stmt.line, message="Negative bytes index (" + text of neg_bsv + ") is not allowed") to errs
+                        if val_t != "Int" and val_t != "unknown":
+                            append TypeError(line=stmt.line, message="cannot assign " + val_t + " to byte element of Bytes") to errs
                     else if base_t starts with "Map<":
                         define map_k: String as map_key_type_of(base_t)
                         if not types_compatible(map_k, idx_inf.inferred_type) and idx_inf.inferred_type != "unknown":
@@ -2051,6 +2226,20 @@ function check_stmt(stmt: Node, symbols: List<VarSymbol>, records: List<RecordDe
             if s_res.inferred_type != "Int" and s_res.inferred_type != "unknown":
                 append TypeError(line=stmt.line, message="`seed_random` seed must be Int") to errs
 
+    else if skind == "write_bytes":
+        if stmt.child is not nothing:
+            define d_res: InferResult as infer_expr(value of stmt.child, symbols, records, functions)
+            for each e in d_res.errors:
+                append e to errs
+            if d_res.inferred_type != "Bytes" and d_res.inferred_type != "unknown":
+                append TypeError(line=stmt.line, message="write_bytes requires Bytes data, got " + d_res.inferred_type) to errs
+        if length of stmt.children > 0:
+            define p_res: InferResult as infer_expr(stmt.children[0], symbols, records, functions)
+            for each e in p_res.errors:
+                append e to errs
+            if p_res.inferred_type != "String" and p_res.inferred_type != "unknown":
+                append TypeError(line=stmt.line, message="write_bytes requires String filepath, got " + p_res.inferred_type) to errs
+
     else if skind == "set_env_var":
         if stmt.child is nothing or length of stmt.children == 0:
             append TypeError(line=stmt.line, message="set_env_var missing operands") to errs
@@ -2413,6 +2602,8 @@ function check_file_ast_scoped(root: Node, path: String, call_stack: List<String
             else:
                 if not is_valid_identifier(rec_name):
                     append TypeError(line=stmt.line, message="invalid record identifier: " + rec_name) to all_errors
+                if rec_name == "Bytes":
+                    append TypeError(line=stmt.line, message="cannot redefine built-in type: Bytes") to all_errors
                 if has_record(records, rec_name):
                     append TypeError(line=stmt.line, message="duplicate record definition " + rec_name) to all_errors
                 else:

@@ -24,8 +24,16 @@ from memelang.ir.schema import (
     ArgCountExpr,
     AssertStmt,
     AssignStmt,
+    Base64DecodeExpr,
+    Base64EncodeExpr,
     BinaryOpExpr,
     BreakStmt,
+    BytesFromListExpr,
+    BytesFromStringExpr,
+    BytesLengthExpr,
+    BytesOfSizeExpr,
+    BytesSliceExpr,
+    BytesToHexExpr,
     CallExpr,
     CallStmt,
     ChangeDirStmt,
@@ -38,6 +46,7 @@ from memelang.ir.schema import (
     CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
+    EmptyBytesExpr,
     EmptySetExpr,
     EnterRawModeStmt,
     EnvVarExpr,
@@ -100,6 +109,8 @@ from memelang.ir.schema import (
     SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
+    ReadFileBytesExpr,
+    ReadFileBytesChunkExpr,
     ReadInputExpr,
     ReadJsonListExpr,
     ReadJsonRecordExpr,
@@ -121,12 +132,14 @@ from memelang.ir.schema import (
     SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
+    Sha256FileExpr,
     SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
     StrStartsWithExpr,
     StringCharAtExpr,
+    StringFromBytesExpr,
     StringIndexOfExpr,
     StringJoinExpr,
     StringLengthExpr,
@@ -145,6 +158,7 @@ from memelang.ir.schema import (
     VarDeclStmt,
     VarRefExpr,
     WhileStmt,
+    WriteFileBytesStmt,
     WriteFileStmt,
     WriteJsonStmt,
 )
@@ -195,6 +209,7 @@ def _rust_type(meme_type: MemeType | str, records: set[str] | None = None) -> st
         "Float": "f64",
         "Bool": "bool",
         "String": "String",
+        "Bytes": "_MemeBytes",
         "Void": "()",
     }
     if meme_type in mapping:
@@ -223,6 +238,9 @@ class _RustGen(BaseGen):
         self.uses_number_of = False
         self.uses_character_of = False
         self.uses_sha256 = False
+        self.uses_bytes = False
+        self.uses_base64 = False
+        self.uses_sha256_file = False
         self.uses_json_list_opt = False
         self.uses_optional_helpers = False
         self.uses_json_records = False
@@ -270,7 +288,7 @@ class _RustGen(BaseGen):
         if isinstance(expr, VarRefExpr):
             ident = _rust_ident(expr.name)
             t = scope.get(expr.name, "Int")
-            if t == "String" or t.startswith("List<") or t.startswith("Map<") or t.startswith("Set<") or t.startswith("Optional<") or t in self.records:
+            if t == "String" or t == "Bytes" or t.startswith("List<") or t.startswith("Map<") or t.startswith("Set<") or t.startswith("Optional<") or t in self.records:
                 return f"{ident}.clone()"
             return ident
 
@@ -304,13 +322,16 @@ class _RustGen(BaseGen):
 
         if isinstance(expr, ListIndexExpr):
             tgt_t = self.infer_type(expr.target, scope)
+            if tgt_t == "Bytes":
+                self.uses_bytes = True
+                return f"_meme_bytes_get(&({self.gen_expr(expr.target, scope)}), {self.gen_expr(expr.index, scope)})"
             if tgt_t.startswith("Map<"):
                 tgt = self.gen_expr(expr.target, scope)
                 k = self.gen_expr(expr.index, scope)
                 return f"{tgt}.get(&({k})).unwrap().clone()"
             t = self.infer_type(expr, scope)
             base = f"({self.gen_expr(expr.target, scope)})[({self.gen_expr(expr.index, scope)}) as usize]"
-            if t == "String" or t.startswith("List<") or t in self.records or t.startswith("Map<") or t.startswith("Set<") or t.startswith("Optional<"):
+            if t == "String" or t == "Bytes" or t.startswith("List<") or t in self.records or t.startswith("Map<") or t.startswith("Set<") or t.startswith("Optional<"):
                 return f"{base}.clone()"
             return base
 
@@ -485,6 +506,9 @@ class _RustGen(BaseGen):
         if isinstance(expr, Sha256Expr):
             self.uses_sha256 = True
             tgt = self.gen_expr(expr.target, scope)
+            if self.infer_type(expr.target, scope) == "Bytes":
+                self.uses_bytes = True
+                return f"_meme_sha256_bytes(&({tgt}))"
             return f"_meme_sha256(&({tgt}))"
 
         if isinstance(expr, CurrentEpochExpr):
@@ -701,6 +725,70 @@ class _RustGen(BaseGen):
             self.uses_csprng = True
             return "_meme_random_uuid()"
 
+        if isinstance(expr, EmptyBytesExpr):
+            self.uses_bytes = True
+            return "_MemeBytes(std::rc::Rc::new(Vec::new()))"
+
+        if isinstance(expr, BytesOfSizeExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_of_size({self.gen_expr(expr.size, scope)})"
+
+        if isinstance(expr, BytesFromStringExpr):
+            self.uses_bytes = True
+            return f"_MemeBytes(std::rc::Rc::new(({self.gen_expr(expr.target, scope)}).into_bytes()))"
+
+        if isinstance(expr, BytesFromListExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_from_list(&({self.gen_expr(expr.target, scope)}))"
+
+        if isinstance(expr, StringFromBytesExpr):
+            self.uses_bytes = True
+            return f"_meme_string_from_bytes(&({self.gen_expr(expr.target, scope)}))"
+
+        if isinstance(expr, BytesToHexExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_to_hex(&({self.gen_expr(expr.target, scope)}))"
+
+        if isinstance(expr, BytesLengthExpr):
+            self.uses_bytes = True
+            return f"(({self.gen_expr(expr.target, scope)}).0.len() as i64)"
+
+        if isinstance(expr, BytesSliceExpr):
+            self.uses_bytes = True
+            return (
+                f"_meme_bytes_slice(&({self.gen_expr(expr.target, scope)}), "
+                f"{self.gen_expr(expr.start, scope)}, {self.gen_expr(expr.end, scope)})"
+            )
+
+        if isinstance(expr, Sha256FileExpr):
+            self.uses_file_io = True
+            self.uses_sha256 = True
+            self.uses_sha256_file = True
+            return f"_meme_sha256_file(&({self.gen_expr(expr.filepath, scope)}))"
+
+        if isinstance(expr, ReadFileBytesExpr):
+            self.uses_file_io = True
+            self.uses_bytes = True
+            return f"_meme_read_file_bytes(&({self.gen_expr(expr.filepath, scope)}))"
+
+        if isinstance(expr, ReadFileBytesChunkExpr):
+            self.uses_file_io = True
+            self.uses_bytes = True
+            return (
+                f"_meme_read_file_bytes_chunk({self.gen_expr(expr.count, scope)}, "
+                f"&({self.gen_expr(expr.filepath, scope)}), {self.gen_expr(expr.offset, scope)})"
+            )
+
+        if isinstance(expr, Base64EncodeExpr):
+            self.uses_bytes = True
+            self.uses_base64 = True
+            return f"_meme_base64_encode(&({self.gen_expr(expr.target, scope)}))"
+
+        if isinstance(expr, Base64DecodeExpr):
+            self.uses_bytes = True
+            self.uses_base64 = True
+            return f"_meme_base64_decode(&({self.gen_expr(expr.target, scope)}))"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -781,6 +869,9 @@ class _RustGen(BaseGen):
             tgt = _rust_ident(stmt.target)
             idx = self.gen_expr(stmt.index, scope)
             val = self.gen_expr(stmt.value, scope)
+            if scope.get(stmt.target) == "Bytes":
+                self.uses_bytes = True
+                return [f"{pad}_meme_bytes_set(&mut {tgt}, {idx}, {val});"]
             if stmt.nested_index is not None:
                 nidx = self.gen_expr(stmt.nested_index, scope)
                 return [f"{pad}std::rc::Rc::make_mut(&mut std::rc::Rc::make_mut(&mut {tgt})[({idx}) as usize])[({nidx}) as usize] = {val};"]
@@ -1035,6 +1126,13 @@ class _RustGen(BaseGen):
             self.uses_file_io = True
             return [
                 f"{pad}_meme_write_file(&({self.gen_expr(stmt.filepath, scope)}), &({self.gen_expr(stmt.content, scope)}));"
+            ]
+
+        if isinstance(stmt, WriteFileBytesStmt):
+            self.uses_file_io = True
+            self.uses_bytes = True
+            return [
+                f"{pad}_meme_write_file_bytes(&({self.gen_expr(stmt.filepath, scope)}), &({self.gen_expr(stmt.data, scope)}));"
             ]
 
         if isinstance(stmt, WriteJsonStmt):
@@ -1563,6 +1661,10 @@ def generate_rust(ir: ProgramIR) -> str:
         "trait _MemeFmt {",
         "    fn meme_fmt(&self) -> String;",
         "}",
+        "#[derive(Clone, Debug, PartialEq, Eq)]",
+        "struct _MemeBytes(std::rc::Rc<Vec<u8>>);",
+        "impl _MemeFmt for _MemeBytes { fn meme_fmt(&self) -> String { format!(\"Bytes({})\", self.0.len()) } }",
+        "impl _MemeOrd for _MemeBytes { fn meme_cmp(&self, other: &Self) -> std::cmp::Ordering { self.0.cmp(&other.0) } }",
         "impl _MemeFmt for i64 { fn meme_fmt(&self) -> String { format!(\"{}\", self) } }",
         "impl _MemeFmt for f64 {",
         "    fn meme_fmt(&self) -> String {",
@@ -1968,70 +2070,247 @@ def generate_rust(ir: ProgramIR) -> str:
     if gen.uses_sha256:
         preamble.extend(
             [
-                "fn _meme_sha256(s: &str) -> String {",
-                "    let bytes = s.as_bytes();",
-                "    let bit_len = (bytes.len() as u64) * 8;",
-                "    let mut data = Vec::with_capacity(bytes.len() + 72);",
-                "    data.extend_from_slice(bytes);",
-                "    data.push(0x80);",
-                "    while (data.len() % 64) != 56 {",
-                "        data.push(0);",
-                "    }",
-                "    data.extend_from_slice(&bit_len.to_be_bytes());",
-                "    let mut primes = Vec::new();",
-                "    let mut cand = 2u64;",
-                "    while primes.len() < 64 {",
-                "        let mut is_p = true;",
-                "        for &p in &primes {",
-                "            if cand % p == 0 { is_p = false; break; }",
-                "            if p * p > cand { break; }",
+                "struct _MemeSha256Ctx {",
+                "    h: [u32; 8],",
+                "    k: [u32; 64],",
+                "    buf: [u8; 64],",
+                "    buf_len: usize,",
+                "    bit_len: u64,",
+                "}",
+                "impl _MemeSha256Ctx {",
+                "    fn new() -> Self {",
+                "        let mut primes = Vec::new();",
+                "        let mut cand = 2u64;",
+                "        while primes.len() < 64 {",
+                "            let mut is_p = true;",
+                "            for &p in &primes {",
+                "                if cand % p == 0 { is_p = false; break; }",
+                "                if p * p > cand { break; }",
+                "            }",
+                "            if is_p { primes.push(cand); }",
+                "            cand += 1;",
                 "        }",
-                "        if is_p { primes.push(cand); }",
-                "        cand += 1;",
+                "        let mut h = [0u32; 8];",
+                "        for i in 0..8 {",
+                "            let f = (primes[i] as f64).sqrt();",
+                "            h[i] = ((f - f.floor()) * 4294967296.0) as u32;",
+                "        }",
+                "        let mut k = [0u32; 64];",
+                "        for i in 0..64 {",
+                "            let f = (primes[i] as f64).cbrt();",
+                "            k[i] = ((f - f.floor()) * 4294967296.0) as u32;",
+                "        }",
+                "        Self { h, k, buf: [0u8; 64], buf_len: 0, bit_len: 0 }",
                 "    }",
-                "    let mut h = [0u32; 8];",
-                "    for i in 0..8 {",
-                "        let f = (primes[i] as f64).sqrt();",
-                "        h[i] = ((f - f.floor()) * 4294967296.0) as u32;",
-                "    }",
-                "    let mut k = [0u32; 64];",
-                "    for i in 0..64 {",
-                "        let f = (primes[i] as f64).cbrt();",
-                "        k[i] = ((f - f.floor()) * 4294967296.0) as u32;",
-                "    }",
-                "    let mut w = [0u32; 64];",
-                "    for chunk in data.chunks_exact(64) {",
+                "    fn compress(&mut self, block: &[u8]) {",
+                "        let mut w = [0u32; 64];",
                 "        for i in 0..16 {",
-                "            w[i] = u32::from_be_bytes([chunk[4*i], chunk[4*i+1], chunk[4*i+2], chunk[4*i+3]]);",
+                "            w[i] = u32::from_be_bytes([block[4*i], block[4*i+1], block[4*i+2], block[4*i+3]]);",
                 "        }",
                 "        for i in 16..64 {",
                 "            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);",
                 "            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);",
                 "            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);",
                 "        }",
-                "        let mut a = h[0]; let mut b = h[1]; let mut c = h[2]; let mut d = h[3];",
-                "        let mut e = h[4]; let mut f = h[5]; let mut g = h[6]; let mut hh = h[7];",
+                "        let mut a = self.h[0]; let mut b = self.h[1]; let mut c = self.h[2]; let mut d = self.h[3];",
+                "        let mut e = self.h[4]; let mut f = self.h[5]; let mut g = self.h[6]; let mut hh = self.h[7];",
                 "        for i in 0..64 {",
                 "            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);",
                 "            let ch = (e & f) ^ ((!e) & g);",
-                "            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(k[i]).wrapping_add(w[i]);",
+                "            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(self.k[i]).wrapping_add(w[i]);",
                 "            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);",
                 "            let maj = (a & b) ^ (a & c) ^ (b & c);",
                 "            let t2 = s0.wrapping_add(maj);",
                 "            hh = g; g = f; f = e; e = d.wrapping_add(t1);",
                 "            d = c; c = b; b = a; a = t1.wrapping_add(t2);",
                 "        }",
-                "        h[0] = h[0].wrapping_add(a); h[1] = h[1].wrapping_add(b);",
-                "        h[2] = h[2].wrapping_add(c); h[3] = h[3].wrapping_add(d);",
-                "        h[4] = h[4].wrapping_add(e); h[5] = h[5].wrapping_add(f);",
-                "        h[6] = h[6].wrapping_add(g); h[7] = h[7].wrapping_add(hh);",
+                "        self.h[0] = self.h[0].wrapping_add(a); self.h[1] = self.h[1].wrapping_add(b);",
+                "        self.h[2] = self.h[2].wrapping_add(c); self.h[3] = self.h[3].wrapping_add(d);",
+                "        self.h[4] = self.h[4].wrapping_add(e); self.h[5] = self.h[5].wrapping_add(f);",
+                "        self.h[6] = self.h[6].wrapping_add(g); self.h[7] = self.h[7].wrapping_add(hh);",
                 "    }",
-                "    let mut res = String::with_capacity(64);",
-                "    for val in h {",
-                "        use std::fmt::Write;",
-                "        write!(&mut res, \"{:08x}\", val).unwrap();",
+                "    fn update(&mut self, data: &[u8]) {",
+                "        self.bit_len = self.bit_len.wrapping_add((data.len() as u64).wrapping_mul(8));",
+                "        let mut pos = 0usize;",
+                "        while pos < data.len() {",
+                "            let take = std::cmp::min(64 - self.buf_len, data.len() - pos);",
+                "            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[pos..pos + take]);",
+                "            self.buf_len += take;",
+                "            pos += take;",
+                "            if self.buf_len == 64 {",
+                "                let block = self.buf;",
+                "                self.compress(&block);",
+                "                self.buf_len = 0;",
+                "            }",
+                "        }",
                 "    }",
-                "    res",
+                "    fn finalize(mut self) -> String {",
+                "        let bl = self.bit_len;",
+                "        self.buf[self.buf_len] = 0x80;",
+                "        self.buf_len += 1;",
+                "        if self.buf_len > 56 {",
+                "            for i in self.buf_len..64 { self.buf[i] = 0; }",
+                "            let block = self.buf;",
+                "            self.compress(&block);",
+                "            self.buf_len = 0;",
+                "        }",
+                "        for i in self.buf_len..56 { self.buf[i] = 0; }",
+                "        self.buf[56..64].copy_from_slice(&bl.to_be_bytes());",
+                "        let block = self.buf;",
+                "        self.compress(&block);",
+                "        let mut res = String::with_capacity(64);",
+                "        for val in self.h {",
+                "            use std::fmt::Write;",
+                "            write!(&mut res, \"{:08x}\", val).unwrap();",
+                "        }",
+                "        res",
+                "    }",
+                "}",
+                "fn _meme_sha256(s: &str) -> String {",
+                "    let mut ctx = _MemeSha256Ctx::new();",
+                "    ctx.update(s.as_bytes());",
+                "    ctx.finalize()",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_sha256 and gen.uses_bytes:
+        preamble.extend(
+            [
+                "fn _meme_sha256_bytes(b: &_MemeBytes) -> String {",
+                "    let mut ctx = _MemeSha256Ctx::new();",
+                "    ctx.update(&b.0);",
+                "    ctx.finalize()",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_bytes:
+        preamble.extend(
+            [
+                "fn _meme_bytes_of_size(n: i64) -> _MemeBytes {",
+                "    if n < 0 || n > 268435456 {",
+                "        eprintln!(\"Error: bytes size out of range (0..268435456)\");",
+                "        std::process::exit(1);",
+                "    }",
+                "    _MemeBytes(std::rc::Rc::new(vec![0u8; n as usize]))",
+                "}",
+                "fn _meme_bytes_from_list(xs: &std::rc::Rc<Vec<i64>>) -> _MemeBytes {",
+                "    let mut out = Vec::with_capacity(xs.len());",
+                "    for &v in xs.iter() {",
+                "        if v < 0 || v > 255 {",
+                "            eprintln!(\"Error: byte value out of range (0..255)\");",
+                "            std::process::exit(1);",
+                "        }",
+                "        out.push(v as u8);",
+                "    }",
+                "    _MemeBytes(std::rc::Rc::new(out))",
+                "}",
+                "fn _meme_bytes_get(b: &_MemeBytes, idx: i64) -> i64 {",
+                "    if idx < 0 || (idx as usize) >= b.0.len() {",
+                "        eprintln!(\"Error: bytes index out of range\");",
+                "        std::process::exit(1);",
+                "    }",
+                "    b.0[idx as usize] as i64",
+                "}",
+                "fn _meme_bytes_set(b: &mut _MemeBytes, idx: i64, val: i64) {",
+                "    if idx < 0 || (idx as usize) >= b.0.len() {",
+                "        eprintln!(\"Error: bytes index out of range\");",
+                "        std::process::exit(1);",
+                "    }",
+                "    if val < 0 || val > 255 {",
+                "        eprintln!(\"Error: byte value out of range (0..255)\");",
+                "        std::process::exit(1);",
+                "    }",
+                "    std::rc::Rc::make_mut(&mut b.0)[idx as usize] = val as u8;",
+                "}",
+                "fn _meme_bytes_slice(b: &_MemeBytes, start: i64, end: i64) -> _MemeBytes {",
+                "    let n = b.0.len() as i64;",
+                "    let s = start.clamp(0, n) as usize;",
+                "    let e = end.clamp(0, n) as usize;",
+                "    if e <= s { return _MemeBytes(std::rc::Rc::new(Vec::new())); }",
+                "    _MemeBytes(std::rc::Rc::new(b.0[s..e].to_vec()))",
+                "}",
+                "fn _meme_bytes_to_hex(b: &_MemeBytes) -> String {",
+                "    const HEX: &[u8; 16] = b\"0123456789abcdef\";",
+                "    let mut out = String::with_capacity(b.0.len() * 2);",
+                "    for &byte in b.0.iter() {",
+                "        out.push(HEX[(byte >> 4) as usize] as char);",
+                "        out.push(HEX[(byte & 0x0F) as usize] as char);",
+                "    }",
+                "    out",
+                "}",
+                "fn _meme_string_from_bytes(b: &_MemeBytes) -> Option<String> {",
+                "    if b.0.contains(&0u8) { return None; }",
+                "    std::str::from_utf8(&b.0).ok().map(|s| s.to_string())",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_base64:
+        preamble.extend(
+            [
+                "fn _meme_base64_encode(b: &_MemeBytes) -> String {",
+                "    const T: &[u8; 64] = b\"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/\";",
+                "    let d = &b.0;",
+                "    let mut out = String::with_capacity((d.len() + 2) / 3 * 4);",
+                "    let mut i = 0usize;",
+                "    while i < d.len() {",
+                "        let a = d[i] as u32;",
+                "        let b1 = if i + 1 < d.len() { d[i + 1] as u32 } else { 0 };",
+                "        let c1 = if i + 2 < d.len() { d[i + 2] as u32 } else { 0 };",
+                "        let tri = (a << 16) | (b1 << 8) | c1;",
+                "        out.push(T[((tri >> 18) & 63) as usize] as char);",
+                "        out.push(T[((tri >> 12) & 63) as usize] as char);",
+                "        out.push(if i + 1 < d.len() { T[((tri >> 6) & 63) as usize] as char } else { '=' });",
+                "        out.push(if i + 2 < d.len() { T[(tri & 63) as usize] as char } else { '=' });",
+                "        i += 3;",
+                "    }",
+                "    out",
+                "}",
+                "fn _meme_b64_val(c: u8) -> i32 {",
+                "    match c {",
+                "        b'A'..=b'Z' => (c - b'A') as i32,",
+                "        b'a'..=b'z' => (c - b'a') as i32 + 26,",
+                "        b'0'..=b'9' => (c - b'0') as i32 + 52,",
+                "        b'+' => 62,",
+                "        b'/' => 63,",
+                "        _ => -1,",
+                "    }",
+                "}",
+                "fn _meme_base64_decode(s: &str) -> Option<_MemeBytes> {",
+                "    let raw = s.as_bytes();",
+                "    if raw.is_empty() { return Some(_MemeBytes(std::rc::Rc::new(Vec::new()))); }",
+                "    if raw.len() % 4 != 0 { return None; }",
+                "    let mut out = Vec::with_capacity(raw.len() / 4 * 3);",
+                "    let mut i = 0usize;",
+                "    while i < raw.len() {",
+                "        let c0 = raw[i]; let c1 = raw[i + 1]; let c2 = raw[i + 2]; let c3 = raw[i + 3];",
+                "        let v0 = _meme_b64_val(c0); let v1 = _meme_b64_val(c1);",
+                "        if v0 < 0 || v1 < 0 { return None; }",
+                "        if c2 == b'=' {",
+                "            if c3 != b'=' || i + 4 != raw.len() { return None; }",
+                "            if (v1 & 0x0F) != 0 { return None; }",
+                "            out.push(((v0 << 2) | (v1 >> 4)) as u8);",
+                "        } else if c3 == b'=' {",
+                "            if i + 4 != raw.len() { return None; }",
+                "            let v2 = _meme_b64_val(c2);",
+                "            if v2 < 0 || (v2 & 0x03) != 0 { return None; }",
+                "            out.push(((v0 << 2) | (v1 >> 4)) as u8);",
+                "            out.push((((v1 & 0x0F) << 4) | (v2 >> 2)) as u8);",
+                "        } else {",
+                "            let v2 = _meme_b64_val(c2); let v3 = _meme_b64_val(c3);",
+                "            if v2 < 0 || v3 < 0 { return None; }",
+                "            out.push(((v0 << 2) | (v1 >> 4)) as u8);",
+                "            out.push((((v1 & 0x0F) << 4) | (v2 >> 2)) as u8);",
+                "            out.push((((v2 & 0x03) << 6) | v3) as u8);",
+                "        }",
+                "        i += 4;",
+                "    }",
+                "    Some(_MemeBytes(std::rc::Rc::new(out)))",
                 "}",
                 "",
             ]
@@ -2223,6 +2502,29 @@ def generate_rust(ir: ProgramIR) -> str:
 
     if gen.uses_json_records or gen.uses_json_list_opt:
         preamble.extend(_RUST_JSON_PARSER_HELPERS)
+
+    if gen.uses_sha256_file:
+        preamble.extend(
+            [
+                "fn _meme_sha256_file(path: &str) -> Option<String> {",
+                "    use std::io::Read;",
+                "    let p = path.trim();",
+                "    let mut f = _meme_open_readonly_nofollow(p)?;",
+                "    let mut ctx = _MemeSha256Ctx::new();",
+                "    let mut buf = [0u8; 65536];",
+                "    loop {",
+                "        match f.read(&mut buf) {",
+                "            Ok(0) => break,",
+                "            Ok(n) => ctx.update(&buf[..n]),",
+                "            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,",
+                "            Err(_) => return None,",
+                "        }",
+                "    }",
+                "    Some(ctx.finalize())",
+                "}",
+                "",
+            ]
+        )
 
     if gen.uses_file_io:
         preamble.extend(
@@ -2538,6 +2840,104 @@ def generate_rust(ir: ProgramIR) -> str:
                 "            println!(\"Error renaming file: {}\", path);",
                 "            std::process::exit(1);",
                 "        }",
+                "    }",
+                "}",
+                "",
+                "fn _meme_open_readonly_nofollow(p: &str) -> Option<std::fs::File> {",
+                "    if p.is_empty() || p.ends_with('/') || p.as_bytes().contains(&0) || _meme_has_symlink_ancestor(p) {",
+                "        return None;",
+                "    }",
+                "    let meta = std::fs::symlink_metadata(p).ok()?;",
+                "    if meta.file_type().is_symlink() || !meta.file_type().is_file() {",
+                "        return None;",
+                "    }",
+                "    #[cfg(unix)]",
+                "    let f = {",
+                "        use std::os::unix::fs::OpenOptionsExt;",
+                "        #[cfg(any(target_os = \"macos\", target_os = \"freebsd\", target_os = \"openbsd\", target_os = \"netbsd\", target_os = \"dragonfly\"))]",
+                "        const MEME_O_OPEN_FLAGS: i32 = 0x0100 | 0x0004;",
+                "        #[cfg(all(target_os = \"linux\", any(target_arch = \"x86_64\", target_arch = \"x86\")))]",
+                "        const MEME_O_OPEN_FLAGS: i32 = 0o400000 | 0o4000;",
+                "        #[cfg(all(target_os = \"linux\", target_arch = \"aarch64\"))]",
+                "        const MEME_O_OPEN_FLAGS: i32 = 0o100000 | 0o4000;",
+                "        #[cfg(not(any(all(target_os = \"linux\", any(target_arch = \"x86_64\", target_arch = \"x86\", target_arch = \"aarch64\")), target_os = \"macos\", target_os = \"freebsd\", target_os = \"openbsd\", target_os = \"netbsd\", target_os = \"dragonfly\")))]",
+                "        const MEME_O_OPEN_FLAGS: i32 = 0;",
+                "        std::fs::OpenOptions::new().read(true).custom_flags(MEME_O_OPEN_FLAGS).open(p).ok()?",
+                "    };",
+                "    #[cfg(not(unix))]",
+                "    let f = std::fs::File::open(p).ok()?;",
+                "    if !f.metadata().ok()?.file_type().is_file() {",
+                "        return None;",
+                "    }",
+                "    Some(f)",
+                "}",
+                "",
+                "fn _meme_read_file_bytes(path: &str) -> Option<_MemeBytes> {",
+                "    use std::io::Read;",
+                "    let p = path.trim();",
+                "    let mut f = _meme_open_readonly_nofollow(p)?;",
+                "    let sz = f.metadata().ok()?.len();",
+                "    if sz > 268435456 { return None; }",
+                "    let mut out = Vec::with_capacity(sz as usize);",
+                "    let mut buf = [0u8; 65536];",
+                "    loop {",
+                "        match f.read(&mut buf) {",
+                "            Ok(0) => break,",
+                "            Ok(n) => {",
+                "                if (out.len() as u64) + (n as u64) > 268435456 { return None; }",
+                "                out.extend_from_slice(&buf[..n]);",
+                "            }",
+                "            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,",
+                "            Err(_) => return None,",
+                "        }",
+                "    }",
+                "    Some(_MemeBytes(std::rc::Rc::new(out)))",
+                "}",
+                "",
+                "fn _meme_read_file_bytes_chunk(count: i64, path: &str, offset: i64) -> Option<_MemeBytes> {",
+                "    use std::io::{Read, Seek, SeekFrom};",
+                "    if count < 0 || count > 268435456 || offset < 0 { return None; }",
+                "    let p = path.trim();",
+                "    let mut f = _meme_open_readonly_nofollow(p)?;",
+                "    let sz = f.metadata().ok()?.len();",
+                "    if count == 0 || (offset as u64) >= sz {",
+                "        return Some(_MemeBytes(std::rc::Rc::new(Vec::new())));",
+                "    }",
+                "    f.seek(SeekFrom::Start(offset as u64)).ok()?;",
+                "    let want = std::cmp::min(count as u64, sz - (offset as u64)) as usize;",
+                "    let mut out = Vec::with_capacity(want);",
+                "    let mut buf = [0u8; 65536];",
+                "    while out.len() < want {",
+                "        let need = std::cmp::min(buf.len(), want - out.len());",
+                "        match f.read(&mut buf[..need]) {",
+                "            Ok(0) => break,",
+                "            Ok(n) => out.extend_from_slice(&buf[..n]),",
+                "            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,",
+                "            Err(_) => return None,",
+                "        }",
+                "    }",
+                "    Some(_MemeBytes(std::rc::Rc::new(out)))",
+                "}",
+                "",
+                "fn _meme_write_file_bytes(path: &str, data: &_MemeBytes) {",
+                "    use std::io::Write;",
+                "    let p = path.trim();",
+                "    let (tmp_path, mut f) = match _meme_open_temp_atomic(p) {",
+                "        Some(pair) => pair,",
+                "        None => {",
+                "            println!(\"Error writing file: {}\", path);",
+                "            std::process::exit(1);",
+                "        }",
+                "    };",
+                "    if f.write_all(&data.0).is_err() {",
+                "        let _ = std::fs::remove_file(&tmp_path);",
+                "        println!(\"Error writing file: {}\", path);",
+                "        std::process::exit(1);",
+                "    }",
+                "    drop(f);",
+                "    if !_meme_finish_temp_replace(p, &tmp_path) {",
+                "        println!(\"Error writing file: {}\", path);",
+                "        std::process::exit(1);",
                 "    }",
                 "}",
                 "",

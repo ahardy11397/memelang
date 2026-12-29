@@ -26,8 +26,16 @@ from memelang.ir.schema import (
     ArgCountExpr,
     AssertStmt,
     AssignStmt,
+    Base64DecodeExpr,
+    Base64EncodeExpr,
     BinaryOpExpr,
     BreakStmt,
+    BytesFromListExpr,
+    BytesFromStringExpr,
+    BytesLengthExpr,
+    BytesOfSizeExpr,
+    BytesSliceExpr,
+    BytesToHexExpr,
     CallExpr,
     CallStmt,
     ChangeDirStmt,
@@ -40,6 +48,7 @@ from memelang.ir.schema import (
     CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
+    EmptyBytesExpr,
     EmptySetExpr,
     EnterRawModeStmt,
     EnvVarExpr,
@@ -102,6 +111,8 @@ from memelang.ir.schema import (
     SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
+    ReadFileBytesExpr,
+    ReadFileBytesChunkExpr,
     ReadInputExpr,
     ReadJsonListExpr,
     ReadJsonRecordExpr,
@@ -123,12 +134,14 @@ from memelang.ir.schema import (
     SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
+    Sha256FileExpr,
     SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
     StrStartsWithExpr,
     StringCharAtExpr,
+    StringFromBytesExpr,
     StringIndexOfExpr,
     StringJoinExpr,
     StringLengthExpr,
@@ -147,6 +160,7 @@ from memelang.ir.schema import (
     VarDeclStmt,
     VarRefExpr,
     WhileStmt,
+    WriteFileBytesStmt,
     WriteFileStmt,
     WriteJsonStmt,
 )
@@ -181,6 +195,7 @@ def _go_type(meme_type: str) -> str:
         "Float": "float64",
         "Bool": "bool",
         "String": "string",
+        "Bytes": "[]byte",
         "Void": "",
     }
     if meme_type in mapping:
@@ -248,6 +263,11 @@ class _GoGen(BaseGen):
         self.uses_read_key = False
         self.uses_sleep_ms = False
         self.uses_math_helpers = False
+        self.uses_bytes_helpers = False
+        self.uses_string_from_bytes = False
+        self.uses_base64 = False
+        self.uses_sha256_file = False
+        self.uses_io = False
         self.has_raw_mode = False
 
         self.uses_meme_fmt = False
@@ -282,6 +302,16 @@ class _GoGen(BaseGen):
     def exit_fn(self) -> str:
         return "_meme_exit" if self.has_raw_mode else "os.Exit"
 
+    def _copy_bytes_expr(
+        self, expr: IRExpr, scope: dict[str, MemeType], expected_type: str | None = None
+    ) -> str:
+        code = self.gen_expr(expr, scope)
+        if (expected_type == "Bytes" or self.infer_type(expr, scope) == "Bytes") and not isinstance(
+            expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)
+        ):
+            return f"append([]byte(nil), {code}...)"
+        return code
+
     def gen_expr(self, expr: IRExpr, scope: dict[str, MemeType]) -> str:
         if isinstance(expr, LiteralExpr):
             if expr.data_type == "Bool":
@@ -300,7 +330,7 @@ class _GoGen(BaseGen):
             el_go = _go_type(expr.element_type)
             if not expr.elements:
                 return f"[]{el_go}{{}}"
-            inner = ", ".join(self.gen_expr(e, scope) for e in expr.elements)
+            inner = ", ".join(self._copy_bytes_expr(e, scope, expr.element_type) for e in expr.elements)
             return f"[]{el_go}{{{inner}}}"
 
         if isinstance(expr, VarRefExpr):
@@ -341,6 +371,11 @@ class _GoGen(BaseGen):
                 return f"_meme_math.Mod({left}, {right})"
             if expr.op in ("==", "!="):
                 right_t = self.infer_type(expr.right, scope)
+                if left_t == "Bytes" and right_t == "Bytes":
+                    self.uses_bytes = True
+                    if expr.op == "==":
+                        return f"bytes.Equal({left}, {right})"
+                    return f"(!bytes.Equal({left}, {right}))"
                 has_none = isinstance(expr.left, OptionalNoneExpr) or isinstance(expr.right, OptionalNoneExpr)
                 if (
                     left_t.startswith("List<")
@@ -363,10 +398,15 @@ class _GoGen(BaseGen):
         if isinstance(expr, ListIndexExpr):
             tgt = self.gen_expr(expr.target, scope)
             idx = self.gen_expr(expr.index, scope)
+            if self.infer_type(expr.target, scope) == "Bytes":
+                self.uses_bytes_helpers = True
+                self.uses_fmt = True
+                self.uses_os = True
+                return f"_meme_bytes_get({tgt}, {idx})"
             return f"{tgt}[{idx}]"
 
         if isinstance(expr, CallExpr):
-            args = ", ".join(self.gen_expr(a, scope) for a in expr.args)
+            args = ", ".join(self._copy_bytes_expr(a, scope) for a in expr.args)
             return f"{_go_ident(expr.func_name)}({args})"
 
         if isinstance(expr, ReadInputExpr):
@@ -557,6 +597,9 @@ class _GoGen(BaseGen):
         if isinstance(expr, Sha256Expr):
             self.uses_sha256 = True
             tgt = self.gen_expr(expr.target, scope)
+            if self.infer_type(expr.target, scope) == "Bytes":
+                self.uses_bytes_helpers = True
+                return f"_meme_sha256_bytes({tgt})"
             return f"_meme_sha256({tgt})"
 
         if isinstance(expr, CurrentEpochExpr):
@@ -645,8 +688,10 @@ class _GoGen(BaseGen):
             return f"_meme_arg_at({self.gen_expr(expr.index, scope)})"
 
         if isinstance(expr, RecordLiteralExpr):
+            r_schema = self.records.get(expr.record_name, {})
             fields = ", ".join(
-                f"{_go_ident(f.name)}: {self.gen_expr(f.value, scope)}" for f in expr.fields
+                f"{_go_ident(f.name)}: {self._copy_bytes_expr(f.value, scope, r_schema.get(f.name))}"
+                for f in expr.fields
             )
             return f"{_go_ident(expr.record_name)}{{{fields}}}"
 
@@ -659,7 +704,7 @@ class _GoGen(BaseGen):
             if not expr.entries:
                 return f"make(map[{k_go}]{v_go})"
             inits = ", ".join(
-                f"{self.gen_expr(e.key, scope)}: {self.gen_expr(e.value, scope)}"
+                f"{self.gen_expr(e.key, scope)}: {self._copy_bytes_expr(e.value, scope, expr.value_type)}"
                 for e in expr.entries
             )
             return f"map[{k_go}]{v_go}{{{inits}}}"
@@ -684,7 +729,7 @@ class _GoGen(BaseGen):
 
         if isinstance(expr, OptionalWrapExpr):
             self.uses_optional_helpers = True
-            return f"_meme_some({self.gen_expr(expr.value, scope)})"
+            return f"_meme_some({self._copy_bytes_expr(expr.value, scope)})"
 
         if isinstance(expr, OptionalIsNothingExpr):
             tgt = self.gen_expr(expr.target, scope)
@@ -775,6 +820,84 @@ class _GoGen(BaseGen):
             self.uses_csprng_helpers = True
             return "_meme_random_uuid()"
 
+        if isinstance(expr, EmptyBytesExpr):
+            return "[]byte{}"
+
+        if isinstance(expr, BytesOfSizeExpr):
+            self.uses_bytes_helpers = True
+            self.uses_fmt = True
+            self.uses_os = True
+            return f"_meme_bytes_of_size({self.gen_expr(expr.size, scope)})"
+
+        if isinstance(expr, BytesFromStringExpr):
+            return f"[]byte({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, BytesFromListExpr):
+            self.uses_bytes_helpers = True
+            self.uses_fmt = True
+            self.uses_os = True
+            return f"_meme_bytes_from_list({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, StringFromBytesExpr):
+            self.uses_string_from_bytes = True
+            self.uses_bytes = True
+            self.uses_utf8 = True
+            return f"_meme_string_from_bytes({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, BytesToHexExpr):
+            self.uses_encoding_hex = True
+            return f"hex.EncodeToString({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, BytesLengthExpr):
+            return f"int64(len({self.gen_expr(expr.target, scope)}))"
+
+        if isinstance(expr, BytesSliceExpr):
+            self.uses_bytes_helpers = True
+            return (
+                f"_meme_bytes_slice({self.gen_expr(expr.target, scope)}, "
+                f"{self.gen_expr(expr.start, scope)}, {self.gen_expr(expr.end, scope)})"
+            )
+
+        if isinstance(expr, Sha256FileExpr):
+            self.uses_file_io = True
+            self.uses_sha256 = True
+            self.uses_sha256_file = True
+            self.uses_io = True
+            self.uses_strings = True
+            self.uses_os = True
+            self.uses_syscall = True
+            return f"_meme_sha256_file({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, ReadFileBytesExpr):
+            self.uses_file_io = True
+            self.uses_bytes_helpers = True
+            self.uses_io = True
+            self.uses_strings = True
+            self.uses_os = True
+            self.uses_syscall = True
+            return f"_meme_read_file_bytes({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, ReadFileBytesChunkExpr):
+            self.uses_file_io = True
+            self.uses_bytes_helpers = True
+            self.uses_io = True
+            self.uses_strings = True
+            self.uses_os = True
+            self.uses_syscall = True
+            return (
+                f"_meme_read_file_bytes_chunk({self.gen_expr(expr.count, scope)}, "
+                f"{self.gen_expr(expr.filepath, scope)}, {self.gen_expr(expr.offset, scope)})"
+            )
+
+        if isinstance(expr, Base64EncodeExpr):
+            self.uses_base64 = True
+            return f"base64.StdEncoding.EncodeToString({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, Base64DecodeExpr):
+            self.uses_base64 = True
+            self.uses_strings = True
+            return f"_meme_base64_decode({self.gen_expr(expr.target, scope)})"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -793,6 +916,8 @@ class _GoGen(BaseGen):
             if isinstance(stmt.value, VarRefExpr) and stmt.var_type.startswith("List<"):
                 go_t = _go_type(stmt.var_type)
                 val_code = f"append({go_t}{{}}, {val_code}...)"
+            elif stmt.var_type == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+                val_code = f"append([]byte(nil), {val_code}...)"
             scope[stmt.name] = stmt.var_type
             ident = _go_ident(stmt.name)
             go_t = _go_type(stmt.var_type)
@@ -807,6 +932,8 @@ class _GoGen(BaseGen):
             if isinstance(stmt.value, VarRefExpr) and tgt_t.startswith("List<"):
                 go_t = _go_type(tgt_t)
                 val_code = f"append({go_t}{{}}, {val_code}...)"
+            elif tgt_t == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+                val_code = f"append([]byte(nil), {val_code}...)"
             return [f"{pad}{_go_ident(stmt.name)} = {val_code}"]
 
         if isinstance(stmt, CompoundAssignStmt):
@@ -868,20 +995,32 @@ class _GoGen(BaseGen):
 
         if isinstance(stmt, ListAppendStmt):
             tgt = _go_ident(stmt.target)
-            val = self.gen_expr(stmt.value, scope)
+            tgt_t = scope.get(stmt.target, "")
+            el_t = tgt_t[5:-1] if tgt_t.startswith("List<") else None
+            val = self._copy_bytes_expr(stmt.value, scope, el_t)
             return [f"{pad}{tgt} = append({tgt}, {val})"]
 
         if isinstance(stmt, ListInsertStmt):
             self.uses_slices = True
             tgt = _go_ident(stmt.target)
             idx = self.gen_expr(stmt.index, scope)
-            val = self.gen_expr(stmt.value, scope)
+            tgt_t = scope.get(stmt.target, "")
+            el_t = tgt_t[5:-1] if tgt_t.startswith("List<") else None
+            val = self._copy_bytes_expr(stmt.value, scope, el_t)
             return [f"{pad}{tgt} = slices.Insert({tgt}, int({idx}), {val})"]
 
         if isinstance(stmt, ListSetIndexStmt):
             tgt = _go_ident(stmt.target)
             idx = self.gen_expr(stmt.index, scope)
-            val = self.gen_expr(stmt.value, scope)
+            tgt_t = scope.get(stmt.target, "")
+            if tgt_t == "Bytes":
+                val = self.gen_expr(stmt.value, scope)
+                self.uses_bytes_helpers = True
+                self.uses_fmt = True
+                self.uses_os = True
+                return [f"{pad}_meme_bytes_set({tgt}, {idx}, {val})"]
+            el_t = tgt_t[5:-1] if tgt_t.startswith("List<") else None
+            val = self._copy_bytes_expr(stmt.value, scope, el_t)
             if stmt.nested_index is not None:
                 nidx = self.gen_expr(stmt.nested_index, scope)
                 return [f"{pad}{tgt}[{idx}][{nidx}] = {val}"]
@@ -1174,13 +1313,17 @@ class _GoGen(BaseGen):
             return []
 
         if isinstance(stmt, RecordSetFieldStmt):
+            r_type = scope.get(stmt.target, "")
+            f_type = self.records.get(r_type, {}).get(stmt.field_name)
             return [
-                f"{pad}{_go_ident(stmt.target)}.{_go_ident(stmt.field_name)} = {self.gen_expr(stmt.value, scope)}"
+                f"{pad}{_go_ident(stmt.target)}.{_go_ident(stmt.field_name)} = {self._copy_bytes_expr(stmt.value, scope, f_type)}"
             ]
 
         if isinstance(stmt, MapSetStmt):
+            tgt_t = scope.get(stmt.target, "")
+            v_t = tgt_t.split(",", 1)[1].strip()[:-1] if tgt_t.startswith("Map<") and "," in tgt_t else None
             return [
-                f"{pad}{_go_ident(stmt.target)}[{self.gen_expr(stmt.key, scope)}] = {self.gen_expr(stmt.value, scope)}"
+                f"{pad}{_go_ident(stmt.target)}[{self.gen_expr(stmt.key, scope)}] = {self._copy_bytes_expr(stmt.value, scope, v_t)}"
             ]
 
         if isinstance(stmt, SetAddStmt):
@@ -1199,6 +1342,17 @@ class _GoGen(BaseGen):
             self.uses_file_io = True
             return [
                 f"{pad}_meme_write_file({self.gen_expr(stmt.filepath, scope)}, {self.gen_expr(stmt.content, scope)})"
+            ]
+
+        if isinstance(stmt, WriteFileBytesStmt):
+            self.uses_file_io = True
+            self.uses_bytes_helpers = True
+            self.uses_fmt = True
+            self.uses_os = True
+            self.uses_strings = True
+            self.uses_syscall = True
+            return [
+                f"{pad}_meme_write_file_bytes({self.gen_expr(stmt.filepath, scope)}, {self.gen_expr(stmt.data, scope)})"
             ]
 
         if isinstance(stmt, WriteJsonStmt):
@@ -1271,7 +1425,7 @@ class _GoGen(BaseGen):
             return []
 
         if isinstance(stmt, CallStmt):
-            args = ", ".join(self.gen_expr(a, scope) for a in stmt.args)
+            args = ", ".join(self._copy_bytes_expr(a, scope) for a in stmt.args)
             return [f"{pad}{_go_ident(stmt.func_name)}({args})"]
 
         raise TypeError(f"Unsupported statement inside block: {type(stmt)!r}")
@@ -1294,6 +1448,8 @@ class _GoGen(BaseGen):
             elif p.param_type.startswith("Map<"):
                 self.uses_map_copy = True
                 lines.append(f"    {p_id} = _meme_copy_map({p_id})")
+            elif p.param_type == "Bytes":
+                lines.append(f"    {p_id} = append([]byte(nil), {p_id}...)")
         for ch in fn.body:
             lines.extend(self.gen_stmt(ch, fn_scope, indent=1))
         if fn.return_type != "Void" and not (fn.body and isinstance(fn.body[-1], ReturnStmt)):
@@ -1717,6 +1873,8 @@ def generate_go(ir: ProgramIR) -> str:
                 "        return strconv.FormatFloat(v, 'g', -1, 64)",
                 "    case string:",
                 "        return v",
+                "    case []byte:",
+                '        return "Bytes(" + strconv.Itoa(len(v)) + ")"',
                 "    case interface{ memeFmt() string }:",
                 "        return v.memeFmt()",
                 "    }",
@@ -2991,7 +3149,219 @@ def generate_go(ir: ProgramIR) -> str:
             [
                 "func _meme_sha256(s string) string {",
                 "    h := sha256.Sum256([]byte(s))",
-                "    return fmt.Sprintf(\"%x\", h)",
+                '    return fmt.Sprintf("%x", h)',
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_sha256 and gen.uses_bytes_helpers:
+        helpers.extend(
+            [
+                "func _meme_sha256_bytes(b []byte) string {",
+                "    h := sha256.Sum256(b)",
+                '    return fmt.Sprintf("%x", h)',
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_base64:
+        gen.uses_strings = True
+        helpers.extend(
+            [
+                "func _meme_base64_decode(s string) *[]byte {",
+                '    if s == "" {',
+                "        e := []byte{}",
+                "        return &e",
+                "    }",
+                "    if len(s)%4 != 0 || strings.ContainsAny(s, \"\\r\\n\") {",
+                "        return nil",
+                "    }",
+                "    dec, err := base64.StdEncoding.Strict().DecodeString(s)",
+                "    if err != nil {",
+                "        return nil",
+                "    }",
+                "    return &dec",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_sha256_file or (gen.uses_bytes_helpers and gen.uses_file_io):
+        gen.uses_os = True
+        gen.uses_strings = True
+        gen.uses_syscall = True
+        helpers.extend(
+            [
+                "func _meme_open_readonly_nofollow(path string) (*os.File, os.FileInfo, bool) {",
+                "    p := strings.TrimSpace(path)",
+                '    if p == "" || strings.HasSuffix(p, "/") || strings.IndexByte(p, 0) >= 0 || _meme_has_symlink_ancestor(p) {',
+                "        return nil, nil, false",
+                "    }",
+                "    f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)",
+                "    if err != nil {",
+                "        return nil, nil, false",
+                "    }",
+                "    st, err := f.Stat()",
+                "    if err != nil || !st.Mode().IsRegular() {",
+                "        _ = f.Close()",
+                "        return nil, nil, false",
+                "    }",
+                "    _ = syscall.SetNonblock(int(f.Fd()), false)",
+                "    return f, st, true",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_sha256_file:
+        gen.uses_io = True
+        helpers.extend(
+            [
+                "func _meme_sha256_file(path string) *string {",
+                "    f, _, ok := _meme_open_readonly_nofollow(path)",
+                "    if !ok {",
+                "        return nil",
+                "    }",
+                "    defer f.Close()",
+                "    h := sha256.New()",
+                "    buf := make([]byte, 65536)",
+                "    if _, err := io.CopyBuffer(h, f, buf); err != nil {",
+                "        return nil",
+                "    }",
+                '    res := fmt.Sprintf("%x", h.Sum(nil))',
+                "    return &res",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_bytes_helpers:
+        gen.uses_fmt = True
+        gen.uses_os = True
+        helpers.extend(
+            [
+                "func _meme_bytes_of_size(n int64) []byte {",
+                "    if n < 0 || n > 268435456 {",
+                '        fmt.Fprintln(os.Stderr, "Error: bytes size out of range (0..268435456)")',
+                "        os.Exit(1)",
+                "    }",
+                "    return make([]byte, n)",
+                "}",
+                "func _meme_bytes_from_list(xs []int64) []byte {",
+                "    out := make([]byte, len(xs))",
+                "    for i, v := range xs {",
+                "        if v < 0 || v > 255 {",
+                '            fmt.Fprintln(os.Stderr, "Error: byte value out of range (0..255)")',
+                "            os.Exit(1)",
+                "        }",
+                "        out[i] = byte(v)",
+                "    }",
+                "    return out",
+                "}",
+                "func _meme_bytes_get(b []byte, idx int64) int64 {",
+                "    if idx < 0 || idx >= int64(len(b)) {",
+                '        fmt.Fprintln(os.Stderr, "Error: bytes index out of range")',
+                "        os.Exit(1)",
+                "    }",
+                "    return int64(b[idx])",
+                "}",
+                "func _meme_bytes_set(b []byte, idx int64, val int64) {",
+                "    if idx < 0 || idx >= int64(len(b)) {",
+                '        fmt.Fprintln(os.Stderr, "Error: bytes index out of range")',
+                "        os.Exit(1)",
+                "    }",
+                "    if val < 0 || val > 255 {",
+                '        fmt.Fprintln(os.Stderr, "Error: byte value out of range (0..255)")',
+                "        os.Exit(1)",
+                "    }",
+                "    b[idx] = byte(val)",
+                "}",
+                "func _meme_bytes_slice(b []byte, start int64, end int64) []byte {",
+                "    n := int64(len(b))",
+                "    s := start",
+                "    if s < 0 { s = 0 }",
+                "    if s > n { s = n }",
+                "    e := end",
+                "    if e < 0 { e = 0 }",
+                "    if e > n { e = n }",
+                "    if e <= s { return []byte{} }",
+                "    out := make([]byte, e-s)",
+                "    copy(out, b[s:e])",
+                "    return out",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_string_from_bytes:
+        gen.uses_bytes = True
+        gen.uses_utf8 = True
+        helpers.extend(
+            [
+                "func _meme_string_from_bytes(b []byte) *string {",
+                "    if bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b) {",
+                "        return nil",
+                "    }",
+                "    s := string(b)",
+                "    return &s",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_bytes_helpers and gen.uses_file_io:
+        gen.uses_io = True
+        helpers.extend(
+            [
+                "func _meme_read_file_bytes(path string) *[]byte {",
+                "    f, st, ok := _meme_open_readonly_nofollow(path)",
+                "    if !ok {",
+                "        return nil",
+                "    }",
+                "    defer f.Close()",
+                "    if st.Size() < 0 || st.Size() > 268435456 {",
+                "        return nil",
+                "    }",
+                "    data, err := io.ReadAll(io.LimitReader(f, 268435457))",
+                "    if err != nil || int64(len(data)) > 268435456 {",
+                "        return nil",
+                "    }",
+                "    return &data",
+                "}",
+                "func _meme_read_file_bytes_chunk(count int64, path string, offset int64) *[]byte {",
+                "    if count < 0 || count > 268435456 || offset < 0 {",
+                "        return nil",
+                "    }",
+                "    f, st, ok := _meme_open_readonly_nofollow(path)",
+                "    if !ok {",
+                "        return nil",
+                "    }",
+                "    defer f.Close()",
+                "    if count == 0 || offset >= st.Size() {",
+                "        e := []byte{}",
+                "        return &e",
+                "    }",
+                "    want := count",
+                "    if rem := st.Size() - offset; rem < want { want = rem }",
+                "    if _, err := f.Seek(offset, io.SeekStart); err != nil {",
+                "        return nil",
+                "    }",
+                "    out := make([]byte, want)",
+                "    n, err := io.ReadFull(f, out)",
+                "    if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {",
+                "        return nil",
+                "    }",
+                "    out = out[:n]",
+                "    return &out",
+                "}",
+                "func _meme_write_file_bytes(path string, data []byte) {",
+                "    p := strings.TrimSpace(path)",
+                "    if !_meme_write_temp_and_replace(p, data) {",
+                '        fmt.Printf("Error writing file: %s\\n", path)',
+                "        os.Exit(1)",
+                "    }",
                 "}",
                 "",
             ]
@@ -3747,12 +4117,16 @@ def generate_go(ir: ProgramIR) -> str:
         gen.uses_fmt = True
     if gen.uses_encoding_hex:
         imports.append('"encoding/hex"')
+    if gen.uses_base64:
+        imports.append('"encoding/base64"')
     if gen.uses_json:
         imports.append('"encoding/json"')
     if gen.uses_errors:
         imports.append('"errors"')
     if gen.uses_fmt:
         imports.append('"fmt"')
+    if gen.uses_io:
+        imports.append('"io"')
     if gen.uses_math:
         imports.append('_meme_math "math"')
     if gen.uses_os:

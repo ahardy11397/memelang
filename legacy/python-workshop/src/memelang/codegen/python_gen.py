@@ -24,8 +24,16 @@ from memelang.ir.schema import (
     ArgCountExpr,
     AssertStmt,
     AssignStmt,
+    Base64DecodeExpr,
+    Base64EncodeExpr,
     BinaryOpExpr,
     BreakStmt,
+    BytesFromListExpr,
+    BytesFromStringExpr,
+    BytesLengthExpr,
+    BytesOfSizeExpr,
+    BytesSliceExpr,
+    BytesToHexExpr,
     CallExpr,
     CallStmt,
     ChangeDirStmt,
@@ -38,6 +46,7 @@ from memelang.ir.schema import (
     CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
+    EmptyBytesExpr,
     EmptySetExpr,
     EnterRawModeStmt,
     EnvVarExpr,
@@ -100,6 +109,8 @@ from memelang.ir.schema import (
     SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
+    ReadFileBytesExpr,
+    ReadFileBytesChunkExpr,
     ReadInputExpr,
     ReadJsonListExpr,
     ReadJsonRecordExpr,
@@ -121,12 +132,14 @@ from memelang.ir.schema import (
     SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
+    Sha256FileExpr,
     SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
     StrStartsWithExpr,
     StringCharAtExpr,
+    StringFromBytesExpr,
     StringIndexOfExpr,
     StringJoinExpr,
     StringLengthExpr,
@@ -145,6 +158,7 @@ from memelang.ir.schema import (
     VarDeclStmt,
     VarRefExpr,
     WhileStmt,
+    WriteFileBytesStmt,
     WriteFileStmt,
     WriteJsonStmt,
 )
@@ -159,6 +173,9 @@ class _PyGen(BaseGen):
     def __init__(self) -> None:
         self.uses_random = False
         self.uses_csprng = False
+        self.uses_bytes = False
+        self.uses_base64 = False
+        self.uses_sha256_file = False
         self.uses_math = False
         self.uses_json_io = False
         self.uses_file_io = False
@@ -214,6 +231,16 @@ class _PyGen(BaseGen):
             return f"_meme_unwrap_or_else({call}, lambda: {d})"
         return call
 
+    def _copy_bytes_expr(
+        self, expr: IRExpr, scope: dict[str, MemeType], expected_type: str | None = None
+    ) -> str:
+        code = self.gen_expr(expr, scope)
+        if (expected_type == "Bytes" or self.infer_type(expr, scope) == "Bytes") and not isinstance(
+            expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)
+        ):
+            return f"_meme_builtins.bytearray({code})"
+        return code
+
     def gen_expr(self, expr: IRExpr, scope: dict[str, MemeType]) -> str:
         if isinstance(expr, LiteralExpr):
             if expr.data_type == "Bool":
@@ -221,7 +248,7 @@ class _PyGen(BaseGen):
             return repr(expr.value)
 
         if isinstance(expr, ListLiteralExpr):
-            inner = ", ".join(self.gen_expr(e, scope) for e in expr.elements)
+            inner = ", ".join(self._copy_bytes_expr(e, scope, expr.element_type) for e in expr.elements)
             return f"[{inner}]"
 
         if isinstance(expr, VarRefExpr):
@@ -262,10 +289,13 @@ class _PyGen(BaseGen):
             return f"_meme_builtins.len({self.gen_expr(expr.target, scope)})"
 
         if isinstance(expr, ListIndexExpr):
+            if self.infer_type(expr.target, scope) == "Bytes":
+                self.uses_bytes = True
+                return f"_meme_bytes_get({self.gen_expr(expr.target, scope)}, {self.gen_expr(expr.index, scope)})"
             return f"{self.gen_expr(expr.target, scope)}[{self.gen_expr(expr.index, scope)}]"
 
         if isinstance(expr, CallExpr):
-            args = ", ".join(self.gen_expr(a, scope) for a in expr.args)
+            args = ", ".join(self._copy_bytes_expr(a, scope) for a in expr.args)
             return f"{_py_ident(expr.func_name)}({args})"
 
         if isinstance(expr, ReadInputExpr):
@@ -313,7 +343,10 @@ class _PyGen(BaseGen):
 
         if isinstance(expr, Sha256Expr):
             self.uses_sha256 = True
-            return f"_meme_hashlib.sha256(({self.gen_expr(expr.target, scope)}).encode('utf-8')).hexdigest()"
+            tgt_code = self.gen_expr(expr.target, scope)
+            if self.infer_type(expr.target, scope) == "Bytes":
+                return f"_meme_hashlib.sha256({tgt_code}).hexdigest()"
+            return f"_meme_hashlib.sha256(({tgt_code}).encode('utf-8')).hexdigest()"
 
         if isinstance(expr, StringSplitExpr):
             self.uses_str_split = True
@@ -491,8 +524,10 @@ class _PyGen(BaseGen):
             return f"_meme_arg_at({self.gen_expr(expr.index, scope)})"
 
         if isinstance(expr, RecordLiteralExpr):
+            r_schema = self.records.get(expr.record_name, {})
             fields_code = ", ".join(
-                f"{_py_ident(f.name)}={self.gen_expr(f.value, scope)}" for f in expr.fields
+                f"{_py_ident(f.name)}={self._copy_bytes_expr(f.value, scope, r_schema.get(f.name))}"
+                for f in expr.fields
             )
             return f"{_py_ident(expr.record_name)}({fields_code})"
 
@@ -503,7 +538,7 @@ class _PyGen(BaseGen):
             if not expr.entries:
                 return "{}"
             entries_code = ", ".join(
-                f"{self.gen_expr(e.key, scope)}: {self.gen_expr(e.value, scope)}"
+                f"{self.gen_expr(e.key, scope)}: {self._copy_bytes_expr(e.value, scope, expr.value_type)}"
                 for e in expr.entries
             )
             return f"{{{entries_code}}}"
@@ -525,7 +560,7 @@ class _PyGen(BaseGen):
             return "None"
 
         if isinstance(expr, OptionalWrapExpr):
-            return self.gen_expr(expr.value, scope)
+            return self._copy_bytes_expr(expr.value, scope)
 
         if isinstance(expr, OptionalIsNothingExpr):
             tgt = self.gen_expr(expr.target, scope)
@@ -605,6 +640,67 @@ class _PyGen(BaseGen):
             self.uses_csprng = True
             return "_meme_random_uuid()"
 
+        if isinstance(expr, EmptyBytesExpr):
+            self.uses_bytes = True
+            return "_meme_builtins.bytearray()"
+
+        if isinstance(expr, BytesOfSizeExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_of_size({self.gen_expr(expr.size, scope)})"
+
+        if isinstance(expr, BytesFromStringExpr):
+            self.uses_bytes = True
+            return f"_meme_builtins.bytearray(({self.gen_expr(expr.target, scope)}).encode('utf-8'))"
+
+        if isinstance(expr, BytesFromListExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_from_list({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, StringFromBytesExpr):
+            self.uses_bytes = True
+            return f"_meme_string_from_bytes({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, BytesToHexExpr):
+            self.uses_bytes = True
+            return f"({self.gen_expr(expr.target, scope)}).hex()"
+
+        if isinstance(expr, BytesLengthExpr):
+            self.uses_bytes = True
+            return f"_meme_builtins.len({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, BytesSliceExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_slice({self.gen_expr(expr.target, scope)}, {self.gen_expr(expr.start, scope)}, {self.gen_expr(expr.end, scope)})"
+
+        if isinstance(expr, Sha256FileExpr):
+            self.uses_file_io = True
+            self.uses_sha256 = True
+            self.uses_sha256_file = True
+            return f"_meme_sha256_file({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, ReadFileBytesExpr):
+            self.uses_file_io = True
+            self.uses_bytes = True
+            return f"_meme_read_file_bytes({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, ReadFileBytesChunkExpr):
+            self.uses_file_io = True
+            self.uses_bytes = True
+            return (
+                f"_meme_read_file_bytes_chunk({self.gen_expr(expr.count, scope)}, "
+                f"{self.gen_expr(expr.filepath, scope)}, {self.gen_expr(expr.offset, scope)})"
+            )
+
+        if isinstance(expr, Base64EncodeExpr):
+            self.uses_bytes = True
+            self.uses_base64 = True
+            return f"_meme_base64_encode({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, Base64DecodeExpr):
+            self.uses_bytes = True
+            self.uses_base64 = True
+            return f"_meme_base64_decode({self.gen_expr(expr.target, scope)})"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -622,6 +718,8 @@ class _PyGen(BaseGen):
             val_code = self.gen_expr(stmt.value, scope)
             if isinstance(stmt.value, VarRefExpr) and stmt.var_type.startswith("List<"):
                 val_code = f"_meme_builtins.list({val_code})"
+            elif stmt.var_type == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+                val_code = f"_meme_builtins.bytearray({val_code})"
             scope[stmt.name] = stmt.var_type
             return [f"{pad}{_py_ident(stmt.name)} = {val_code}"]
 
@@ -629,6 +727,8 @@ class _PyGen(BaseGen):
             val_code = self.gen_expr(stmt.value, scope)
             if isinstance(stmt.value, VarRefExpr) and scope.get(stmt.name, "").startswith("List<"):
                 val_code = f"_meme_builtins.list({val_code})"
+            elif scope.get(stmt.name) == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+                val_code = f"_meme_builtins.bytearray({val_code})"
             return [f"{pad}{_py_ident(stmt.name)} = {val_code}"]
 
         if isinstance(stmt, CompoundAssignStmt):
@@ -663,17 +763,27 @@ class _PyGen(BaseGen):
             ]
 
         if isinstance(stmt, ListAppendStmt):
-            return [f"{pad}{_py_ident(stmt.target)}.append({self.gen_expr(stmt.value, scope)})"]
+            tgt_t = scope.get(stmt.target, "")
+            el_t = tgt_t[5:-1] if tgt_t.startswith("List<") else None
+            return [f"{pad}{_py_ident(stmt.target)}.append({self._copy_bytes_expr(stmt.value, scope, el_t)})"]
 
         if isinstance(stmt, ListInsertStmt):
+            tgt_t = scope.get(stmt.target, "")
+            el_t = tgt_t[5:-1] if tgt_t.startswith("List<") else None
             return [
-                f"{pad}{_py_ident(stmt.target)}.insert({self.gen_expr(stmt.index, scope)}, {self.gen_expr(stmt.value, scope)})"
+                f"{pad}{_py_ident(stmt.target)}.insert({self.gen_expr(stmt.index, scope)}, {self._copy_bytes_expr(stmt.value, scope, el_t)})"
             ]
 
         if isinstance(stmt, ListSetIndexStmt):
             tgt = _py_ident(stmt.target)
             idx = self.gen_expr(stmt.index, scope)
-            val = self.gen_expr(stmt.value, scope)
+            tgt_t = scope.get(stmt.target, "")
+            if tgt_t == "Bytes":
+                val = self.gen_expr(stmt.value, scope)
+                self.uses_bytes = True
+                return [f"{pad}_meme_bytes_set({tgt}, {idx}, {val})"]
+            el_t = tgt_t[5:-1] if tgt_t.startswith("List<") else None
+            val = self._copy_bytes_expr(stmt.value, scope, el_t)
             if stmt.nested_index is not None:
                 nidx = self.gen_expr(stmt.nested_index, scope)
                 return [f"{pad}{tgt}[_meme_builtins.int({idx})][_meme_builtins.int({nidx})] = {val}"]
@@ -861,6 +971,8 @@ class _PyGen(BaseGen):
                     lines.append(f"{pad}    {p_id} = _meme_builtins.set({p_id})")
                 elif p.param_type.startswith("Map<"):
                     lines.append(f"{pad}    {p_id} = _meme_builtins.dict({p_id})")
+                elif p.param_type == "Bytes":
+                    lines.append(f"{pad}    {p_id} = _meme_builtins.bytearray({p_id})")
             if stmt.body:
                 for ch in stmt.body:
                     lines.extend(self.gen_stmt(ch, fn_scope, indent + 1))
@@ -886,13 +998,17 @@ class _PyGen(BaseGen):
             return lines
 
         if isinstance(stmt, RecordSetFieldStmt):
+            r_type = scope.get(stmt.target, "")
+            f_type = self.records.get(r_type, {}).get(stmt.field_name)
             return [
-                f"{pad}{_py_ident(stmt.target)}.{_py_ident(stmt.field_name)} = {self.gen_expr(stmt.value, scope)}"
+                f"{pad}{_py_ident(stmt.target)}.{_py_ident(stmt.field_name)} = {self._copy_bytes_expr(stmt.value, scope, f_type)}"
             ]
 
         if isinstance(stmt, MapSetStmt):
+            tgt_t = scope.get(stmt.target, "")
+            v_t = tgt_t.split(",", 1)[1].strip()[:-1] if tgt_t.startswith("Map<") and "," in tgt_t else None
             return [
-                f"{pad}{_py_ident(stmt.target)}[{self.gen_expr(stmt.key, scope)}] = {self.gen_expr(stmt.value, scope)}"
+                f"{pad}{_py_ident(stmt.target)}[{self.gen_expr(stmt.key, scope)}] = {self._copy_bytes_expr(stmt.value, scope, v_t)}"
             ]
 
         if isinstance(stmt, SetAddStmt):
@@ -909,6 +1025,13 @@ class _PyGen(BaseGen):
             self.uses_file_io = True
             return [
                 f"{pad}_meme_write_file({self.gen_expr(stmt.filepath, scope)}, {self.gen_expr(stmt.content, scope)})"
+            ]
+
+        if isinstance(stmt, WriteFileBytesStmt):
+            self.uses_file_io = True
+            self.uses_bytes = True
+            return [
+                f"{pad}_meme_write_file_bytes({self.gen_expr(stmt.filepath, scope)}, {self.gen_expr(stmt.data, scope)})"
             ]
 
         if isinstance(stmt, WriteJsonStmt):
@@ -984,7 +1107,7 @@ class _PyGen(BaseGen):
             return []
 
         if isinstance(stmt, CallStmt):
-            args = ", ".join(self.gen_expr(a, scope) for a in stmt.args)
+            args = ", ".join(self._copy_bytes_expr(a, scope) for a in stmt.args)
             return [f"{pad}{_py_ident(stmt.func_name)}({args})"]
 
         raise TypeError(f"Unsupported IRStatement: {type(stmt)!r}")
@@ -1280,7 +1403,7 @@ def generate_python(ir: ProgramIR) -> str:
         header.append("import json as _meme_json")
     if gen.uses_json_io or gen.uses_file_io or gen.uses_input or gen.uses_env or gen.uses_current_dir or gen.uses_change_dir or gen.uses_set_env_var or gen.uses_read_line_opt or gen.uses_run_interactive or gen.uses_raw_mode or gen.uses_is_terminal or gen.uses_terminal_size or gen.uses_read_key:
         header.append("import os as _meme_os")
-    if gen.uses_json_io or gen.uses_file_io or gen.uses_argv or gen.uses_assert or gen.uses_stderr or gen.uses_read_line_opt or gen.uses_input or gen.uses_run_interactive or gen.uses_random or gen.uses_csprng:
+    if gen.uses_json_io or gen.uses_file_io or gen.uses_argv or gen.uses_assert or gen.uses_stderr or gen.uses_read_line_opt or gen.uses_input or gen.uses_run_interactive or gen.uses_random or gen.uses_csprng or gen.uses_bytes:
         header.append("import sys as _meme_sys")
     if gen.uses_run_command or gen.uses_run_interactive:
         header.append("import subprocess as _meme_subprocess")
@@ -1311,6 +1434,8 @@ def generate_python(ir: ProgramIR) -> str:
         header.append("import errno as _meme_errno")
     if gen.uses_sha256:
         header.append("import hashlib as _meme_hashlib")
+    if gen.uses_base64:
+        header.append("import base64 as _meme_base64")
     header.append("")
 
     if gen.uses_argv:
@@ -2148,11 +2273,263 @@ def generate_python(ir: ProgramIR) -> str:
             ]
         )
 
+    if gen.uses_bytes:
+        header.extend(
+            [
+                "_MEME_BYTES_MAX = 268435456",
+                "def _meme_bytes_of_size(n: int) -> bytearray:",
+                "    _n = _meme_builtins.int(n)",
+                "    if _n < 0 or _n > _MEME_BYTES_MAX:",
+                "        _meme_builtins.print('Error: bytes size out of range (0..268435456)', file=_meme_sys.stderr)",
+                "        _meme_sys.exit(1)",
+                "    return _meme_builtins.bytearray(_n)",
+                "def _meme_bytes_from_list(xs) -> bytearray:",
+                "    _out = _meme_builtins.bytearray(_meme_builtins.len(xs))",
+                "    for _i, _v in _meme_builtins.enumerate(xs):",
+                "        _iv = _meme_builtins.int(_v)",
+                "        if _iv < 0 or _iv > 255:",
+                "            _meme_builtins.print('Error: byte value out of range (0..255)', file=_meme_sys.stderr)",
+                "            _meme_sys.exit(1)",
+                "        _out[_i] = _iv",
+                "    return _out",
+                "def _meme_bytes_get(b: bytearray, idx: int) -> int:",
+                "    _i = _meme_builtins.int(idx)",
+                "    if _i < 0 or _i >= _meme_builtins.len(b):",
+                "        _meme_builtins.print('Error: bytes index out of range', file=_meme_sys.stderr)",
+                "        _meme_sys.exit(1)",
+                "    return b[_i]",
+                "def _meme_bytes_set(b: bytearray, idx: int, val: int) -> None:",
+                "    _i = _meme_builtins.int(idx)",
+                "    if _i < 0 or _i >= _meme_builtins.len(b):",
+                "        _meme_builtins.print('Error: bytes index out of range', file=_meme_sys.stderr)",
+                "        _meme_sys.exit(1)",
+                "    _v = _meme_builtins.int(val)",
+                "    if _v < 0 or _v > 255:",
+                "        _meme_builtins.print('Error: byte value out of range (0..255)', file=_meme_sys.stderr)",
+                "        _meme_sys.exit(1)",
+                "    b[_i] = _v",
+                "def _meme_bytes_slice(b: bytearray, start: int, end: int) -> bytearray:",
+                "    _n = _meme_builtins.len(b)",
+                "    _s = _meme_builtins.int(start)",
+                "    _e = _meme_builtins.int(end)",
+                "    if _s < 0: _s = 0",
+                "    if _s > _n: _s = _n",
+                "    if _e < 0: _e = 0",
+                "    if _e > _n: _e = _n",
+                "    if _e <= _s: return _meme_builtins.bytearray()",
+                "    return _meme_builtins.bytearray(b[_s:_e])",
+                "def _meme_string_from_bytes(b: bytearray):",
+                "    if 0 in b:",
+                "        return None",
+                "    try:",
+                "        return b.decode('utf-8', errors='strict')",
+                "    except _meme_builtins.UnicodeDecodeError:",
+                "        return None",
+                "",
+            ]
+        )
+
+    if gen.uses_base64:
+        header.extend(
+            [
+                "def _meme_base64_encode(b: bytearray) -> str:",
+                "    return _meme_base64.b64encode(b).decode('ascii')",
+                "def _meme_base64_decode(s: str):",
+                "    if s == '':",
+                "        return _meme_builtins.bytearray()",
+                "    if _meme_builtins.len(s) % 4 != 0:",
+                "        return None",
+                "    try:",
+                "        _raw = s.encode('ascii')",
+                "        _dec = _meme_base64.b64decode(_raw, validate=True)",
+                "        if _meme_base64.b64encode(_dec) != _raw:",
+                "            return None",
+                "        return _meme_builtins.bytearray(_dec)",
+                "    except _meme_builtins.Exception:",
+                "        return None",
+                "",
+            ]
+        )
+
+    if gen.uses_sha256_file:
+        header.extend(
+            [
+                "def _meme_sha256_file(path: str):",
+                "    _p = path.strip()",
+                "    if not _p or _p.endswith('/') or '\\x00' in _p or _meme_has_symlink_ancestor(_p):",
+                "        return None",
+                "    _fd = None",
+                "    try:",
+                "        _flags = _meme_os.O_RDONLY",
+                "        if _meme_builtins.hasattr(_meme_os, 'O_NOFOLLOW'):",
+                "            _flags |= _meme_os.O_NOFOLLOW",
+                "        if _meme_builtins.hasattr(_meme_os, 'O_NONBLOCK'):",
+                "            _flags |= _meme_os.O_NONBLOCK",
+                "        _fd = _meme_os.open(_p, _flags)",
+                "        if not _meme_stat.S_ISREG(_meme_os.fstat(_fd).st_mode):",
+                "            return None",
+                "        if _meme_builtins.hasattr(_meme_os, 'set_blocking'):",
+                "            _meme_os.set_blocking(_fd, True)",
+                "        _h = _meme_hashlib.sha256()",
+                "        while True:",
+                "            try:",
+                "                _chunk = _meme_os.read(_fd, 65536)",
+                "            except _meme_builtins.OSError as _e:",
+                "                if _e.errno == _meme_errno.EINTR:",
+                "                    continue",
+                "                return None",
+                "            if not _chunk:",
+                "                break",
+                "            _h.update(_chunk)",
+                "        return _h.hexdigest()",
+                "    except _meme_builtins.Exception:",
+                "        return None",
+                "    finally:",
+                "        if _fd is not None:",
+                "            try: _meme_os.close(_fd)",
+                "            except _meme_builtins.Exception: pass",
+                "",
+            ]
+        )
+
+    if gen.uses_bytes and gen.uses_file_io:
+        header.extend(
+            [
+                "def _meme_read_file_bytes(path: str):",
+                "    _p = path.strip()",
+                "    if not _p or _p.endswith('/') or '\\x00' in _p or _meme_has_symlink_ancestor(_p):",
+                "        return None",
+                "    _fd = None",
+                "    try:",
+                "        _flags = _meme_os.O_RDONLY",
+                "        if _meme_builtins.hasattr(_meme_os, 'O_NOFOLLOW'):",
+                "            _flags |= _meme_os.O_NOFOLLOW",
+                "        if _meme_builtins.hasattr(_meme_os, 'O_NONBLOCK'):",
+                "            _flags |= _meme_os.O_NONBLOCK",
+                "        _fd = _meme_os.open(_p, _flags)",
+                "        _st = _meme_os.fstat(_fd)",
+                "        if not _meme_stat.S_ISREG(_st.st_mode) or _st.st_size < 0 or _st.st_size > 268435456:",
+                "            return None",
+                "        if _meme_builtins.hasattr(_meme_os, 'set_blocking'):",
+                "            _meme_os.set_blocking(_fd, True)",
+                "        _out = _meme_builtins.bytearray()",
+                "        while True:",
+                "            try:",
+                "                _chunk = _meme_os.read(_fd, 65536)",
+                "            except _meme_builtins.OSError as _e:",
+                "                if _e.errno == _meme_errno.EINTR:",
+                "                    continue",
+                "                return None",
+                "            if not _chunk:",
+                "                break",
+                "            if _meme_builtins.len(_out) + _meme_builtins.len(_chunk) > 268435456:",
+                "                return None",
+                "            _out.extend(_chunk)",
+                "        return _out",
+                "    except _meme_builtins.Exception:",
+                "        return None",
+                "    finally:",
+                "        if _fd is not None:",
+                "            try: _meme_os.close(_fd)",
+                "            except _meme_builtins.Exception: pass",
+                "def _meme_read_file_bytes_chunk(count: int, path: str, offset: int):",
+                "    _cnt = _meme_builtins.int(count)",
+                "    _off = _meme_builtins.int(offset)",
+                "    if _cnt < 0 or _cnt > 268435456 or _off < 0:",
+                "        return None",
+                "    _p = path.strip()",
+                "    if not _p or _p.endswith('/') or '\\x00' in _p or _meme_has_symlink_ancestor(_p):",
+                "        return None",
+                "    _fd = None",
+                "    try:",
+                "        _flags = _meme_os.O_RDONLY",
+                "        if _meme_builtins.hasattr(_meme_os, 'O_NOFOLLOW'):",
+                "            _flags |= _meme_os.O_NOFOLLOW",
+                "        if _meme_builtins.hasattr(_meme_os, 'O_NONBLOCK'):",
+                "            _flags |= _meme_os.O_NONBLOCK",
+                "        _fd = _meme_os.open(_p, _flags)",
+                "        _st = _meme_os.fstat(_fd)",
+                "        if not _meme_stat.S_ISREG(_st.st_mode):",
+                "            return None",
+                "        if _meme_builtins.hasattr(_meme_os, 'set_blocking'):",
+                "            _meme_os.set_blocking(_fd, True)",
+                "        if _cnt == 0 or _off >= _st.st_size:",
+                "            return _meme_builtins.bytearray()",
+                "        _want = _meme_builtins.min(_cnt, _st.st_size - _off)",
+                "        _out = _meme_builtins.bytearray()",
+                "        _pos = _off",
+                "        while _meme_builtins.len(_out) < _want:",
+                "            _need = _meme_builtins.min(65536, _want - _meme_builtins.len(_out))",
+                "            try:",
+                "                _chunk = _meme_os.pread(_fd, _need, _pos)",
+                "            except _meme_builtins.OSError as _e:",
+                "                if _e.errno == _meme_errno.EINTR:",
+                "                    continue",
+                "                return None",
+                "            if not _chunk:",
+                "                break",
+                "            _out.extend(_chunk)",
+                "            _pos += _meme_builtins.len(_chunk)",
+                "        return _out",
+                "    except _meme_builtins.Exception:",
+                "        return None",
+                "    finally:",
+                "        if _fd is not None:",
+                "            try: _meme_os.close(_fd)",
+                "            except _meme_builtins.Exception: pass",
+                "def _meme_write_file_bytes(path: str, data: bytearray) -> None:",
+                "    _p = path.strip()",
+                "    if not _p or _p.endswith('/') or '\\x00' in _p or _meme_has_symlink_ancestor(_p) or _meme_os.path.islink(_p) or (_meme_os.path.exists(_p) and not _meme_os.path.isfile(_p)):",
+                "        _meme_builtins.print(f'Error writing file: {path}')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "    _dir = _meme_os.path.dirname(_p) or '.'",
+                "    _tmp = None",
+                "    _fd = None",
+                "    try:",
+                "        _fd, _tmp = _meme_tempfile.mkstemp(prefix='.meme_tmp_', dir=_dir)",
+                "        if _meme_builtins.hasattr(_meme_os, 'fchmod'):",
+                "            _um = _meme_os.umask(0)",
+                "            _meme_os.umask(_um)",
+                "            _meme_os.fchmod(_fd, 0o666 & ~_um)",
+                "        _mv = _meme_builtins.memoryview(data)",
+                "        _written = 0",
+                "        _total = _meme_builtins.len(data)",
+                "        while _written < _total:",
+                "            try:",
+                "                _nw = _meme_os.write(_fd, _mv[_written:])",
+                "            except _meme_builtins.OSError as _e:",
+                "                if _e.errno == _meme_errno.EINTR:",
+                "                    continue",
+                "                raise",
+                "            if _nw <= 0:",
+                "                raise _meme_builtins.OSError('short write')",
+                "            _written += _nw",
+                "        _meme_os.close(_fd)",
+                "        _fd = None",
+                "        if _meme_os.path.islink(_p) or (_meme_os.path.exists(_p) and not _meme_os.path.isfile(_p)):",
+                "            raise _meme_builtins.OSError('symlink destination')",
+                "        _meme_os.replace(_tmp, _p)",
+                "        _tmp = None",
+                "    except _meme_builtins.Exception:",
+                "        if _fd is not None:",
+                "            try: _meme_os.close(_fd)",
+                "            except _meme_builtins.Exception: pass",
+                "        if _tmp is not None:",
+                "            try: _meme_os.unlink(_tmp)",
+                "            except _meme_builtins.Exception: pass",
+                "        _meme_builtins.print(f'Error writing file: {path}')",
+                "        raise _meme_builtins.SystemExit(1)",
+                "",
+            ]
+        )
+
     header.extend(
         [
             "def _meme_fmt(val):",
             "    if _meme_builtins.isinstance(val, _meme_builtins.bool):",
             "        return 'true' if val else 'false'",
+            "    if _meme_builtins.isinstance(val, _meme_builtins.bytearray):",
+            "        return f'Bytes({_meme_builtins.len(val)})'",
             "    if _meme_builtins.isinstance(val, _meme_builtins.float) and val.is_integer():",
             "        return _meme_builtins.str(_meme_builtins.int(val))",
             "    if _meme_builtins.isinstance(val, _meme_builtins.list):",

@@ -37,8 +37,16 @@ from memelang.ir.schema import (
     ArgCountExpr,
     AssertStmt,
     AssignStmt,
+    Base64DecodeExpr,
+    Base64EncodeExpr,
     BinaryOpExpr,
     BreakStmt,
+    BytesFromListExpr,
+    BytesFromStringExpr,
+    BytesLengthExpr,
+    BytesOfSizeExpr,
+    BytesSliceExpr,
+    BytesToHexExpr,
     CallExpr,
     CallStmt,
     ChangeDirStmt,
@@ -51,6 +59,7 @@ from memelang.ir.schema import (
     CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
+    EmptyBytesExpr,
     EnterRawModeStmt,
     EnvVarExpr,
     ExitRawModeStmt,
@@ -119,6 +128,8 @@ from memelang.ir.schema import (
     SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
+    ReadFileBytesExpr,
+    ReadFileBytesChunkExpr,
     ReadInputExpr,
     ReadJsonListExpr,
     ReadJsonRecordExpr,
@@ -134,12 +145,14 @@ from memelang.ir.schema import (
     RunCommandExpr,
     RunInteractiveExpr,
     Sha256Expr,
+    Sha256FileExpr,
     SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
     StrStartsWithExpr,
     StringCharAtExpr,
+    StringFromBytesExpr,
     StringIndexOfExpr,
     StringJoinExpr,
     StringLengthExpr,
@@ -157,6 +170,7 @@ from memelang.ir.schema import (
     VarDeclStmt,
     VarRefExpr,
     WhileStmt,
+    WriteFileBytesStmt,
     WriteFileStmt,
     WriteJsonStmt,
 )
@@ -212,6 +226,7 @@ def _c_type(meme_type: MemeType | str) -> str:
         "Float": "double",
         "Bool": "bool",
         "String": "const char*",
+        "Bytes": "meme_bytes",
         "Void": "void",
     }
     if meme_type in mapping:
@@ -269,6 +284,17 @@ def _collect_types_from_expr(expr: IRExpr, out: set[str]) -> None:
     elif isinstance(expr, TerminalSizeExpr):
         out.add("TerminalSize")
         out.add("Optional<TerminalSize>")
+    elif isinstance(expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesSliceExpr)):
+        out.add("Bytes")
+    elif isinstance(expr, BytesFromListExpr):
+        out.add("Bytes")
+        out.add("List<Int>")
+    elif isinstance(expr, (StringFromBytesExpr, Sha256FileExpr)):
+        out.add("String")
+        out.add("Optional<String>")
+    elif isinstance(expr, (ReadFileBytesExpr, ReadFileBytesChunkExpr, Base64DecodeExpr)):
+        out.add("Bytes")
+        out.add("Optional<Bytes>")
     elif isinstance(expr, ReadKeyExpr):
         out.add("String")
         out.add("Optional<String>")
@@ -308,6 +334,15 @@ class _CGen(BaseGen):
     def __init__(self) -> None:
         self.uses_random = False
         self.uses_csprng = False
+        self.uses_bytes = False
+        self.uses_bytes_from_list = False
+        self.uses_string_from_bytes = False
+        self.uses_base64 = False
+        self.uses_base64_decode = False
+        self.uses_sha256_file = False
+        self.uses_read_file_bytes = False
+        self.uses_read_file_bytes_chunk = False
+        self.uses_write_file_bytes = False
         self.uses_input = False
         self.uses_str_helpers = False
         self.uses_json_io = False
@@ -350,6 +385,8 @@ class _CGen(BaseGen):
         return self._tmp_counter
 
     def _maybe_copy_val(self, val: str, t: str) -> str:
+        if t == "Bytes":
+            return f"_meme_bytes_copy({val})"
         if t.startswith("List<") and t.endswith(">"):
             el_t = t[5:-1]
             return f"_meme_list_{_mangle_type(el_t)}_copy({val})"
@@ -417,6 +454,13 @@ class _CGen(BaseGen):
             left_t = self.infer_type(expr.left, scope)
             left = self.gen_expr(expr.left, scope)
             right = self.gen_expr(expr.right, scope)
+
+            if left_t == "Bytes":
+                self.uses_bytes = True
+                if expr.op == "==":
+                    return f"_meme_bytes_eq({left}, {right})"
+                if expr.op == "!=":
+                    return f"(!_meme_bytes_eq({left}, {right}))"
 
             if left_t == "String":
                 self.uses_str_helpers = True
@@ -499,6 +543,9 @@ class _CGen(BaseGen):
             tgt_t = self.infer_type(expr.target, scope)
             idx = self.gen_expr(expr.index, scope)
             tgt = self.gen_expr(expr.target, scope)
+            if tgt_t == "Bytes":
+                self.uses_bytes = True
+                return f"_meme_bytes_get({tgt}, {idx})"
             if tgt_t.startswith("Map<"):
                 k_t, v_t = _map_types_of(tgt_t)  # type: ignore[misc]
                 m_type = f"{_mangle_type(k_t)}_{_mangle_type(v_t)}"
@@ -662,6 +709,10 @@ class _CGen(BaseGen):
 
         if isinstance(expr, Sha256Expr):
             self.uses_str_helpers = True
+            if self.infer_type(expr.target, scope) == "Bytes":
+                self.uses_bytes = True
+                tgt = self.gen_expr(expr.target, scope, "Bytes")
+                return f"_meme_sha256_bytes({tgt})"
             tgt = self.gen_expr(expr.target, scope, "String")
             return f"_meme_sha256({tgt})"
 
@@ -927,6 +978,77 @@ class _CGen(BaseGen):
             self.uses_csprng = True
             return "_meme_random_uuid()"
 
+        if isinstance(expr, EmptyBytesExpr):
+            self.uses_bytes = True
+            return "_meme_bytes_new()"
+
+        if isinstance(expr, BytesOfSizeExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_of_size({self.gen_expr(expr.size, scope, 'Int')})"
+
+        if isinstance(expr, BytesFromStringExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_from_string({self.gen_expr(expr.target, scope, 'String')})"
+
+        if isinstance(expr, BytesFromListExpr):
+            self.uses_bytes = True
+            self.uses_bytes_from_list = True
+            return f"_meme_bytes_from_list({self.gen_expr(expr.target, scope, 'List<Int>')})"
+
+        if isinstance(expr, StringFromBytesExpr):
+            self.uses_bytes = True
+            self.uses_string_from_bytes = True
+            return f"_meme_string_from_bytes({self.gen_expr(expr.target, scope, 'Bytes')})"
+
+        if isinstance(expr, BytesToHexExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_to_hex({self.gen_expr(expr.target, scope, 'Bytes')})"
+
+        if isinstance(expr, BytesLengthExpr):
+            self.uses_bytes = True
+            return f"(({self.gen_expr(expr.target, scope, 'Bytes')}).len)"
+
+        if isinstance(expr, BytesSliceExpr):
+            self.uses_bytes = True
+            return (
+                f"_meme_bytes_slice({self.gen_expr(expr.target, scope, 'Bytes')}, "
+                f"{self.gen_expr(expr.start, scope, 'Int')}, {self.gen_expr(expr.end, scope, 'Int')})"
+            )
+
+        if isinstance(expr, Sha256FileExpr):
+            self.uses_str_helpers = True
+            self.uses_file_io = True
+            self.uses_sha256_file = True
+            return f"_meme_sha256_file({self.gen_expr(expr.filepath, scope, 'String')})"
+
+        if isinstance(expr, ReadFileBytesExpr):
+            self.uses_str_helpers = True
+            self.uses_file_io = True
+            self.uses_bytes = True
+            self.uses_read_file_bytes = True
+            return f"_meme_read_file_bytes({self.gen_expr(expr.filepath, scope, 'String')})"
+
+        if isinstance(expr, ReadFileBytesChunkExpr):
+            self.uses_str_helpers = True
+            self.uses_file_io = True
+            self.uses_bytes = True
+            self.uses_read_file_bytes_chunk = True
+            return (
+                f"_meme_read_file_bytes_chunk({self.gen_expr(expr.count, scope, 'Int')}, "
+                f"{self.gen_expr(expr.filepath, scope, 'String')}, {self.gen_expr(expr.offset, scope, 'Int')})"
+            )
+
+        if isinstance(expr, Base64EncodeExpr):
+            self.uses_bytes = True
+            self.uses_base64 = True
+            return f"_meme_base64_encode({self.gen_expr(expr.target, scope, 'Bytes')})"
+
+        if isinstance(expr, Base64DecodeExpr):
+            self.uses_bytes = True
+            self.uses_base64 = True
+            self.uses_base64_decode = True
+            return f"_meme_base64_decode({self.gen_expr(expr.target, scope, 'String')})"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -1036,6 +1158,11 @@ class _CGen(BaseGen):
         if isinstance(stmt, ListSetIndexStmt):
             tgt = _c_ident(stmt.target)
             col_t = scope.get(stmt.target, "List<Int>")
+            if col_t == "Bytes":
+                self.uses_bytes = True
+                idx = self.gen_expr(stmt.index, scope, "Int")
+                val = self.gen_expr(stmt.value, scope, "Int")
+                return [f"{pad}_meme_bytes_set(&{tgt}, {idx}, {val});"]
             el_t = col_t[5:-1] if col_t.startswith("List<") else "Int"
             m_type = _mangle_type(el_t)
             idx = self.gen_expr(stmt.index, scope)
@@ -1336,6 +1463,15 @@ class _CGen(BaseGen):
             content = self.gen_expr(stmt.content, scope)
             return [f"{pad}_meme_write_file({path}, {content});"]
 
+        if isinstance(stmt, WriteFileBytesStmt):
+            self.uses_str_helpers = True
+            self.uses_file_io = True
+            self.uses_bytes = True
+            self.uses_write_file_bytes = True
+            path = self.gen_expr(stmt.filepath, scope, "String")
+            data = self.gen_expr(stmt.data, scope, "Bytes")
+            return [f"{pad}_meme_write_file_bytes({path}, {data});"]
+
         if isinstance(stmt, WriteJsonStmt):
             self.uses_str_helpers = True
             self.uses_file_io = True
@@ -1439,6 +1575,8 @@ class _CGen(BaseGen):
             return "_meme_fmt_bool"
         if meme_type == "String":
             return "_meme_fmt_string"
+        if meme_type == "Bytes":
+            return "_meme_fmt_bytes"
         if meme_type.startswith("List<") and meme_type.endswith(">"):
             inner = meme_type[5:-1]
             return f"_meme_fmt_list_{_mangle_type(inner)}"
@@ -1466,6 +1604,7 @@ class _CGen(BaseGen):
             lines.append(f"    (void){p_ident};")
             if (
                 p.param_type.startswith("List<")
+                or p.param_type == "Bytes"
                 or p.param_type.startswith("Map<")
                 or p.param_type.startswith("Set<")
                 or p.param_type.startswith("Optional<")
@@ -1481,6 +1620,8 @@ class _CGen(BaseGen):
         return lines
 
 def _c_copy_expr(t: str, val: str, gen: _CGen) -> str:
+    if t == "Bytes":
+        return f"_meme_bytes_copy({val})"
     if t.startswith("List<") and t.endswith(">"):
         el_t = t[5:-1]
         return f"_meme_list_{_mangle_type(el_t)}_copy({val})"
@@ -1599,6 +1740,8 @@ def _emit_list_body(el_t: str, gen: _CGen) -> list[str]:
 
     if el_t == "String":
         elem_eq = '(strcmp(a.data[i] ? a.data[i] : "", b.data[i] ? b.data[i] : "") == 0)'
+    elif el_t == "Bytes":
+        elem_eq = "_meme_bytes_eq(a.data[i], b.data[i])"
     elif el_t in gen.records:
         elem_eq = f"{_c_ident(el_t)}_eq(a.data[i], b.data[i])"
     elif el_t.startswith("List<") and el_t.endswith(">"):
@@ -1843,6 +1986,8 @@ def _emit_map_body(k_t: str, v_t: str, gen: _CGen) -> list[str]:
 
     if v_t == "String":
         val_eq = '(strcmp(a.data[i].value ? a.data[i].value : "", b.data[i].value ? b.data[i].value : "") == 0)'
+    elif v_t == "Bytes":
+        val_eq = "_meme_bytes_eq(a.data[i].value, b.data[i].value)"
     elif v_t in gen.records:
         val_eq = f"{_c_ident(v_t)}_eq(a.data[i].value, b.data[i].value)"
     elif v_t.startswith("List<") and v_t.endswith(">"):
@@ -2223,6 +2368,8 @@ def _emit_opt_body(inner: str, gen: _CGen) -> list[str]:
         ]
     elif inner == "String":
         val_eq = '(strcmp(a.value ? a.value : "", b.value ? b.value : "") == 0)'
+    elif inner == "Bytes":
+        val_eq = "_meme_bytes_eq(a.value, b.value)"
     elif inner.startswith("List<") and inner.endswith(">"):
         el_t = inner[5:-1]
         val_eq = f"_meme_list_{_mangle_type(el_t)}_eq(a.value, b.value)"
@@ -2308,6 +2455,8 @@ def _emit_record_body(r: RecordDefStmt, gen: _CGen) -> list[str]:
             f_ident = _c_ident(f.name)
             if f.field_type == "String":
                 conds.append(f'(strcmp(a.{f_ident} ? a.{f_ident} : "", b.{f_ident} ? b.{f_ident} : "") == 0)')
+            elif f.field_type == "Bytes":
+                conds.append(f"_meme_bytes_eq(a.{f_ident}, b.{f_ident})")
             elif f.field_type in gen.records:
                 conds.append(f"{_c_ident(f.field_type)}_eq(a.{f_ident}, b.{f_ident})")
             elif f.field_type.startswith("List<") and f.field_type.endswith(">"):
@@ -3449,20 +3598,14 @@ def generate_c(ir: ProgramIR) -> str:
         "static inline uint32_t _meme_ror32(uint32_t x, uint32_t n) {",
         "    return (x >> n) | (x << (32 - n));",
         "}",
-        "static inline const char* _meme_sha256(const char* s) {",
-        "    if (!s) s = \"\";",
-        "    size_t s_len = strlen(s);",
-        "    uint64_t bit_len = (uint64_t)s_len * 8;",
-        "    size_t padded_len = s_len + 1;",
-        "    while ((padded_len % 64) != 56) padded_len++;",
-        "    padded_len += 8;",
-        "    uint8_t* data = (uint8_t*)calloc(padded_len, 1);",
-        "    if (!data) exit(1);",
-        "    memcpy(data, s, s_len);",
-        "    data[s_len] = 0x80;",
-        "    for (int i = 7; i >= 0; --i) {",
-        "        data[padded_len - 8 + (7 - i)] = (uint8_t)((bit_len >> (i * 8)) & 0xff);",
-        "    }",
+        "typedef struct {",
+        "    uint32_t h[8];",
+        "    uint32_t k[64];",
+        "    uint8_t buf[64];",
+        "    size_t buf_len;",
+        "    uint64_t bit_len;",
+        "} _MemeSha256Ctx;",
+        "static inline void _meme_sha256_init(_MemeSha256Ctx* ctx) {",
         "    uint64_t primes[64];",
         "    size_t p_count = 0;",
         "    uint64_t cand = 2;",
@@ -3475,50 +3618,76 @@ def generate_c(ir: ProgramIR) -> str:
         "        if (is_p) primes[p_count++] = cand;",
         "        cand++;",
         "    }",
-        "    uint32_t h[8];",
         "    for (int i = 0; i < 8; ++i) {",
         "        double f = sqrt((double)primes[i]);",
-        "        h[i] = (uint32_t)((f - floor(f)) * 4294967296.0);",
+        "        ctx->h[i] = (uint32_t)((f - floor(f)) * 4294967296.0);",
         "    }",
-        "    uint32_t k[64];",
         "    for (int i = 0; i < 64; ++i) {",
         "        double f = cbrt((double)primes[i]);",
-        "        k[i] = (uint32_t)((f - floor(f)) * 4294967296.0);",
+        "        ctx->k[i] = (uint32_t)((f - floor(f)) * 4294967296.0);",
         "    }",
+        "    ctx->buf_len = 0;",
+        "    ctx->bit_len = 0;",
+        "}",
+        "static inline void _meme_sha256_compress(_MemeSha256Ctx* ctx, const uint8_t* chunk) {",
         "    uint32_t w[64];",
-        "    for (size_t offset = 0; offset < padded_len; offset += 64) {",
-        "        const uint8_t* chunk = &data[offset];",
-        "        for (int i = 0; i < 16; ++i) {",
-        "            w[i] = ((uint32_t)chunk[4*i] << 24) | ((uint32_t)chunk[4*i+1] << 16) | ((uint32_t)chunk[4*i+2] << 8) | (uint32_t)chunk[4*i+3];",
-        "        }",
-        "        for (int i = 16; i < 64; ++i) {",
-        "            uint32_t s0 = _meme_ror32(w[i - 15], 7) ^ _meme_ror32(w[i - 15], 18) ^ (w[i - 15] >> 3);",
-        "            uint32_t s1 = _meme_ror32(w[i - 2], 17) ^ _meme_ror32(w[i - 2], 19) ^ (w[i - 2] >> 10);",
-        "            w[i] = w[i - 16] + s0 + w[i - 7] + s1;",
-        "        }",
-        "        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];",
-        "        uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];",
-        "        for (int i = 0; i < 64; ++i) {",
-        "            uint32_t s1 = _meme_ror32(e, 6) ^ _meme_ror32(e, 11) ^ _meme_ror32(e, 25);",
-        "            uint32_t ch = (e & f) ^ ((~e) & g);",
-        "            uint32_t t1 = hh + s1 + ch + k[i] + w[i];",
-        "            uint32_t s0 = _meme_ror32(a, 2) ^ _meme_ror32(a, 13) ^ _meme_ror32(a, 22);",
-        "            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);",
-        "            uint32_t t2 = s0 + maj;",
-        "            hh = g; g = f; f = e; e = d + t1;",
-        "            d = c; c = b; b = a; a = t1 + t2;",
-        "        }",
-        "        h[0] += a; h[1] += b; h[2] += c; h[3] += d;",
-        "        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;",
+        "    for (int i = 0; i < 16; ++i) {",
+        "        w[i] = ((uint32_t)chunk[4*i] << 24) | ((uint32_t)chunk[4*i+1] << 16) | ((uint32_t)chunk[4*i+2] << 8) | (uint32_t)chunk[4*i+3];",
         "    }",
-        "    free(data);",
+        "    for (int i = 16; i < 64; ++i) {",
+        "        uint32_t s0 = _meme_ror32(w[i - 15], 7) ^ _meme_ror32(w[i - 15], 18) ^ (w[i - 15] >> 3);",
+        "        uint32_t s1 = _meme_ror32(w[i - 2], 17) ^ _meme_ror32(w[i - 2], 19) ^ (w[i - 2] >> 10);",
+        "        w[i] = w[i - 16] + s0 + w[i - 7] + s1;",
+        "    }",
+        "    uint32_t a = ctx->h[0], b = ctx->h[1], c = ctx->h[2], d = ctx->h[3];",
+        "    uint32_t e = ctx->h[4], f = ctx->h[5], g = ctx->h[6], hh = ctx->h[7];",
+        "    for (int i = 0; i < 64; ++i) {",
+        "        uint32_t s1 = _meme_ror32(e, 6) ^ _meme_ror32(e, 11) ^ _meme_ror32(e, 25);",
+        "        uint32_t ch = (e & f) ^ ((~e) & g);",
+        "        uint32_t t1 = hh + s1 + ch + ctx->k[i] + w[i];",
+        "        uint32_t s0 = _meme_ror32(a, 2) ^ _meme_ror32(a, 13) ^ _meme_ror32(a, 22);",
+        "        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);",
+        "        uint32_t t2 = s0 + maj;",
+        "        hh = g; g = f; f = e; e = d + t1;",
+        "        d = c; c = b; b = a; a = t1 + t2;",
+        "    }",
+        "    ctx->h[0] += a; ctx->h[1] += b; ctx->h[2] += c; ctx->h[3] += d;",
+        "    ctx->h[4] += e; ctx->h[5] += f; ctx->h[6] += g; ctx->h[7] += hh;",
+        "}",
+        "static inline void _meme_sha256_update(_MemeSha256Ctx* ctx, const uint8_t* data, size_t len) {",
+        "    ctx->bit_len += (uint64_t)len * 8ULL;",
+        "    size_t pos = 0;",
+        "    while (pos < len) {",
+        "        size_t take = 64 - ctx->buf_len;",
+        "        if (len - pos < take) take = len - pos;",
+        "        memcpy(ctx->buf + ctx->buf_len, data + pos, take);",
+        "        ctx->buf_len += take; pos += take;",
+        "        if (ctx->buf_len == 64) { _meme_sha256_compress(ctx, ctx->buf); ctx->buf_len = 0; }",
+        "    }",
+        "}",
+        "static inline const char* _meme_sha256_final(_MemeSha256Ctx* ctx) {",
+        "    uint64_t bl = ctx->bit_len;",
+        "    ctx->buf[ctx->buf_len++] = 0x80;",
+        "    if (ctx->buf_len > 56) {",
+        "        memset(ctx->buf + ctx->buf_len, 0, 64 - ctx->buf_len);",
+        "        _meme_sha256_compress(ctx, ctx->buf);",
+        "        ctx->buf_len = 0;",
+        "    }",
+        "    memset(ctx->buf + ctx->buf_len, 0, 56 - ctx->buf_len);",
+        "    for (int i = 0; i < 8; ++i) ctx->buf[56 + i] = (uint8_t)((bl >> ((7 - i) * 8)) & 0xFF);",
+        "    _meme_sha256_compress(ctx, ctx->buf);",
         "    char* res = (char*)malloc(65);",
         "    if (!res) exit(1);",
-        "    for (int i = 0; i < 8; ++i) {",
-        "        snprintf(res + (i * 8), 9, \"%08x\", h[i]);",
-        "    }",
+        "    for (int i = 0; i < 8; ++i) snprintf(res + (i * 8), 9, \"%08x\", ctx->h[i]);",
         "    res[64] = '\\0';",
         "    return res;",
+        "}",
+        "static inline const char* _meme_sha256_raw(const uint8_t* data, size_t len) {",
+        "    _MemeSha256Ctx ctx; _meme_sha256_init(&ctx); if (len > 0) _meme_sha256_update(&ctx, data, len); return _meme_sha256_final(&ctx);",
+        "}",
+        "static inline const char* _meme_sha256(const char* s) {",
+        "    if (!s) s = \"\";",
+        "    return _meme_sha256_raw((const uint8_t*)s, strlen(s));",
         "}",
         "",
     ]
@@ -5683,6 +5852,367 @@ def generate_c(ir: ProgramIR) -> str:
             "",
         ]
 
+    bytes_core_helpers: list[str] = []
+    if gen.uses_bytes:
+        bytes_core_helpers = [
+            "typedef struct { uint8_t* data; int64_t len; int64_t cap; int64_t* rc; } meme_bytes;",
+            "static inline meme_bytes _meme_bytes_new(void) {",
+            "    meme_bytes b; b.data = NULL; b.len = 0; b.cap = 0; b.rc = NULL; return b;",
+            "}",
+            "static inline meme_bytes _meme_bytes_copy(meme_bytes b) {",
+            "    if (b.rc) { (*b.rc)++; }",
+            "    return b;",
+            "}",
+            "static inline void _meme_bytes_detach(meme_bytes* b) {",
+            "    if (b->rc && *b->rc > 1) {",
+            "        (*b->rc)--;",
+            "        int64_t ncap = b->len > 0 ? b->len : 4;",
+            "        uint8_t* nd = (uint8_t*)malloc((size_t)ncap);",
+            "        int64_t* nrc = (int64_t*)malloc(sizeof(int64_t));",
+            "        if (!nd || !nrc) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "        *nrc = 1;",
+            "        if (b->len > 0 && b->data) memcpy(nd, b->data, (size_t)b->len);",
+            "        b->data = nd; b->cap = ncap; b->rc = nrc;",
+            "    }",
+            "}",
+            "static inline bool _meme_bytes_eq(meme_bytes a, meme_bytes b) {",
+            "    if (a.len != b.len) return false;",
+            "    if (a.len == 0) return true;",
+            "    return memcmp(a.data, b.data, (size_t)a.len) == 0;",
+            "}",
+            "static inline meme_bytes _meme_bytes_of_size(int64_t n) {",
+            "    if (n < 0 || n > 268435456LL) {",
+            "        fprintf(stderr, \"Error: bytes size out of range (0..268435456)\\n\");",
+            "        exit(1);",
+            "    }",
+            "    if (n == 0) return _meme_bytes_new();",
+            "    meme_bytes b;",
+            "    b.data = (uint8_t*)calloc((size_t)n, 1);",
+            "    b.rc = (int64_t*)malloc(sizeof(int64_t));",
+            "    if (!b.data || !b.rc) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    *b.rc = 1; b.len = n; b.cap = n;",
+            "    return b;",
+            "}",
+            "static inline meme_bytes _meme_bytes_from_raw(const uint8_t* src, size_t n) {",
+            "    if (n == 0) return _meme_bytes_new();",
+            "    meme_bytes b;",
+            "    b.data = (uint8_t*)malloc(n);",
+            "    b.rc = (int64_t*)malloc(sizeof(int64_t));",
+            "    if (!b.data || !b.rc) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    memcpy(b.data, src, n);",
+            "    *b.rc = 1; b.len = (int64_t)n; b.cap = (int64_t)n;",
+            "    return b;",
+            "}",
+            "static inline meme_bytes _meme_bytes_from_string(const char* s) {",
+            "    if (!s) return _meme_bytes_new();",
+            "    return _meme_bytes_from_raw((const uint8_t*)s, strlen(s));",
+            "}",
+            "static inline int64_t _meme_bytes_get(meme_bytes b, int64_t idx) {",
+            "    if (idx < 0 || idx >= b.len) {",
+            "        fprintf(stderr, \"Error: bytes index out of range\\n\");",
+            "        exit(1);",
+            "    }",
+            "    return (int64_t)b.data[idx];",
+            "}",
+            "static inline void _meme_bytes_set(meme_bytes* b, int64_t idx, int64_t val) {",
+            "    if (idx < 0 || idx >= b->len) {",
+            "        fprintf(stderr, \"Error: bytes index out of range\\n\");",
+            "        exit(1);",
+            "    }",
+            "    if (val < 0 || val > 255) {",
+            "        fprintf(stderr, \"Error: byte value out of range (0..255)\\n\");",
+            "        exit(1);",
+            "    }",
+            "    _meme_bytes_detach(b);",
+            "    b->data[idx] = (uint8_t)val;",
+            "}",
+            "static inline meme_bytes _meme_bytes_slice(meme_bytes b, int64_t start, int64_t end) {",
+            "    int64_t s = start < 0 ? 0 : (start > b.len ? b.len : start);",
+            "    int64_t e = end < 0 ? 0 : (end > b.len ? b.len : end);",
+            "    if (e <= s) return _meme_bytes_new();",
+            "    return _meme_bytes_from_raw(b.data + s, (size_t)(e - s));",
+            "}",
+            "static inline const char* _meme_bytes_to_hex(meme_bytes b) {",
+            "    static const char kHex[] = \"0123456789abcdef\";",
+            "    char* out = (char*)malloc((size_t)b.len * 2 + 1);",
+            "    if (!out) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    for (int64_t i = 0; i < b.len; ++i) {",
+            "        out[i * 2] = kHex[(b.data[i] >> 4) & 0x0F];",
+            "        out[i * 2 + 1] = kHex[b.data[i] & 0x0F];",
+            "    }",
+            "    out[b.len * 2] = '\\0';",
+            "    return out;",
+            "}",
+            "static inline const char* _meme_fmt_bytes(meme_bytes b) {",
+            "    char* buf = (char*)malloc(40);",
+            "    if (!buf) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    snprintf(buf, 40, \"Bytes(%lld)\", (long long)b.len);",
+            "    return buf;",
+            "}",
+            "static inline const char* _meme_sha256_bytes(meme_bytes b) {",
+            "    return _meme_sha256_raw(b.len > 0 ? b.data : (const uint8_t*)\"\", (size_t)b.len);",
+            "}",
+            "",
+        ]
+        if gen.uses_base64:
+            bytes_core_helpers.extend([
+                "static inline const char* _meme_base64_encode(meme_bytes b) {",
+                "    static const char kT[] = \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/\";",
+                "    size_t n = (size_t)b.len;",
+                "    size_t out_len = ((n + 2) / 3) * 4;",
+                "    char* out = (char*)malloc(out_len + 1);",
+                "    if (!out) { printf(\"Error: out of memory\\n\"); exit(1); }",
+                "    size_t w = 0;",
+                "    for (size_t i = 0; i < n; i += 3) {",
+                "        uint32_t a = b.data[i];",
+                "        uint32_t b1 = (i + 1 < n) ? b.data[i + 1] : 0;",
+                "        uint32_t c1 = (i + 2 < n) ? b.data[i + 2] : 0;",
+                "        uint32_t tri = (a << 16) | (b1 << 8) | c1;",
+                "        out[w++] = kT[(tri >> 18) & 63];",
+                "        out[w++] = kT[(tri >> 12) & 63];",
+                "        out[w++] = (i + 1 < n) ? kT[(tri >> 6) & 63] : '=';",
+                "        out[w++] = (i + 2 < n) ? kT[tri & 63] : '=';",
+                "    }",
+                "    out[w] = '\\0';",
+                "    return out;",
+                "}",
+                "",
+            ])
+
+    bytes_late_helpers: list[str] = []
+    if gen.uses_sha256_file or gen.uses_read_file_bytes or gen.uses_read_file_bytes_chunk:
+        bytes_late_helpers.extend([
+            "static inline int _meme_open_readonly_nofollow(const char* p) {",
+            "    if (!p || p[0] == '\\0' || p[strlen(p) - 1] == '/' || _meme_has_symlink_ancestor(p)) return -1;",
+            "    int fd = open(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);",
+            "    if (fd < 0) return -1;",
+            "    struct stat st;",
+            "    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return -1; }",
+            "    int fl = fcntl(fd, F_GETFL, 0);",
+            "    if (fl >= 0) fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);",
+            "    return fd;",
+            "}",
+            "",
+        ])
+    if gen.uses_sha256_file:
+        bytes_late_helpers.extend([
+            "static inline meme_opt_String _meme_sha256_file(const char* path) {",
+            "    const char* p = _meme_trim(path);",
+            "    int fd = _meme_open_readonly_nofollow(p);",
+            "    if (fd < 0) return (meme_opt_String){0};",
+            "    _MemeSha256Ctx ctx; _meme_sha256_init(&ctx);",
+            "    uint8_t buf[65536];",
+            "    for (;;) {",
+            "        ssize_t n = read(fd, buf, sizeof(buf));",
+            "        if (n > 0) { _meme_sha256_update(&ctx, buf, (size_t)n); continue; }",
+            "        if (n == 0) break;",
+            "        if (errno == EINTR) continue;",
+            "        close(fd); return (meme_opt_String){0};",
+            "    }",
+            "    close(fd);",
+            "    return (meme_opt_String){ .present = true, .value = _meme_sha256_final(&ctx) };",
+            "}",
+            "",
+        ])
+    if gen.uses_bytes_from_list:
+        bytes_late_helpers.extend([
+            "static inline meme_bytes _meme_bytes_from_list(meme_list_Int xs) {",
+            "    if (xs.len == 0) return _meme_bytes_new();",
+            "    meme_bytes b = _meme_bytes_of_size(xs.len);",
+            "    for (int64_t i = 0; i < xs.len; ++i) {",
+            "        int64_t v = xs.data[i];",
+            "        if (v < 0 || v > 255) {",
+            "            fprintf(stderr, \"Error: byte value out of range (0..255)\\n\");",
+            "            exit(1);",
+            "        }",
+            "        b.data[i] = (uint8_t)v;",
+            "    }",
+            "    return b;",
+            "}",
+            "",
+        ])
+    if gen.uses_string_from_bytes:
+        bytes_late_helpers.extend([
+            "static inline bool _meme_is_valid_utf8_no_nul(meme_bytes b) {",
+            "    int64_t i = 0, n = b.len;",
+            "    while (i < n) {",
+            "        uint8_t c0 = b.data[i];",
+            "        if (c0 == 0) return false;",
+            "        if (c0 < 0x80) { ++i; continue; }",
+            "        if (c0 >= 0xC2 && c0 <= 0xDF) {",
+            "            if (i + 1 >= n || (b.data[i + 1] & 0xC0) != 0x80) return false;",
+            "            i += 2; continue;",
+            "        }",
+            "        if (c0 >= 0xE0 && c0 <= 0xEF) {",
+            "            if (i + 2 >= n) return false;",
+            "            uint8_t c1 = b.data[i + 1], c2 = b.data[i + 2];",
+            "            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) return false;",
+            "            if ((c0 == 0xE0 && c1 < 0xA0) || (c0 == 0xED && c1 >= 0xA0)) return false;",
+            "            i += 3; continue;",
+            "        }",
+            "        if (c0 >= 0xF0 && c0 <= 0xF4) {",
+            "            if (i + 3 >= n) return false;",
+            "            uint8_t c1 = b.data[i + 1], c2 = b.data[i + 2], c3 = b.data[i + 3];",
+            "            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) return false;",
+            "            if ((c0 == 0xF0 && c1 < 0x90) || (c0 == 0xF4 && c1 >= 0x90)) return false;",
+            "            i += 4; continue;",
+            "        }",
+            "        return false;",
+            "    }",
+            "    return true;",
+            "}",
+            "static inline meme_opt_String _meme_string_from_bytes(meme_bytes b) {",
+            "    if (!_meme_is_valid_utf8_no_nul(b)) return (meme_opt_String){0};",
+            "    char* s = (char*)malloc((size_t)b.len + 1);",
+            "    if (!s) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    if (b.len > 0) memcpy(s, b.data, (size_t)b.len);",
+            "    s[b.len] = '\\0';",
+            "    return (meme_opt_String){ .present = true, .value = s };",
+            "}",
+            "",
+        ])
+    if gen.uses_base64_decode:
+        bytes_late_helpers.extend([
+            "static inline int _meme_b64_val(unsigned char c) {",
+            "    if (c >= 'A' && c <= 'Z') return (int)(c - 'A');",
+            "    if (c >= 'a' && c <= 'z') return (int)(c - 'a' + 26);",
+            "    if (c >= '0' && c <= '9') return (int)(c - '0' + 52);",
+            "    if (c == '+') return 62;",
+            "    if (c == '/') return 63;",
+            "    return -1;",
+            "}",
+            "static inline meme_opt_Bytes _meme_base64_decode(const char* s) {",
+            "    if (!s || s[0] == '\\0') return (meme_opt_Bytes){ .present = true, .value = _meme_bytes_new() };",
+            "    size_t slen = strlen(s);",
+            "    if (slen % 4 != 0) return (meme_opt_Bytes){0};",
+            "    size_t cap = (slen / 4) * 3;",
+            "    uint8_t* tmp = (uint8_t*)malloc(cap > 0 ? cap : 1);",
+            "    if (!tmp) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    size_t w = 0;",
+            "    for (size_t i = 0; i < slen; i += 4) {",
+            "        unsigned char c0 = (unsigned char)s[i], c1 = (unsigned char)s[i+1], c2 = (unsigned char)s[i+2], c3 = (unsigned char)s[i+3];",
+            "        int v0 = _meme_b64_val(c0), v1 = _meme_b64_val(c1);",
+            "        if (v0 < 0 || v1 < 0) { free(tmp); return (meme_opt_Bytes){0}; }",
+            "        if (c2 == '=') {",
+            "            if (c3 != '=' || i + 4 != slen || (v1 & 0x0F) != 0) { free(tmp); return (meme_opt_Bytes){0}; }",
+            "            tmp[w++] = (uint8_t)((v0 << 2) | (v1 >> 4));",
+            "        } else if (c3 == '=') {",
+            "            if (i + 4 != slen) { free(tmp); return (meme_opt_Bytes){0}; }",
+            "            int v2 = _meme_b64_val(c2);",
+            "            if (v2 < 0 || (v2 & 0x03) != 0) { free(tmp); return (meme_opt_Bytes){0}; }",
+            "            tmp[w++] = (uint8_t)((v0 << 2) | (v1 >> 4));",
+            "            tmp[w++] = (uint8_t)(((v1 & 0x0F) << 4) | (v2 >> 2));",
+            "        } else {",
+            "            int v2 = _meme_b64_val(c2), v3 = _meme_b64_val(c3);",
+            "            if (v2 < 0 || v3 < 0) { free(tmp); return (meme_opt_Bytes){0}; }",
+            "            tmp[w++] = (uint8_t)((v0 << 2) | (v1 >> 4));",
+            "            tmp[w++] = (uint8_t)(((v1 & 0x0F) << 4) | (v2 >> 2));",
+            "            tmp[w++] = (uint8_t)(((v2 & 0x03) << 6) | v3);",
+            "        }",
+            "    }",
+            "    meme_bytes out = _meme_bytes_from_raw(tmp, w);",
+            "    free(tmp);",
+            "    return (meme_opt_Bytes){ .present = true, .value = out };",
+            "}",
+            "",
+        ])
+    if gen.uses_read_file_bytes:
+        bytes_late_helpers.extend([
+            "static inline meme_opt_Bytes _meme_read_file_bytes(const char* path) {",
+            "    const char* p = _meme_trim(path);",
+            "    int fd = _meme_open_readonly_nofollow(p);",
+            "    if (fd < 0) return (meme_opt_Bytes){0};",
+            "    struct stat st;",
+            "    if (fstat(fd, &st) != 0 || st.st_size < 0 || st.st_size > 268435456LL) { close(fd); return (meme_opt_Bytes){0}; }",
+            "    size_t sz = (size_t)st.st_size;",
+            "    if (sz == 0) { close(fd); return (meme_opt_Bytes){ .present = true, .value = _meme_bytes_new() }; }",
+            "    uint8_t* buf = (uint8_t*)malloc(sz);",
+            "    if (!buf) { close(fd); return (meme_opt_Bytes){0}; }",
+            "    size_t got = 0;",
+            "    while (got < sz) {",
+            "        ssize_t n = read(fd, buf + got, (sz - got) < 65536 ? (sz - got) : 65536);",
+            "        if (n > 0) { got += (size_t)n; continue; }",
+            "        if (n == 0) break;",
+            "        if (errno == EINTR) continue;",
+            "        free(buf); close(fd); return (meme_opt_Bytes){0};",
+            "    }",
+            "    close(fd);",
+            "    meme_bytes out = _meme_bytes_from_raw(buf, got);",
+            "    free(buf);",
+            "    return (meme_opt_Bytes){ .present = true, .value = out };",
+            "}",
+            "",
+        ])
+    if gen.uses_read_file_bytes_chunk:
+        bytes_late_helpers.extend([
+            "static inline meme_opt_Bytes _meme_read_file_bytes_chunk(int64_t count, const char* path, int64_t offset) {",
+            "    if (count < 0 || count > 268435456LL || offset < 0) return (meme_opt_Bytes){0};",
+            "    const char* p = _meme_trim(path);",
+            "    int fd = _meme_open_readonly_nofollow(p);",
+            "    if (fd < 0) return (meme_opt_Bytes){0};",
+            "    struct stat st;",
+            "    if (fstat(fd, &st) != 0) { close(fd); return (meme_opt_Bytes){0}; }",
+            "    if (count == 0 || offset >= (int64_t)st.st_size) { close(fd); return (meme_opt_Bytes){ .present = true, .value = _meme_bytes_new() }; }",
+            "    int64_t rem = (int64_t)st.st_size - offset;",
+            "    size_t want = (size_t)(count < rem ? count : rem);",
+            "    uint8_t* buf = (uint8_t*)malloc(want);",
+            "    if (!buf) { close(fd); return (meme_opt_Bytes){0}; }",
+            "    size_t got = 0;",
+            "    while (got < want) {",
+            "        size_t need = (want - got) < 65536 ? (want - got) : 65536;",
+            "        ssize_t n = pread(fd, buf + got, need, (off_t)(offset + (int64_t)got));",
+            "        if (n > 0) { got += (size_t)n; continue; }",
+            "        if (n == 0) break;",
+            "        if (errno == EINTR) continue;",
+            "        free(buf); close(fd); return (meme_opt_Bytes){0};",
+            "    }",
+            "    close(fd);",
+            "    meme_bytes out = _meme_bytes_from_raw(buf, got);",
+            "    free(buf);",
+            "    return (meme_opt_Bytes){ .present = true, .value = out };",
+            "}",
+            "",
+        ])
+    if gen.uses_write_file_bytes:
+        bytes_late_helpers.extend([
+            "static inline void _meme_write_file_bytes(const char* path, meme_bytes data) {",
+            "    const char* p = _meme_trim(path);",
+            "    struct stat lst;",
+            "    if (!p || p[0] == '\\0' || p[strlen(p) - 1] == '/' || _meme_has_symlink_ancestor(p) || (lstat(p, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode)))) {",
+            "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
+            "        exit(1);",
+            "    }",
+            "    const char* slash = strrchr(p, '/');",
+            "    size_t dir_len = slash ? (size_t)(slash - p + 1) : 0;",
+            "    char* tmp_path = (char*)malloc(dir_len + 32);",
+            "    if (!tmp_path) { printf(\"Error writing file: %s\\n\", path ? path : \"\"); exit(1); }",
+            "    if (dir_len > 0) memcpy(tmp_path, p, dir_len);",
+            "    memcpy(tmp_path + dir_len, \".meme_tmp_XXXXXX\", 17);",
+            "    int fd = mkstemp(tmp_path);",
+            "    if (fd >= 0) {",
+            "        mode_t _m = umask(0); umask(_m);",
+            "        if (fchmod(fd, 0666 & ~_m) != 0) { close(fd); unlink(tmp_path); fd = -1; }",
+            "    }",
+            "    if (fd < 0) { free(tmp_path); printf(\"Error writing file: %s\\n\", path ? path : \"\"); exit(1); }",
+            "    int64_t off = 0;",
+            "    while (off < data.len) {",
+            "        ssize_t n = write(fd, data.data + off, (size_t)(data.len - off));",
+            "        if (n > 0) { off += (int64_t)n; continue; }",
+            "        if (n < 0 && errno == EINTR) continue;",
+            "        close(fd); unlink(tmp_path); free(tmp_path);",
+            "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
+            "        exit(1);",
+            "    }",
+            "    if (close(fd) != 0 || (lstat(p, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) || rename(tmp_path, p) != 0) {",
+            "        unlink(tmp_path); free(tmp_path);",
+            "        printf(\"Error writing file: %s\\n\", path ? path : \"\");",
+            "        exit(1);",
+            "    }",
+            "    free(tmp_path);",
+            "}",
+            "",
+        ])
+
     out = (
         headers
         + record_fwd_decls
@@ -5694,6 +6224,7 @@ def generate_c(ir: ProgramIR) -> str:
         + argv_helpers
         + random_helpers
         + csprng_helpers
+        + bytes_core_helpers
         + json_helpers
         + struct_decls
         + all_protos
@@ -5707,6 +6238,7 @@ def generate_c(ir: ProgramIR) -> str:
         + opt_file_helpers
         + process_helpers
         + terminal_helpers
+        + bytes_late_helpers
         + fn_fwd_decls
         + fn_blocks
         + main_lines

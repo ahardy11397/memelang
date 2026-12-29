@@ -433,20 +433,14 @@ function get_c_str_helpers() -> List<String>:
     append "static inline uint32_t _meme_ror32(uint32_t x, uint32_t n) {" to lines
     append "    return (x >> n) | (x << (32 - n));" to lines
     append "}" to lines
-    append "static inline const char* _meme_sha256(const char* s) {" to lines
-    append "    if (!s) s = \"\";" to lines
-    append "    size_t s_len = strlen(s);" to lines
-    append "    uint64_t bit_len = (uint64_t)s_len * 8;" to lines
-    append "    size_t padded_len = s_len + 1;" to lines
-    append "    while ((padded_len % 64) != 56) padded_len++;" to lines
-    append "    padded_len += 8;" to lines
-    append "    uint8_t* data = (uint8_t*)calloc(padded_len, 1);" to lines
-    append "    if (!data) exit(1);" to lines
-    append "    memcpy(data, s, s_len);" to lines
-    append "    data[s_len] = 0x80;" to lines
-    append "    for (int i = 7; i >= 0; --i) {" to lines
-    append "        data[padded_len - 8 + (7 - i)] = (uint8_t)((bit_len >> (i * 8)) & 0xff);" to lines
-    append "    }" to lines
+    append "typedef struct {" to lines
+    append "    uint32_t h[8];" to lines
+    append "    uint32_t k[64];" to lines
+    append "    uint8_t buf[64];" to lines
+    append "    size_t buf_len;" to lines
+    append "    uint64_t bit_len;" to lines
+    append "} _MemeSha256Ctx;" to lines
+    append "static inline void _meme_sha256_init(_MemeSha256Ctx* ctx) {" to lines
     append "    uint64_t primes[64];" to lines
     append "    size_t p_count = 0;" to lines
     append "    uint64_t cand = 2;" to lines
@@ -459,50 +453,76 @@ function get_c_str_helpers() -> List<String>:
     append "        if (is_p) primes[p_count++] = cand;" to lines
     append "        cand++;" to lines
     append "    }" to lines
-    append "    uint32_t h[8];" to lines
     append "    for (int i = 0; i < 8; ++i) {" to lines
     append "        double f = sqrt((double)primes[i]);" to lines
-    append "        h[i] = (uint32_t)((f - floor(f)) * 4294967296.0);" to lines
+    append "        ctx->h[i] = (uint32_t)((f - floor(f)) * 4294967296.0);" to lines
     append "    }" to lines
-    append "    uint32_t k[64];" to lines
     append "    for (int i = 0; i < 64; ++i) {" to lines
     append "        double f = cbrt((double)primes[i]);" to lines
-    append "        k[i] = (uint32_t)((f - floor(f)) * 4294967296.0);" to lines
+    append "        ctx->k[i] = (uint32_t)((f - floor(f)) * 4294967296.0);" to lines
     append "    }" to lines
+    append "    ctx->buf_len = 0;" to lines
+    append "    ctx->bit_len = 0;" to lines
+    append "}" to lines
+    append "static inline void _meme_sha256_compress(_MemeSha256Ctx* ctx, const uint8_t* chunk) {" to lines
     append "    uint32_t w[64];" to lines
-    append "    for (size_t offset = 0; offset < padded_len; offset += 64) {" to lines
-    append "        const uint8_t* chunk = &data[offset];" to lines
-    append "        for (int i = 0; i < 16; ++i) {" to lines
-    append "            w[i] = ((uint32_t)chunk[4*i] << 24) | ((uint32_t)chunk[4*i+1] << 16) | ((uint32_t)chunk[4*i+2] << 8) | (uint32_t)chunk[4*i+3];" to lines
-    append "        }" to lines
-    append "        for (int i = 16; i < 64; ++i) {" to lines
-    append "            uint32_t s0 = _meme_ror32(w[i - 15], 7) ^ _meme_ror32(w[i - 15], 18) ^ (w[i - 15] >> 3);" to lines
-    append "            uint32_t s1 = _meme_ror32(w[i - 2], 17) ^ _meme_ror32(w[i - 2], 19) ^ (w[i - 2] >> 10);" to lines
-    append "            w[i] = w[i - 16] + s0 + w[i - 7] + s1;" to lines
-    append "        }" to lines
-    append "        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];" to lines
-    append "        uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];" to lines
-    append "        for (int i = 0; i < 64; ++i) {" to lines
-    append "            uint32_t s1 = _meme_ror32(e, 6) ^ _meme_ror32(e, 11) ^ _meme_ror32(e, 25);" to lines
-    append "            uint32_t ch = (e & f) ^ ((~e) & g);" to lines
-    append "            uint32_t t1 = hh + s1 + ch + k[i] + w[i];" to lines
-    append "            uint32_t s0 = _meme_ror32(a, 2) ^ _meme_ror32(a, 13) ^ _meme_ror32(a, 22);" to lines
-    append "            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);" to lines
-    append "            uint32_t t2 = s0 + maj;" to lines
-    append "            hh = g; g = f; f = e; e = d + t1;" to lines
-    append "            d = c; c = b; b = a; a = t1 + t2;" to lines
-    append "        }" to lines
-    append "        h[0] += a; h[1] += b; h[2] += c; h[3] += d;" to lines
-    append "        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;" to lines
+    append "    for (int i = 0; i < 16; ++i) {" to lines
+    append "        w[i] = ((uint32_t)chunk[4*i] << 24) | ((uint32_t)chunk[4*i+1] << 16) | ((uint32_t)chunk[4*i+2] << 8) | (uint32_t)chunk[4*i+3];" to lines
     append "    }" to lines
-    append "    free(data);" to lines
+    append "    for (int i = 16; i < 64; ++i) {" to lines
+    append "        uint32_t s0 = _meme_ror32(w[i - 15], 7) ^ _meme_ror32(w[i - 15], 18) ^ (w[i - 15] >> 3);" to lines
+    append "        uint32_t s1 = _meme_ror32(w[i - 2], 17) ^ _meme_ror32(w[i - 2], 19) ^ (w[i - 2] >> 10);" to lines
+    append "        w[i] = w[i - 16] + s0 + w[i - 7] + s1;" to lines
+    append "    }" to lines
+    append "    uint32_t a = ctx->h[0], b = ctx->h[1], c = ctx->h[2], d = ctx->h[3];" to lines
+    append "    uint32_t e = ctx->h[4], f = ctx->h[5], g = ctx->h[6], hh = ctx->h[7];" to lines
+    append "    for (int i = 0; i < 64; ++i) {" to lines
+    append "        uint32_t s1 = _meme_ror32(e, 6) ^ _meme_ror32(e, 11) ^ _meme_ror32(e, 25);" to lines
+    append "        uint32_t ch = (e & f) ^ ((~e) & g);" to lines
+    append "        uint32_t t1 = hh + s1 + ch + ctx->k[i] + w[i];" to lines
+    append "        uint32_t s0 = _meme_ror32(a, 2) ^ _meme_ror32(a, 13) ^ _meme_ror32(a, 22);" to lines
+    append "        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);" to lines
+    append "        uint32_t t2 = s0 + maj;" to lines
+    append "        hh = g; g = f; f = e; e = d + t1;" to lines
+    append "        d = c; c = b; b = a; a = t1 + t2;" to lines
+    append "    }" to lines
+    append "    ctx->h[0] += a; ctx->h[1] += b; ctx->h[2] += c; ctx->h[3] += d;" to lines
+    append "    ctx->h[4] += e; ctx->h[5] += f; ctx->h[6] += g; ctx->h[7] += hh;" to lines
+    append "}" to lines
+    append "static inline void _meme_sha256_update(_MemeSha256Ctx* ctx, const uint8_t* data, size_t len) {" to lines
+    append "    ctx->bit_len += (uint64_t)len * 8ULL;" to lines
+    append "    size_t pos = 0;" to lines
+    append "    while (pos < len) {" to lines
+    append "        size_t take = 64 - ctx->buf_len;" to lines
+    append "        if (len - pos < take) take = len - pos;" to lines
+    append "        memcpy(ctx->buf + ctx->buf_len, data + pos, take);" to lines
+    append "        ctx->buf_len += take; pos += take;" to lines
+    append "        if (ctx->buf_len == 64) { _meme_sha256_compress(ctx, ctx->buf); ctx->buf_len = 0; }" to lines
+    append "    }" to lines
+    append "}" to lines
+    append "static inline const char* _meme_sha256_final(_MemeSha256Ctx* ctx) {" to lines
+    append "    uint64_t bl = ctx->bit_len;" to lines
+    append "    ctx->buf[ctx->buf_len++] = 0x80;" to lines
+    append "    if (ctx->buf_len > 56) {" to lines
+    append "        memset(ctx->buf + ctx->buf_len, 0, 64 - ctx->buf_len);" to lines
+    append "        _meme_sha256_compress(ctx, ctx->buf);" to lines
+    append "        ctx->buf_len = 0;" to lines
+    append "    }" to lines
+    append "    memset(ctx->buf + ctx->buf_len, 0, 56 - ctx->buf_len);" to lines
+    append "    for (int i = 0; i < 8; ++i) ctx->buf[56 + i] = (uint8_t)((bl >> ((7 - i) * 8)) & 0xFF);" to lines
+    append "    _meme_sha256_compress(ctx, ctx->buf);" to lines
     append "    char* res = (char*)malloc(65);" to lines
     append "    if (!res) exit(1);" to lines
-    append "    for (int i = 0; i < 8; ++i) {" to lines
-    append "        snprintf(res + (i * 8), 9, \"%08x\", h[i]);" to lines
-    append "    }" to lines
+    append "    for (int i = 0; i < 8; ++i) snprintf(res + (i * 8), 9, \"%08x\", ctx->h[i]);" to lines
     append "    res[64] = '\\0';" to lines
     append "    return res;" to lines
+    append "}" to lines
+    append "static inline const char* _meme_sha256_raw(const uint8_t* data, size_t len) {" to lines
+    append "    _MemeSha256Ctx ctx; _meme_sha256_init(&ctx); if (len > 0) _meme_sha256_update(&ctx, data, len); return _meme_sha256_final(&ctx);" to lines
+    append "}" to lines
+    append "static inline const char* _meme_sha256(const char* s) {" to lines
+    append "    if (!s) s = \"\";" to lines
+    append "    return _meme_sha256_raw((const uint8_t*)s, strlen(s));" to lines
     append "}" to lines
     append "" to lines
     return lines
@@ -2534,4 +2554,341 @@ function get_c_math_helpers() -> List<String>:
     append "    return r;" to lines
     append "}" to lines
     append "" to lines
+    return lines
+
+function get_c_bytes_core_helpers(uses_base64: Bool) -> List<String>:
+    define lines: List<String> as empty List<String>
+    append "typedef struct { uint8_t* data; int64_t len; int64_t cap; int64_t* rc; } meme_bytes;" to lines
+    append "static inline meme_bytes _meme_bytes_new(void) {" to lines
+    append "    meme_bytes b; b.data = NULL; b.len = 0; b.cap = 0; b.rc = NULL; return b;" to lines
+    append "}" to lines
+    append "static inline meme_bytes _meme_bytes_copy(meme_bytes b) {" to lines
+    append "    if (b.rc) { (*b.rc)++; }" to lines
+    append "    return b;" to lines
+    append "}" to lines
+    append "static inline void _meme_bytes_detach(meme_bytes* b) {" to lines
+    append "    if (b->rc && *b->rc > 1) {" to lines
+    append "        (*b->rc)--;" to lines
+    append "        int64_t ncap = b->len > 0 ? b->len : 4;" to lines
+    append "        uint8_t* nd = (uint8_t*)malloc((size_t)ncap);" to lines
+    append "        int64_t* nrc = (int64_t*)malloc(sizeof(int64_t));" to lines
+    append "        if (!nd || !nrc) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+    append "        *nrc = 1;" to lines
+    append "        if (b->len > 0 && b->data) memcpy(nd, b->data, (size_t)b->len);" to lines
+    append "        b->data = nd; b->cap = ncap; b->rc = nrc;" to lines
+    append "    }" to lines
+    append "}" to lines
+    append "static inline bool _meme_bytes_eq(meme_bytes a, meme_bytes b) {" to lines
+    append "    if (a.len != b.len) return false;" to lines
+    append "    if (a.len == 0) return true;" to lines
+    append "    return memcmp(a.data, b.data, (size_t)a.len) == 0;" to lines
+    append "}" to lines
+    append "static inline meme_bytes _meme_bytes_of_size(int64_t n) {" to lines
+    append "    if (n < 0 || n > 268435456LL) {" to lines
+    append "        fprintf(stderr, \"Error: bytes size out of range (0..268435456)\\n\");" to lines
+    append "        exit(1);" to lines
+    append "    }" to lines
+    append "    if (n == 0) return _meme_bytes_new();" to lines
+    append "    meme_bytes b;" to lines
+    append "    b.data = (uint8_t*)calloc((size_t)n, 1);" to lines
+    append "    b.rc = (int64_t*)malloc(sizeof(int64_t));" to lines
+    append "    if (!b.data || !b.rc) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+    append "    *b.rc = 1; b.len = n; b.cap = n;" to lines
+    append "    return b;" to lines
+    append "}" to lines
+    append "static inline meme_bytes _meme_bytes_from_raw(const uint8_t* src, size_t n) {" to lines
+    append "    if (n == 0) return _meme_bytes_new();" to lines
+    append "    meme_bytes b;" to lines
+    append "    b.data = (uint8_t*)malloc(n);" to lines
+    append "    b.rc = (int64_t*)malloc(sizeof(int64_t));" to lines
+    append "    if (!b.data || !b.rc) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+    append "    memcpy(b.data, src, n);" to lines
+    append "    *b.rc = 1; b.len = (int64_t)n; b.cap = (int64_t)n;" to lines
+    append "    return b;" to lines
+    append "}" to lines
+    append "static inline meme_bytes _meme_bytes_from_string(const char* s) {" to lines
+    append "    if (!s) return _meme_bytes_new();" to lines
+    append "    return _meme_bytes_from_raw((const uint8_t*)s, strlen(s));" to lines
+    append "}" to lines
+    append "static inline int64_t _meme_bytes_get(meme_bytes b, int64_t idx) {" to lines
+    append "    if (idx < 0 || idx >= b.len) {" to lines
+    append "        fprintf(stderr, \"Error: bytes index out of range\\n\");" to lines
+    append "        exit(1);" to lines
+    append "    }" to lines
+    append "    return (int64_t)b.data[idx];" to lines
+    append "}" to lines
+    append "static inline void _meme_bytes_set(meme_bytes* b, int64_t idx, int64_t val) {" to lines
+    append "    if (idx < 0 || idx >= b->len) {" to lines
+    append "        fprintf(stderr, \"Error: bytes index out of range\\n\");" to lines
+    append "        exit(1);" to lines
+    append "    }" to lines
+    append "    if (val < 0 || val > 255) {" to lines
+    append "        fprintf(stderr, \"Error: byte value out of range (0..255)\\n\");" to lines
+    append "        exit(1);" to lines
+    append "    }" to lines
+    append "    _meme_bytes_detach(b);" to lines
+    append "    b->data[idx] = (uint8_t)val;" to lines
+    append "}" to lines
+    append "static inline meme_bytes _meme_bytes_slice(meme_bytes b, int64_t start, int64_t end) {" to lines
+    append "    int64_t s = start < 0 ? 0 : (start > b.len ? b.len : start);" to lines
+    append "    int64_t e = end < 0 ? 0 : (end > b.len ? b.len : end);" to lines
+    append "    if (e <= s) return _meme_bytes_new();" to lines
+    append "    return _meme_bytes_from_raw(b.data + s, (size_t)(e - s));" to lines
+    append "}" to lines
+    append "static inline const char* _meme_bytes_to_hex(meme_bytes b) {" to lines
+    append "    static const char kHex[] = \"0123456789abcdef\";" to lines
+    append "    char* out = (char*)malloc((size_t)b.len * 2 + 1);" to lines
+    append "    if (!out) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+    append "    for (int64_t i = 0; i < b.len; ++i) {" to lines
+    append "        out[i * 2] = kHex[(b.data[i] >> 4) & 0x0F];" to lines
+    append "        out[i * 2 + 1] = kHex[b.data[i] & 0x0F];" to lines
+    append "    }" to lines
+    append "    out[b.len * 2] = '\\0';" to lines
+    append "    return out;" to lines
+    append "}" to lines
+    append "static inline const char* _meme_fmt_bytes(meme_bytes b) {" to lines
+    append "    char* buf = (char*)malloc(40);" to lines
+    append "    if (!buf) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+    append "    snprintf(buf, 40, \"Bytes(%lld)\", (long long)b.len);" to lines
+    append "    return buf;" to lines
+    append "}" to lines
+    append "static inline const char* _meme_sha256_bytes(meme_bytes b) {" to lines
+    append "    return _meme_sha256_raw(b.len > 0 ? b.data : (const uint8_t*)\"\", (size_t)b.len);" to lines
+    append "}" to lines
+    if uses_base64:
+        append "static inline const char* _meme_base64_encode(meme_bytes b) {" to lines
+        append "    static const char kT[] = \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/\";" to lines
+        append "    size_t n = (size_t)b.len;" to lines
+        append "    size_t out_len = ((n + 2) / 3) * 4;" to lines
+        append "    char* out = (char*)malloc(out_len + 1);" to lines
+        append "    if (!out) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+        append "    size_t w = 0;" to lines
+        append "    for (size_t i = 0; i < n; i += 3) {" to lines
+        append "        uint32_t a = b.data[i];" to lines
+        append "        uint32_t b1 = (i + 1 < n) ? b.data[i + 1] : 0;" to lines
+        append "        uint32_t c1 = (i + 2 < n) ? b.data[i + 2] : 0;" to lines
+        append "        uint32_t tri = (a << 16) | (b1 << 8) | c1;" to lines
+        append "        out[w++] = kT[(tri >> 18) & 63];" to lines
+        append "        out[w++] = kT[(tri >> 12) & 63];" to lines
+        append "        out[w++] = (i + 1 < n) ? kT[(tri >> 6) & 63] : '=';" to lines
+        append "        out[w++] = (i + 2 < n) ? kT[tri & 63] : '=';" to lines
+        append "    }" to lines
+        append "    out[w] = '\\0';" to lines
+        append "    return out;" to lines
+        append "}" to lines
+    append "" to lines
+    return lines
+
+function get_c_bytes_late_helpers(uses_sha256_file: Bool, uses_bytes_from_list: Bool, uses_string_from_bytes: Bool, uses_base64_decode: Bool, uses_read_file_bytes: Bool, uses_read_file_bytes_chunk: Bool, uses_write_file_bytes: Bool) -> List<String>:
+    define lines: List<String> as empty List<String>
+    if uses_sha256_file or uses_read_file_bytes or uses_read_file_bytes_chunk:
+        append "static inline int _meme_open_readonly_nofollow(const char* p) {" to lines
+        append "    if (!p || p[0] == '\\0' || p[strlen(p) - 1] == '/' || _meme_has_symlink_ancestor(p)) return -1;" to lines
+        append "    int fd = open(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);" to lines
+        append "    if (fd < 0) return -1;" to lines
+        append "    struct stat st;" to lines
+        append "    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return -1; }" to lines
+        append "    int fl = fcntl(fd, F_GETFL, 0);" to lines
+        append "    if (fl >= 0) fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);" to lines
+        append "    return fd;" to lines
+        append "}" to lines
+    if uses_sha256_file:
+        append "static inline meme_opt_String _meme_sha256_file(const char* path) {" to lines
+        append "    const char* p = _meme_trim(path);" to lines
+        append "    int fd = _meme_open_readonly_nofollow(p);" to lines
+        append "    if (fd < 0) return (meme_opt_String){0};" to lines
+        append "    _MemeSha256Ctx ctx; _meme_sha256_init(&ctx);" to lines
+        append "    uint8_t buf[65536];" to lines
+        append "    for (;;) {" to lines
+        append "        ssize_t n = read(fd, buf, sizeof(buf));" to lines
+        append "        if (n > 0) { _meme_sha256_update(&ctx, buf, (size_t)n); continue; }" to lines
+        append "        if (n == 0) break;" to lines
+        append "        if (errno == EINTR) continue;" to lines
+        append "        close(fd); return (meme_opt_String){0};" to lines
+        append "    }" to lines
+        append "    close(fd);" to lines
+        append "    return (meme_opt_String){ .present = true, .value = _meme_sha256_final(&ctx) };" to lines
+        append "}" to lines
+    if uses_bytes_from_list:
+        append "static inline meme_bytes _meme_bytes_from_list(meme_list_Int xs) {" to lines
+        append "    if (xs.len == 0) return _meme_bytes_new();" to lines
+        append "    meme_bytes b = _meme_bytes_of_size(xs.len);" to lines
+        append "    for (int64_t i = 0; i < xs.len; ++i) {" to lines
+        append "        int64_t v = xs.data[i];" to lines
+        append "        if (v < 0 || v > 255) {" to lines
+        append "            fprintf(stderr, \"Error: byte value out of range (0..255)\\n\");" to lines
+        append "            exit(1);" to lines
+        append "        }" to lines
+        append "        b.data[i] = (uint8_t)v;" to lines
+        append "    }" to lines
+        append "    return b;" to lines
+        append "}" to lines
+    if uses_string_from_bytes:
+        append "static inline bool _meme_is_valid_utf8_no_nul(meme_bytes b) {" to lines
+        append "    int64_t i = 0, n = b.len;" to lines
+        append "    while (i < n) {" to lines
+        append "        uint8_t c0 = b.data[i];" to lines
+        append "        if (c0 == 0) return false;" to lines
+        append "        if (c0 < 0x80) { ++i; continue; }" to lines
+        append "        if (c0 >= 0xC2 && c0 <= 0xDF) {" to lines
+        append "            if (i + 1 >= n || (b.data[i + 1] & 0xC0) != 0x80) return false;" to lines
+        append "            i += 2; continue;" to lines
+        append "        }" to lines
+        append "        if (c0 >= 0xE0 && c0 <= 0xEF) {" to lines
+        append "            if (i + 2 >= n) return false;" to lines
+        append "            uint8_t c1 = b.data[i + 1], c2 = b.data[i + 2];" to lines
+        append "            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) return false;" to lines
+        append "            if ((c0 == 0xE0 && c1 < 0xA0) || (c0 == 0xED && c1 >= 0xA0)) return false;" to lines
+        append "            i += 3; continue;" to lines
+        append "        }" to lines
+        append "        if (c0 >= 0xF0 && c0 <= 0xF4) {" to lines
+        append "            if (i + 3 >= n) return false;" to lines
+        append "            uint8_t c1 = b.data[i + 1], c2 = b.data[i + 2], c3 = b.data[i + 3];" to lines
+        append "            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) return false;" to lines
+        append "            if ((c0 == 0xF0 && c1 < 0x90) || (c0 == 0xF4 && c1 >= 0x90)) return false;" to lines
+        append "            i += 4; continue;" to lines
+        append "        }" to lines
+        append "        return false;" to lines
+        append "    }" to lines
+        append "    return true;" to lines
+        append "}" to lines
+        append "static inline meme_opt_String _meme_string_from_bytes(meme_bytes b) {" to lines
+        append "    if (!_meme_is_valid_utf8_no_nul(b)) return (meme_opt_String){0};" to lines
+        append "    char* s = (char*)malloc((size_t)b.len + 1);" to lines
+        append "    if (!s) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+        append "    if (b.len > 0) memcpy(s, b.data, (size_t)b.len);" to lines
+        append "    s[b.len] = '\\0';" to lines
+        append "    return (meme_opt_String){ .present = true, .value = s };" to lines
+        append "}" to lines
+    if uses_base64_decode:
+        append "static inline int _meme_b64_val(unsigned char c) {" to lines
+        append "    if (c >= 'A' && c <= 'Z') return (int)(c - 'A');" to lines
+        append "    if (c >= 'a' && c <= 'z') return (int)(c - 'a' + 26);" to lines
+        append "    if (c >= '0' && c <= '9') return (int)(c - '0' + 52);" to lines
+        append "    if (c == '+') return 62;" to lines
+        append "    if (c == '/') return 63;" to lines
+        append "    return -1;" to lines
+        append "}" to lines
+        append "static inline meme_opt_Bytes _meme_base64_decode(const char* s) {" to lines
+        append "    if (!s || s[0] == '\\0') return (meme_opt_Bytes){ .present = true, .value = _meme_bytes_new() };" to lines
+        append "    size_t slen = strlen(s);" to lines
+        append "    if (slen % 4 != 0) return (meme_opt_Bytes){0};" to lines
+        append "    size_t cap = (slen / 4) * 3;" to lines
+        append "    uint8_t* tmp = (uint8_t*)malloc(cap > 0 ? cap : 1);" to lines
+        append "    if (!tmp) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+        append "    size_t w = 0;" to lines
+        append "    for (size_t i = 0; i < slen; i += 4) {" to lines
+        append "        unsigned char c0 = (unsigned char)s[i], c1 = (unsigned char)s[i+1], c2 = (unsigned char)s[i+2], c3 = (unsigned char)s[i+3];" to lines
+        append "        int v0 = _meme_b64_val(c0), v1 = _meme_b64_val(c1);" to lines
+        append "        if (v0 < 0 || v1 < 0) { free(tmp); return (meme_opt_Bytes){0}; }" to lines
+        append "        if (c2 == '=') {" to lines
+        append "            if (c3 != '=' || i + 4 != slen || (v1 & 0x0F) != 0) { free(tmp); return (meme_opt_Bytes){0}; }" to lines
+        append "            tmp[w++] = (uint8_t)((v0 << 2) | (v1 >> 4));" to lines
+        append "        } else if (c3 == '=') {" to lines
+        append "            if (i + 4 != slen) { free(tmp); return (meme_opt_Bytes){0}; }" to lines
+        append "            int v2 = _meme_b64_val(c2);" to lines
+        append "            if (v2 < 0 || (v2 & 0x03) != 0) { free(tmp); return (meme_opt_Bytes){0}; }" to lines
+        append "            tmp[w++] = (uint8_t)((v0 << 2) | (v1 >> 4));" to lines
+        append "            tmp[w++] = (uint8_t)(((v1 & 0x0F) << 4) | (v2 >> 2));" to lines
+        append "        } else {" to lines
+        append "            int v2 = _meme_b64_val(c2), v3 = _meme_b64_val(c3);" to lines
+        append "            if (v2 < 0 || v3 < 0) { free(tmp); return (meme_opt_Bytes){0}; }" to lines
+        append "            tmp[w++] = (uint8_t)((v0 << 2) | (v1 >> 4));" to lines
+        append "            tmp[w++] = (uint8_t)(((v1 & 0x0F) << 4) | (v2 >> 2));" to lines
+        append "            tmp[w++] = (uint8_t)(((v2 & 0x03) << 6) | v3);" to lines
+        append "        }" to lines
+        append "    }" to lines
+        append "    meme_bytes out = _meme_bytes_from_raw(tmp, w);" to lines
+        append "    free(tmp);" to lines
+        append "    return (meme_opt_Bytes){ .present = true, .value = out };" to lines
+        append "}" to lines
+    if uses_read_file_bytes:
+        append "static inline meme_opt_Bytes _meme_read_file_bytes(const char* path) {" to lines
+        append "    const char* p = _meme_trim(path);" to lines
+        append "    int fd = _meme_open_readonly_nofollow(p);" to lines
+        append "    if (fd < 0) return (meme_opt_Bytes){0};" to lines
+        append "    struct stat st;" to lines
+        append "    if (fstat(fd, &st) != 0 || st.st_size < 0 || st.st_size > 268435456LL) { close(fd); return (meme_opt_Bytes){0}; }" to lines
+        append "    size_t sz = (size_t)st.st_size;" to lines
+        append "    if (sz == 0) { close(fd); return (meme_opt_Bytes){ .present = true, .value = _meme_bytes_new() }; }" to lines
+        append "    uint8_t* buf = (uint8_t*)malloc(sz);" to lines
+        append "    if (!buf) { close(fd); return (meme_opt_Bytes){0}; }" to lines
+        append "    size_t got = 0;" to lines
+        append "    while (got < sz) {" to lines
+        append "        ssize_t n = read(fd, buf + got, (sz - got) < 65536 ? (sz - got) : 65536);" to lines
+        append "        if (n > 0) { got += (size_t)n; continue; }" to lines
+        append "        if (n == 0) break;" to lines
+        append "        if (errno == EINTR) continue;" to lines
+        append "        free(buf); close(fd); return (meme_opt_Bytes){0};" to lines
+        append "    }" to lines
+        append "    close(fd);" to lines
+        append "    meme_bytes out = _meme_bytes_from_raw(buf, got);" to lines
+        append "    free(buf);" to lines
+        append "    return (meme_opt_Bytes){ .present = true, .value = out };" to lines
+        append "}" to lines
+    if uses_read_file_bytes_chunk:
+        append "static inline meme_opt_Bytes _meme_read_file_bytes_chunk(int64_t count, const char* path, int64_t offset) {" to lines
+        append "    if (count < 0 || count > 268435456LL || offset < 0) return (meme_opt_Bytes){0};" to lines
+        append "    const char* p = _meme_trim(path);" to lines
+        append "    int fd = _meme_open_readonly_nofollow(p);" to lines
+        append "    if (fd < 0) return (meme_opt_Bytes){0};" to lines
+        append "    struct stat st;" to lines
+        append "    if (fstat(fd, &st) != 0) { close(fd); return (meme_opt_Bytes){0}; }" to lines
+        append "    if (count == 0 || offset >= (int64_t)st.st_size) { close(fd); return (meme_opt_Bytes){ .present = true, .value = _meme_bytes_new() }; }" to lines
+        append "    int64_t rem = (int64_t)st.st_size - offset;" to lines
+        append "    size_t want = (size_t)(count < rem ? count : rem);" to lines
+        append "    uint8_t* buf = (uint8_t*)malloc(want);" to lines
+        append "    if (!buf) { close(fd); return (meme_opt_Bytes){0}; }" to lines
+        append "    size_t got = 0;" to lines
+        append "    while (got < want) {" to lines
+        append "        size_t need = (want - got) < 65536 ? (want - got) : 65536;" to lines
+        append "        ssize_t n = pread(fd, buf + got, need, (off_t)(offset + (int64_t)got));" to lines
+        append "        if (n > 0) { got += (size_t)n; continue; }" to lines
+        append "        if (n == 0) break;" to lines
+        append "        if (errno == EINTR) continue;" to lines
+        append "        free(buf); close(fd); return (meme_opt_Bytes){0};" to lines
+        append "    }" to lines
+        append "    close(fd);" to lines
+        append "    meme_bytes out = _meme_bytes_from_raw(buf, got);" to lines
+        append "    free(buf);" to lines
+        append "    return (meme_opt_Bytes){ .present = true, .value = out };" to lines
+        append "}" to lines
+    if uses_write_file_bytes:
+        append "static inline void _meme_write_file_bytes(const char* path, meme_bytes data) {" to lines
+        append "    const char* p = _meme_trim(path);" to lines
+        append "    struct stat lst;" to lines
+        append "    if (!p || p[0] == '\\0' || p[strlen(p) - 1] == '/' || _meme_has_symlink_ancestor(p) || (lstat(p, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode)))) {" to lines
+        append "        printf(\"Error writing file: %s\\n\", path ? path : \"\");" to lines
+        append "        exit(1);" to lines
+        append "    }" to lines
+        append "    const char* slash = strrchr(p, '/');" to lines
+        append "    size_t dir_len = slash ? (size_t)(slash - p + 1) : 0;" to lines
+        append "    char* tmp_path = (char*)malloc(dir_len + 32);" to lines
+        append "    if (!tmp_path) { printf(\"Error writing file: %s\\n\", path ? path : \"\"); exit(1); }" to lines
+        append "    if (dir_len > 0) memcpy(tmp_path, p, dir_len);" to lines
+        append "    memcpy(tmp_path + dir_len, \".meme_tmp_XXXXXX\", 17);" to lines
+        append "    int fd = mkstemp(tmp_path);" to lines
+        append "    if (fd >= 0) {" to lines
+        append "        mode_t _m = umask(0); umask(_m);" to lines
+        append "        if (fchmod(fd, 0666 & ~_m) != 0) { close(fd); unlink(tmp_path); fd = -1; }" to lines
+        append "    }" to lines
+        append "    if (fd < 0) { free(tmp_path); printf(\"Error writing file: %s\\n\", path ? path : \"\"); exit(1); }" to lines
+        append "    int64_t off = 0;" to lines
+        append "    while (off < data.len) {" to lines
+        append "        ssize_t n = write(fd, data.data + off, (size_t)(data.len - off));" to lines
+        append "        if (n > 0) { off += (int64_t)n; continue; }" to lines
+        append "        if (n < 0 && errno == EINTR) continue;" to lines
+        append "        close(fd); unlink(tmp_path); free(tmp_path);" to lines
+        append "        printf(\"Error writing file: %s\\n\", path ? path : \"\");" to lines
+        append "        exit(1);" to lines
+        append "    }" to lines
+        append "    if (close(fd) != 0 || (lstat(p, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) || rename(tmp_path, p) != 0) {" to lines
+        append "        unlink(tmp_path); free(tmp_path);" to lines
+        append "        printf(\"Error writing file: %s\\n\", path ? path : \"\");" to lines
+        append "        exit(1);" to lines
+        append "    }" to lines
+        append "    free(tmp_path);" to lines
+        append "}" to lines
+    if length of lines > 0:
+        append "" to lines
     return lines

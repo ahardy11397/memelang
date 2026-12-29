@@ -1096,8 +1096,24 @@ function eval_assign_index(target_str: String, bracket_pos: Int, rhs_val: Value,
         define mv_t: String as map_val_type_of(ent.var_type)
         define coerced_v: Value as coerce_value_for_type(rhs_val, mv_t)
         define pair: MapPair as map_set_sorted(ent.val.map_keys, ent.val.map_vals, idx_val, coerced_v)
-        define new_map: Value as Value(kind="Map", type_name=ent.val.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=pair.keys, map_vals=pair.vals, rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+        define new_map: Value as Value(kind="Map", type_name=ent.val.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=pair.keys, map_vals=pair.vals, rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
         define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], base_name, new_map)
+        if up_opt is nothing:
+            return inner_err("assignment to undeclared variable " + base_name, line)
+        return inner_stmt_ok(value of up_opt)
+    if ent.val.kind == "Bytes":
+        if idx_val.kind != "Int":
+            return inner_err("bytes index must be Int, got " + idx_val.kind, line)
+        define bidx: Int as idx_val.int_val
+        if bidx < 0 or bidx >= length of bytes ent.val.bytes_val:
+            return inner_err("Error: bytes index out of range", line)
+        if rhs_val.kind != "Int":
+            return inner_err("byte value must be Int, got " + rhs_val.kind, line)
+        if rhs_val.int_val < 0 or rhs_val.int_val > 255:
+            return inner_err("Error: byte value out of range (0..255)", line)
+        define bbuf: Bytes as ent.val.bytes_val
+        set bbuf[bidx] to rhs_val.int_val
+        define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], base_name, make_bytes(bbuf))
         if up_opt is nothing:
             return inner_err("assignment to undeclared variable " + base_name, line)
         return inner_stmt_ok(value of up_opt)
@@ -1410,7 +1426,7 @@ function eval_stmt_filter(stmt: Node, sess_box: List<Session>, depth: Int) -> Ev
             return inner_err("filter predicate must evaluate to Bool, got " + pv.kind, stmt.line)
         if pv.bool_val:
             append deep_copy_value(el) to kept
-    define new_list: Value as Value(kind="List", type_name=ent_val.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=kept, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list())
+    define new_list: Value as Value(kind="List", type_name=ent_val.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=kept, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
     define up_opt: Optional<Session> as session_assign_owned_var(cur_sess, tgt, new_list)
     if up_opt is nothing:
         return inner_err("cannot filter undeclared variable " + tgt, stmt.line)
@@ -1557,12 +1573,34 @@ function eval_stmt_change_dir(stmt: Node, sess_box: List<Session>, depth: Int) -
         return inner_err("Error changing directory: " + pv.str_val, stmt.line)
     return inner_ok_void()
 
+function eval_stmt_write_bytes(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing or length of stmt.children == 0:
+        return inner_err("construct 'write_bytes' missing operands", stmt.line)
+    define dr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not dr.ok:
+        return dr
+    define pr: EvalInnerResult as eval_expr_in(stmt.children[0], sess_box, depth + 1)
+    if not pr.ok:
+        return pr
+    define dv: Value as inner_val(dr)
+    define pv: Value as inner_val(pr)
+    if dv.kind != "Bytes":
+        return inner_err("write bytes requires Bytes data", stmt.line)
+    if pv.kind != "String":
+        return inner_err("write bytes filepath must be String", stmt.line)
+    define w_err: String as safe_write_file_bytes(pv.str_val, dv.bytes_val)
+    if w_err != "":
+        return inner_err(w_err, stmt.line)
+    return inner_ok_void()
+
 function eval_stmt_fs_env(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
     define skind: String as stmt.kind
     if skind == "set_env_var":
         return eval_stmt_set_env_var(stmt, sess_box, depth)
     if skind == "write":
         return eval_stmt_write(stmt, sess_box, depth)
+    if skind == "write_bytes":
+        return eval_stmt_write_bytes(stmt, sess_box, depth)
     if skind == "append-file":
         return eval_stmt_append_file(stmt, sess_box, depth)
     if skind == "delete-file":
@@ -1708,7 +1746,7 @@ function eval_stmt_in(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalIn
         return eval_stmt_for_each(stmt, sess_box, depth)
     if skind == "add" or skind == "subtract" or skind == "multiply" or skind == "divide" or skind == "remove" or skind == "sort" or skind == "filter":
         return eval_stmt_mutate_col(stmt, sess_box, depth)
-    if skind == "set_env_var" or skind == "write" or skind == "append-file" or skind == "delete-file" or skind == "copy-file" or skind == "move-file" or skind == "rename-file" or skind == "create-dir" or skind == "change_dir":
+    if skind == "set_env_var" or skind == "write" or skind == "write_bytes" or skind == "append-file" or skind == "delete-file" or skind == "copy-file" or skind == "move-file" or skind == "rename-file" or skind == "create-dir" or skind == "change_dir":
         return eval_stmt_fs_env(stmt, sess_box, depth)
     if skind == "print" or skind == "print-err":
         return eval_stmt_print(stmt, skind == "print-err", sess_box, depth)
@@ -1759,7 +1797,7 @@ function eval_stmt_top(stmt: Node, sess_box: List<Session>) -> EvalInnerResult:
         return eval_stmt_for_each(stmt, sess_box, 0)
     if skind == "add" or skind == "subtract" or skind == "multiply" or skind == "divide" or skind == "remove" or skind == "sort" or skind == "filter":
         return eval_stmt_mutate_col(stmt, sess_box, 0)
-    if skind == "set_env_var" or skind == "write" or skind == "append-file" or skind == "delete-file" or skind == "copy-file" or skind == "move-file" or skind == "rename-file" or skind == "create-dir" or skind == "change_dir":
+    if skind == "set_env_var" or skind == "write" or skind == "write_bytes" or skind == "append-file" or skind == "delete-file" or skind == "copy-file" or skind == "move-file" or skind == "rename-file" or skind == "create-dir" or skind == "change_dir":
         return eval_stmt_fs_env(stmt, sess_box, 0)
     if skind == "print" or skind == "print-err":
         return eval_stmt_print(stmt, skind == "print-err", sess_box, 0)

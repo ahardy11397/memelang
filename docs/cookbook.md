@@ -329,3 +329,26 @@ define req_id: String as random uuid
 print "sample:", sample, "weight:", format weight with 4 decimals
 print "nonce len:", length of string nonce, "uuid len:", length of string req_id
 ```
+
+---
+
+## 19. Binary Files, Streaming SHA-256 & Base64 (Wave S3C-1)
+
+```meme
+define payload: Bytes as bytes from list [0, 65, 66, 255]
+write bytes payload to file "payload.bin"
+
+define digest: Optional<String> as sha256 of file "payload.bin"
+define header: Optional<Bytes> as read 2 bytes from file "payload.bin" at 0
+define encoded: String as base64 encode payload
+define decoded: Optional<Bytes> as base64 decode encoded
+
+assert digest is not nothing
+assert (value of digest) == (sha256 of payload)
+assert header is not nothing
+assert hex of bytes (value of header) == "0041"
+assert decoded is not nothing
+assert (value of decoded) == payload
+delete file "payload.bin"
+print "encoded:", encoded
+```

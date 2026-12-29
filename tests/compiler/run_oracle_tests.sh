@@ -1103,6 +1103,203 @@ do
 done
 
 echo ""
+echo "=== Wave S3C-1: First-Class Bytes, Binary I/O, Streaming SHA-256 & Base64 ==="
+run_oracle_case "547_bytes_and_binary_io" "$ROOT_DIR/corpus/advanced/547_bytes_and_binary_io.meme"
+
+if [ -x "$ROOT_DIR/build/bin/meme-tools" ]; then
+    echo -n "Running Wave S3C-1 emit roundtrip: 547_bytes_and_binary_io ... "
+    "$ROOT_DIR/build/bin/meme-tools" emit "$ROOT_DIR/corpus/advanced/547_bytes_and_binary_io.meme" > "$TMP_DIR/s3c_emit_547.meme"
+    if "$TRANSPILER_BIN" check "$TMP_DIR/s3c_emit_547.meme" > "$TMP_DIR/s3c_emit_chk.log" 2>&1 && \
+       (cd "$TMP_DIR" && "$DRIVER_BIN" run "$ROOT_DIR/corpus/advanced/547_bytes_and_binary_io.meme") > "$TMP_DIR/s3c_orig_547.out" && \
+       (cd "$TMP_DIR" && "$DRIVER_BIN" run "$TMP_DIR/s3c_emit_547.meme") > "$TMP_DIR/s3c_emit_547.out" && \
+       diff -u "$TMP_DIR/s3c_orig_547.out" "$TMP_DIR/s3c_emit_547.out" > "$TMP_DIR/s3c_emit_diff.log"; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAILED"
+        cat "$TMP_DIR/s3c_emit_chk.log" "$TMP_DIR/s3c_emit_diff.log"
+        failed=$((failed + 1))
+    fi
+fi
+
+cat > "$TMP_DIR/s3c_neg_size.meme" <<'EOF'
+define b: Bytes as bytes of size -1
+EOF
+run_negative_check_case "wave_s3c_neg_size" "$TMP_DIR/s3c_neg_size.meme"
+
+cat > "$TMP_DIR/s3c_neg_idx.meme" <<'EOF'
+define b: Bytes as bytes of size 4
+print b[-1]
+EOF
+run_negative_check_case "wave_s3c_neg_idx" "$TMP_DIR/s3c_neg_idx.meme"
+
+cat > "$TMP_DIR/s3c_set_bytes.meme" <<'EOF'
+define s: Set<Bytes> as empty Set<Bytes>
+EOF
+run_negative_check_case "wave_s3c_set_bytes" "$TMP_DIR/s3c_set_bytes.meme"
+
+cat > "$TMP_DIR/s3c_set_rec_bytes.meme" <<'EOF'
+record P:
+    data: Bytes
+define s: Set<P> as empty Set<P>
+EOF
+run_negative_check_case "wave_s3c_set_rec_bytes" "$TMP_DIR/s3c_set_rec_bytes.meme"
+
+cat > "$TMP_DIR/s3c_set_rec_bytes_tr.meme" <<'EOF'
+record Inner:
+    data: Bytes
+record Outer:
+    inner: Inner
+define s: Set<Outer> as empty Set<Outer>
+EOF
+run_negative_check_case "wave_s3c_set_rec_bytes_transitive" "$TMP_DIR/s3c_set_rec_bytes_tr.meme"
+
+cat > "$TMP_DIR/s3c_shadow.meme" <<'EOF'
+define bytes: String as "abc"
+define file: String as "hello"
+print length of bytes == 3
+print slice bytes from 1 to 3
+print sha256 of file
+EOF
+echo -n "Running Wave S3C-1 contextual shadowing ... "
+"$TRANSPILER_BIN" transpile "$TMP_DIR/s3c_shadow.meme" -o "$TMP_DIR/s3c_shadow.c"
+gcc -std=c11 -O2 "$TMP_DIR/s3c_shadow.c" -lm -o "$TMP_DIR/s3c_shadow_bin"
+set +e
+shadow_out="$("$TMP_DIR/s3c_shadow_bin" 2>&1)"
+shadow_rc=$?
+set -e
+if [ "$shadow_rc" -eq 0 ] && echo "$shadow_out" | grep -qF "true" && echo "$shadow_out" | grep -qF "bc" && echo "$shadow_out" | grep -qF "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAILED (rc=$shadow_rc out='$shadow_out')"
+    failed=$((failed + 1))
+fi
+
+cat > "$TMP_DIR/s3c_cow.meme" <<'EOF'
+record Box:
+    data: Bytes
+define orig: Bytes as bytes from string "abc"
+define lst: List<Bytes> as [orig]
+define mp: Map<String, Bytes> as {"k": orig}
+define bx: Box as Box(data=orig)
+define opt_b: Optional<Bytes> as optional orig
+set orig[0] to 88
+print orig[0], lst[0][0], mp["k"][0], bx.data[0], (value of opt_b)[0]
+EOF
+echo -n "Running Wave S3C-1 CoW containers ... "
+"$TRANSPILER_BIN" transpile "$TMP_DIR/s3c_cow.meme" -o "$TMP_DIR/s3c_cow.c"
+gcc -std=c11 -O2 "$TMP_DIR/s3c_cow.c" -lm -o "$TMP_DIR/s3c_cow_bin"
+set +e
+cow_out="$("$TMP_DIR/s3c_cow_bin" 2>&1)"
+cow_rc=$?
+set -e
+if [ "$cow_rc" -eq 0 ] && [ "$cow_out" = "88 97 97 97 97" ]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAILED (rc=$cow_rc out='$cow_out')"
+    failed=$((failed + 1))
+fi
+
+if [ -x "$ROOT_DIR/build/bin/meme-tools" ]; then
+    cat > "$TMP_DIR/s3c_prec.meme" <<'EOF'
+define b: Bytes as bytes of size (1 + 2)
+define a: String as "aGVs"
+define c: String as "bG8="
+define d: Optional<Bytes> as base64 decode (a + c)
+define sl: Bytes as slice bytes (value of d) from (0 + 1) to (1 + 2)
+print length of bytes b, hex of bytes sl
+EOF
+    echo -n "Running Wave S3C-1 emit precedence roundtrip ... "
+    "$ROOT_DIR/build/bin/meme-tools" emit "$TMP_DIR/s3c_prec.meme" > "$TMP_DIR/s3c_prec_emit.meme"
+    if "$TRANSPILER_BIN" check "$TMP_DIR/s3c_prec_emit.meme" > "$TMP_DIR/s3c_prec_chk.log" 2>&1 && \
+       (cd "$TMP_DIR" && "$DRIVER_BIN" run "$TMP_DIR/s3c_prec.meme") > "$TMP_DIR/s3c_prec_orig.out" && \
+       (cd "$TMP_DIR" && "$DRIVER_BIN" run "$TMP_DIR/s3c_prec_emit.meme") > "$TMP_DIR/s3c_prec_emit.out" && \
+       diff -u "$TMP_DIR/s3c_prec_orig.out" "$TMP_DIR/s3c_prec_emit.out" > "$TMP_DIR/s3c_prec_diff.log"; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAILED"
+        cat "$TMP_DIR/s3c_prec_chk.log" "$TMP_DIR/s3c_prec_diff.log"
+        failed=$((failed + 1))
+    fi
+fi
+
+cat > "$TMP_DIR/s3c_map_key_bytes.meme" <<'EOF'
+define m: Map<Bytes, Int> as empty Map<Bytes, Int>
+EOF
+run_negative_check_case "wave_s3c_map_key_bytes" "$TMP_DIR/s3c_map_key_bytes.meme"
+
+cat > "$TMP_DIR/s3c_order_bytes.meme" <<'EOF'
+define a: Bytes as bytes of size 2
+define b: Bytes as bytes of size 2
+print a < b
+EOF
+run_negative_check_case "wave_s3c_order_bytes" "$TMP_DIR/s3c_order_bytes.meme"
+
+cat > "$TMP_DIR/s3c_neg_chunk.meme" <<'EOF'
+define c: Optional<Bytes> as read -1 bytes from file "x.bin" at 0
+EOF
+run_negative_check_case "wave_s3c_neg_chunk" "$TMP_DIR/s3c_neg_chunk.meme"
+
+for case_spec in \
+    "oob_idx|define b: Bytes as bytes of size 2\nprint b[2]|Error: bytes index out of range" \
+    "byte_val_hi|define b: Bytes as bytes from list [256]\nprint b|Error: byte value out of range (0..255)" \
+    "size_neg_rt|define n: Int as -1\nprint bytes of size n|Error: bytes size out of range (0..268435456)"
+do
+    IFS='|' read -r cname csrc cmsg <<< "$case_spec"
+    echo -n "Running native bytes error: wave_s3c_${cname} ... "
+    printf '%b\n' "$csrc" > "$TMP_DIR/s3c_${cname}.meme"
+    "$TRANSPILER_BIN" transpile "$TMP_DIR/s3c_${cname}.meme" -o "$TMP_DIR/s3c_${cname}.c"
+    gcc -std=c11 -O2 "$TMP_DIR/s3c_${cname}.c" -lm -o "$TMP_DIR/s3c_${cname}_bin"
+    set +e
+    err_out="$("$TMP_DIR/s3c_${cname}_bin" 2>&1)"
+    err_rc=$?
+    set -e
+    if [ "$err_rc" -eq 1 ] && echo "$err_out" | grep -qF "$cmsg"; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAILED (rc=$err_rc out='$err_out')"
+        failed=$((failed + 1))
+    fi
+done
+
+# Symlink rejection for read bytes / sha256 of file / write bytes
+echo -n "Running Wave S3C-1 symlink hardening ... "
+mkdir -p "$TMP_DIR/s3c_sym"
+printf 'secret' > "$TMP_DIR/s3c_sym/real.bin"
+ln -sfn "$TMP_DIR/s3c_sym/real.bin" "$TMP_DIR/s3c_sym/link.bin"
+cat > "$TMP_DIR/s3c_sym/test.meme" <<'EOF'
+define rb: Optional<Bytes> as read bytes from file "link.bin"
+assert rb is nothing
+define sh: Optional<String> as sha256 of file "link.bin"
+assert sh is nothing
+print "sym_read_ok"
+EOF
+cat > "$TMP_DIR/s3c_sym/write_link.meme" <<'EOF'
+write bytes (bytes from string "x") to file "link.bin"
+EOF
+"$TRANSPILER_BIN" transpile "$TMP_DIR/s3c_sym/test.meme" -o "$TMP_DIR/s3c_sym/test.c"
+gcc -std=c11 -O2 "$TMP_DIR/s3c_sym/test.c" -lm -o "$TMP_DIR/s3c_sym/test_bin"
+"$TRANSPILER_BIN" transpile "$TMP_DIR/s3c_sym/write_link.meme" -o "$TMP_DIR/s3c_sym/write_link.c"
+gcc -std=c11 -O2 "$TMP_DIR/s3c_sym/write_link.c" -lm -o "$TMP_DIR/s3c_sym/write_link_bin"
+set +e
+sym_r_out="$(cd "$TMP_DIR/s3c_sym" && ./test_bin 2>&1)"
+sym_r_rc=$?
+sym_w_out="$(cd "$TMP_DIR/s3c_sym" && ./write_link_bin 2>&1)"
+sym_w_rc=$?
+set -e
+if [ "$sym_r_rc" -eq 0 ] && echo "$sym_r_out" | grep -qF "sym_read_ok" && [ "$sym_w_rc" -eq 1 ] && echo "$sym_w_out" | grep -qF "Error writing file:"; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAILED (r_rc=$sym_r_rc r_out='$sym_r_out' w_rc=$sym_w_rc w_out='$sym_w_out')"
+    failed=$((failed + 1))
+fi
+
+echo ""
 echo "=== Summary ==="
 echo "Total passed: $passed"
 echo "Total failed: $failed"

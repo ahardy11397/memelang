@@ -24,8 +24,16 @@ from memelang.ir.schema import (
     ArgCountExpr,
     AssertStmt,
     AssignStmt,
+    Base64DecodeExpr,
+    Base64EncodeExpr,
     BinaryOpExpr,
     BreakStmt,
+    BytesFromListExpr,
+    BytesFromStringExpr,
+    BytesLengthExpr,
+    BytesOfSizeExpr,
+    BytesSliceExpr,
+    BytesToHexExpr,
     CallExpr,
     CallStmt,
     ChangeDirStmt,
@@ -38,6 +46,7 @@ from memelang.ir.schema import (
     CurrentDirExpr,
     CurrentEpochExpr,
     DeleteFileStmt,
+    EmptyBytesExpr,
     EmptySetExpr,
     EnterRawModeStmt,
     EnvVarExpr,
@@ -100,6 +109,8 @@ from memelang.ir.schema import (
     SeedRandomStmt,
     ReadFileStringExpr,
     ReadFileLinesExpr,
+    ReadFileBytesExpr,
+    ReadFileBytesChunkExpr,
     ReadInputExpr,
     ReadJsonListExpr,
     ReadJsonRecordExpr,
@@ -121,12 +132,14 @@ from memelang.ir.schema import (
     SetLiteralExpr,
     SetRemoveStmt,
     Sha256Expr,
+    Sha256FileExpr,
     SleepMsStmt,
     SortCollectionStmt,
     StrContainsExpr,
     StrEndsWithExpr,
     StrStartsWithExpr,
     StringCharAtExpr,
+    StringFromBytesExpr,
     StringIndexOfExpr,
     StringJoinExpr,
     StringLengthExpr,
@@ -145,6 +158,7 @@ from memelang.ir.schema import (
     VarDeclStmt,
     VarRefExpr,
     WhileStmt,
+    WriteFileBytesStmt,
     WriteFileStmt,
     WriteJsonStmt,
 )
@@ -206,6 +220,7 @@ def _cpp_type(meme_type: MemeType | str, records: set[str] | None = None) -> str
         "Float": "double",
         "Bool": "bool",
         "String": "std::string",
+        "Bytes": "std::vector<uint8_t>",
         "Void": "void",
     }
     if meme_type in mapping:
@@ -219,6 +234,9 @@ class _CppGen(BaseGen):
         self.uses_csprng = False
         self.uses_input = False
         self.uses_str_helpers = False
+        self.uses_bytes = False
+        self.uses_base64 = False
+        self.uses_sha256_file = False
         self.uses_json_io = False
         self.uses_file_io = False
         self.uses_list_remove = False
@@ -310,6 +328,9 @@ class _CppGen(BaseGen):
 
         if isinstance(expr, ListIndexExpr):
             tgt_t = self.infer_type(expr.target, scope)
+            if tgt_t == "Bytes":
+                self.uses_bytes = True
+                return f"_meme_bytes_get({self.gen_expr(expr.target, scope)}, {self.gen_expr(expr.index, scope)})"
             if tgt_t.startswith("Map<"):
                 return f"({self.gen_expr(expr.target, scope)}).read().at({self.gen_expr(expr.index, scope)})"
             indexed = f"({self.gen_expr(expr.target, scope)}).read().at(static_cast<std::size_t>({self.gen_expr(expr.index, scope)}))"
@@ -479,6 +500,9 @@ class _CppGen(BaseGen):
         if isinstance(expr, Sha256Expr):
             self.uses_sha256 = True
             tgt = self.gen_expr(expr.target, scope)
+            if self.infer_type(expr.target, scope) == "Bytes":
+                self.uses_bytes = True
+                return f"_meme_sha256_bytes({tgt})"
             return f"_meme_sha256({tgt})"
 
         if isinstance(expr, CurrentEpochExpr):
@@ -698,6 +722,73 @@ class _CppGen(BaseGen):
             self.uses_csprng = True
             return "_meme_random_uuid()"
 
+        if isinstance(expr, EmptyBytesExpr):
+            self.uses_bytes = True
+            return "std::vector<uint8_t>{}"
+
+        if isinstance(expr, BytesOfSizeExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_of_size({self.gen_expr(expr.size, scope)})"
+
+        if isinstance(expr, BytesFromStringExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_from_string({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, BytesFromListExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_from_list({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, StringFromBytesExpr):
+            self.uses_bytes = True
+            return f"_meme_string_from_bytes({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, BytesToHexExpr):
+            self.uses_bytes = True
+            return f"_meme_bytes_to_hex({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, BytesLengthExpr):
+            self.uses_bytes = True
+            return f"static_cast<long long>(({self.gen_expr(expr.target, scope)}).size())"
+
+        if isinstance(expr, BytesSliceExpr):
+            self.uses_bytes = True
+            return (
+                f"_meme_bytes_slice({self.gen_expr(expr.target, scope)}, "
+                f"{self.gen_expr(expr.start, scope)}, {self.gen_expr(expr.end, scope)})"
+            )
+
+        if isinstance(expr, Sha256FileExpr):
+            self.uses_str_helpers = True
+            self.uses_file_io = True
+            self.uses_sha256 = True
+            self.uses_sha256_file = True
+            return f"_meme_sha256_file({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, ReadFileBytesExpr):
+            self.uses_str_helpers = True
+            self.uses_file_io = True
+            self.uses_bytes = True
+            return f"_meme_read_file_bytes({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, ReadFileBytesChunkExpr):
+            self.uses_str_helpers = True
+            self.uses_file_io = True
+            self.uses_bytes = True
+            return (
+                f"_meme_read_file_bytes_chunk({self.gen_expr(expr.count, scope)}, "
+                f"{self.gen_expr(expr.filepath, scope)}, {self.gen_expr(expr.offset, scope)})"
+            )
+
+        if isinstance(expr, Base64EncodeExpr):
+            self.uses_bytes = True
+            self.uses_base64 = True
+            return f"_meme_base64_encode({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, Base64DecodeExpr):
+            self.uses_bytes = True
+            self.uses_base64 = True
+            return f"_meme_base64_decode({self.gen_expr(expr.target, scope)})"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -782,6 +873,9 @@ class _CppGen(BaseGen):
             tgt = _cpp_ident(stmt.target)
             idx = self.gen_expr(stmt.index, scope)
             val = self.gen_expr(stmt.value, scope)
+            if scope.get(stmt.target) == "Bytes":
+                self.uses_bytes = True
+                return [f"{pad}_meme_bytes_set({tgt}, {idx}, {val});"]
             if stmt.nested_index is not None:
                 nidx = self.gen_expr(stmt.nested_index, scope)
                 return [
@@ -1083,6 +1177,14 @@ class _CppGen(BaseGen):
             self.uses_file_io = True
             return [
                 f"{pad}_meme_write_file({self.gen_expr(stmt.filepath, scope)}, {self.gen_expr(stmt.content, scope)});"
+            ]
+
+        if isinstance(stmt, WriteFileBytesStmt):
+            self.uses_str_helpers = True
+            self.uses_file_io = True
+            self.uses_bytes = True
+            return [
+                f"{pad}_meme_write_file_bytes({self.gen_expr(stmt.filepath, scope)}, {self.gen_expr(stmt.data, scope)});"
             ]
 
         if isinstance(stmt, WriteJsonStmt):
@@ -1729,7 +1831,7 @@ def generate_cpp(ir: ProgramIR) -> str:
         headers.append("#include <poll.h>")
     if gen.uses_run_command or gen.uses_run_interactive:
         headers.extend(["#include <csignal>", "#include <sys/wait.h>"])
-    if gen.uses_read_key:
+    if gen.uses_read_key or gen.uses_sha256:
         headers.extend(["#include <climits>", "#include <cstring>"])
     if gen.uses_read_key or gen.uses_sleep_ms:
         headers.append("#include <time.h>")
@@ -1742,6 +1844,7 @@ def generate_cpp(ir: ProgramIR) -> str:
     helpers: list[str] = [
         "template <typename T> class _MemeCow;",
         "template <typename T> std::string _meme_fmt(const _MemeCow<T>& cow);",
+        "inline std::string _meme_fmt(const std::vector<uint8_t>& b) { return \"Bytes(\" + std::to_string(b.size()) + \")\"; }",
         "inline std::string _meme_fmt(bool v) { return v ? \"true\" : \"false\"; }",
         "inline std::string _meme_fmt(double v) {",
         "    if (std::isfinite(v) && std::trunc(v) == v && v >= -9007199254740992.0 && v <= 9007199254740992.0) {",
@@ -2069,40 +2172,35 @@ def generate_cpp(ir: ProgramIR) -> str:
                 "static inline uint32_t _meme_ror32(uint32_t x, uint32_t n) {",
                 "    return (x >> n) | (x << (32 - n));",
                 "}",
-                "inline std::string _meme_sha256(const std::string& s) {",
-                "    uint64_t bit_len = static_cast<uint64_t>(s.size()) * 8;",
-                "    std::vector<uint8_t> data(s.begin(), s.end());",
-                "    data.push_back(0x80);",
-                "    while ((data.size() % 64) != 56) {",
-                "        data.push_back(0);",
-                "    }",
-                "    for (int i = 7; i >= 0; --i) {",
-                "        data.push_back(static_cast<uint8_t>((bit_len >> (i * 8)) & 0xff));",
-                "    }",
-                "    std::vector<uint64_t> primes;",
-                "    uint64_t cand = 2;",
-                "    while (primes.size() < 64) {",
-                "        bool is_p = true;",
-                "        for (uint64_t p : primes) {",
-                "            if (cand % p == 0) { is_p = false; break; }",
-                "            if (p * p > cand) break;",
+                "struct _MemeSha256Ctx {",
+                "    uint32_t h[8]{};",
+                "    uint32_t k[64]{};",
+                "    uint8_t buf[64]{};",
+                "    std::size_t buf_len = 0;",
+                "    uint64_t bit_len = 0;",
+                "    _MemeSha256Ctx() {",
+                "        std::vector<uint64_t> primes;",
+                "        uint64_t cand = 2;",
+                "        while (primes.size() < 64) {",
+                "            bool is_p = true;",
+                "            for (uint64_t p : primes) {",
+                "                if (cand % p == 0) { is_p = false; break; }",
+                "                if (p * p > cand) break;",
+                "            }",
+                "            if (is_p) primes.push_back(cand);",
+                "            cand++;",
                 "        }",
-                "        if (is_p) primes.push_back(cand);",
-                "        cand++;",
+                "        for (int i = 0; i < 8; ++i) {",
+                "            double f = std::sqrt(static_cast<double>(primes[i]));",
+                "            h[i] = static_cast<uint32_t>((f - std::floor(f)) * 4294967296.0);",
+                "        }",
+                "        for (int i = 0; i < 64; ++i) {",
+                "            double f = std::cbrt(static_cast<double>(primes[i]));",
+                "            k[i] = static_cast<uint32_t>((f - std::floor(f)) * 4294967296.0);",
+                "        }",
                 "    }",
-                "    uint32_t h[8];",
-                "    for (int i = 0; i < 8; ++i) {",
-                "        double f = std::sqrt(static_cast<double>(primes[i]));",
-                "        h[i] = static_cast<uint32_t>((f - std::floor(f)) * 4294967296.0);",
-                "    }",
-                "    uint32_t k[64];",
-                "    for (int i = 0; i < 64; ++i) {",
-                "        double f = std::cbrt(static_cast<double>(primes[i]));",
-                "        k[i] = static_cast<uint32_t>((f - std::floor(f)) * 4294967296.0);",
-                "    }",
-                "    uint32_t w[64];",
-                "    for (std::size_t offset = 0; offset < data.size(); offset += 64) {",
-                "        const uint8_t* chunk = &data[offset];",
+                "    void compress(const uint8_t* chunk) {",
+                "        uint32_t w[64];",
                 "        for (int i = 0; i < 16; ++i) {",
                 "            w[i] = (static_cast<uint32_t>(chunk[4*i]) << 24) |",
                 "                   (static_cast<uint32_t>(chunk[4*i+1]) << 16) |",
@@ -2129,11 +2227,205 @@ def generate_cpp(ir: ProgramIR) -> str:
                 "        h[0] += a; h[1] += b; h[2] += c; h[3] += d;",
                 "        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;",
                 "    }",
-                "    std::ostringstream oss;",
-                "    for (int i = 0; i < 8; ++i) {",
-                "        oss << std::hex << std::setw(8) << std::setfill('0') << h[i];",
+                "    void update(const uint8_t* data, std::size_t len) {",
+                "        bit_len += static_cast<uint64_t>(len) * 8;",
+                "        std::size_t pos = 0;",
+                "        while (pos < len) {",
+                "            std::size_t take = std::min<std::size_t>(64 - buf_len, len - pos);",
+                "            std::memcpy(buf + buf_len, data + pos, take);",
+                "            buf_len += take; pos += take;",
+                "            if (buf_len == 64) { compress(buf); buf_len = 0; }",
+                "        }",
                 "    }",
-                "    return oss.str();",
+                "    std::string finalize() {",
+                "        uint64_t bl = bit_len;",
+                "        buf[buf_len++] = 0x80;",
+                "        if (buf_len > 56) {",
+                "            std::memset(buf + buf_len, 0, 64 - buf_len);",
+                "            compress(buf); buf_len = 0;",
+                "        }",
+                "        std::memset(buf + buf_len, 0, 56 - buf_len);",
+                "        for (int i = 0; i < 8; ++i) buf[56 + i] = static_cast<uint8_t>((bl >> ((7 - i) * 8)) & 0xFF);",
+                "        compress(buf);",
+                "        std::ostringstream oss;",
+                "        for (int i = 0; i < 8; ++i) oss << std::hex << std::setw(8) << std::setfill('0') << h[i];",
+                "        return oss.str();",
+                "    }",
+                "};",
+                "inline std::string _meme_sha256_raw(const uint8_t* p, std::size_t n) {",
+                "    _MemeSha256Ctx ctx; ctx.update(p, n); return ctx.finalize();",
+                "}",
+                "inline std::string _meme_sha256(const std::string& s) {",
+                "    return _meme_sha256_raw(reinterpret_cast<const uint8_t*>(s.data()), s.size());",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_sha256 and gen.uses_bytes:
+        helpers.extend(
+            [
+                "inline std::string _meme_sha256_bytes(const std::vector<uint8_t>& b) {",
+                "    return _meme_sha256_raw(b.data(), b.size());",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_bytes:
+        helpers.extend(
+            [
+                "inline std::vector<uint8_t> _meme_bytes_of_size(long long n) {",
+                "    if (n < 0 || n > 268435456LL) {",
+                "        std::cerr << \"Error: bytes size out of range (0..268435456)\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    return std::vector<uint8_t>(static_cast<std::size_t>(n), 0);",
+                "}",
+                "inline std::vector<uint8_t> _meme_bytes_from_string(const std::string& s) {",
+                "    return std::vector<uint8_t>(s.begin(), s.end());",
+                "}",
+                "inline std::vector<uint8_t> _meme_bytes_from_list(const _MemeCow<std::vector<long long>>& xs) {",
+                "    const auto& v = xs.read();",
+                "    std::vector<uint8_t> out;",
+                "    out.reserve(v.size());",
+                "    for (long long x : v) {",
+                "        if (x < 0 || x > 255) {",
+                "            std::cerr << \"Error: byte value out of range (0..255)\\n\";",
+                "            std::exit(1);",
+                "        }",
+                "        out.push_back(static_cast<uint8_t>(x));",
+                "    }",
+                "    return out;",
+                "}",
+                "inline long long _meme_bytes_get(const std::vector<uint8_t>& b, long long idx) {",
+                "    if (idx < 0 || static_cast<std::size_t>(idx) >= b.size()) {",
+                "        std::cerr << \"Error: bytes index out of range\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    return static_cast<long long>(b[static_cast<std::size_t>(idx)]);",
+                "}",
+                "inline void _meme_bytes_set(std::vector<uint8_t>& b, long long idx, long long val) {",
+                "    if (idx < 0 || static_cast<std::size_t>(idx) >= b.size()) {",
+                "        std::cerr << \"Error: bytes index out of range\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    if (val < 0 || val > 255) {",
+                "        std::cerr << \"Error: byte value out of range (0..255)\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    b[static_cast<std::size_t>(idx)] = static_cast<uint8_t>(val);",
+                "}",
+                "inline std::vector<uint8_t> _meme_bytes_slice(const std::vector<uint8_t>& b, long long start, long long end) {",
+                "    long long n = static_cast<long long>(b.size());",
+                "    long long s = start < 0 ? 0 : (start > n ? n : start);",
+                "    long long e = end < 0 ? 0 : (end > n ? n : end);",
+                "    if (e <= s) return {};",
+                "    return std::vector<uint8_t>(b.begin() + s, b.begin() + e);",
+                "}",
+                "inline std::string _meme_bytes_to_hex(const std::vector<uint8_t>& b) {",
+                "    static const char kHex[] = \"0123456789abcdef\";",
+                "    std::string out;",
+                "    out.reserve(b.size() * 2);",
+                "    for (uint8_t byte : b) {",
+                "        out.push_back(kHex[(byte >> 4) & 0x0F]);",
+                "        out.push_back(kHex[byte & 0x0F]);",
+                "    }",
+                "    return out;",
+                "}",
+                "inline bool _meme_is_valid_utf8_no_nul(const std::vector<uint8_t>& b) {",
+                "    std::size_t i = 0, n = b.size();",
+                "    while (i < n) {",
+                "        uint8_t c0 = b[i];",
+                "        if (c0 == 0) return false;",
+                "        if (c0 < 0x80) { ++i; continue; }",
+                "        if (c0 >= 0xC2 && c0 <= 0xDF) {",
+                "            if (i + 1 >= n || (b[i + 1] & 0xC0) != 0x80) return false;",
+                "            i += 2; continue;",
+                "        }",
+                "        if (c0 >= 0xE0 && c0 <= 0xEF) {",
+                "            if (i + 2 >= n) return false;",
+                "            uint8_t c1 = b[i + 1], c2 = b[i + 2];",
+                "            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) return false;",
+                "            if ((c0 == 0xE0 && c1 < 0xA0) || (c0 == 0xED && c1 >= 0xA0)) return false;",
+                "            i += 3; continue;",
+                "        }",
+                "        if (c0 >= 0xF0 && c0 <= 0xF4) {",
+                "            if (i + 3 >= n) return false;",
+                "            uint8_t c1 = b[i + 1], c2 = b[i + 2], c3 = b[i + 3];",
+                "            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) return false;",
+                "            if ((c0 == 0xF0 && c1 < 0x90) || (c0 == 0xF4 && c1 >= 0x90)) return false;",
+                "            i += 4; continue;",
+                "        }",
+                "        return false;",
+                "    }",
+                "    return true;",
+                "}",
+                "inline std::optional<std::string> _meme_string_from_bytes(const std::vector<uint8_t>& b) {",
+                "    if (!_meme_is_valid_utf8_no_nul(b)) return std::nullopt;",
+                "    return std::string(reinterpret_cast<const char*>(b.data()), b.size());",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_base64:
+        helpers.extend(
+            [
+                "inline std::string _meme_base64_encode(const std::vector<uint8_t>& d) {",
+                "    static const char kT[] = \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/\";",
+                "    std::string out;",
+                "    out.reserve(((d.size() + 2) / 3) * 4);",
+                "    for (std::size_t i = 0; i < d.size(); i += 3) {",
+                "        uint32_t a = d[i];",
+                "        uint32_t b1 = (i + 1 < d.size()) ? d[i + 1] : 0;",
+                "        uint32_t c1 = (i + 2 < d.size()) ? d[i + 2] : 0;",
+                "        uint32_t tri = (a << 16) | (b1 << 8) | c1;",
+                "        out.push_back(kT[(tri >> 18) & 63]);",
+                "        out.push_back(kT[(tri >> 12) & 63]);",
+                "        out.push_back((i + 1 < d.size()) ? kT[(tri >> 6) & 63] : '=');",
+                "        out.push_back((i + 2 < d.size()) ? kT[tri & 63] : '=');",
+                "    }",
+                "    return out;",
+                "}",
+                "inline int _meme_b64_val(unsigned char c) {",
+                "    if (c >= 'A' && c <= 'Z') return c - 'A';",
+                "    if (c >= 'a' && c <= 'z') return c - 'a' + 26;",
+                "    if (c >= '0' && c <= '9') return c - '0' + 52;",
+                "    if (c == '+') return 62;",
+                "    if (c == '/') return 63;",
+                "    return -1;",
+                "}",
+                "inline std::optional<std::vector<uint8_t>> _meme_base64_decode(const std::string& s) {",
+                "    if (s.empty()) return std::vector<uint8_t>{};",
+                "    if (s.size() % 4 != 0) return std::nullopt;",
+                "    std::vector<uint8_t> out;",
+                "    out.reserve((s.size() / 4) * 3);",
+                "    for (std::size_t i = 0; i < s.size(); i += 4) {",
+                "        unsigned char c0 = static_cast<unsigned char>(s[i]);",
+                "        unsigned char c1 = static_cast<unsigned char>(s[i + 1]);",
+                "        unsigned char c2 = static_cast<unsigned char>(s[i + 2]);",
+                "        unsigned char c3 = static_cast<unsigned char>(s[i + 3]);",
+                "        int v0 = _meme_b64_val(c0), v1 = _meme_b64_val(c1);",
+                "        if (v0 < 0 || v1 < 0) return std::nullopt;",
+                "        if (c2 == '=') {",
+                "            if (c3 != '=' || i + 4 != s.size() || (v1 & 0x0F) != 0) return std::nullopt;",
+                "            out.push_back(static_cast<uint8_t>((v0 << 2) | (v1 >> 4)));",
+                "        } else if (c3 == '=') {",
+                "            if (i + 4 != s.size()) return std::nullopt;",
+                "            int v2 = _meme_b64_val(c2);",
+                "            if (v2 < 0 || (v2 & 0x03) != 0) return std::nullopt;",
+                "            out.push_back(static_cast<uint8_t>((v0 << 2) | (v1 >> 4)));",
+                "            out.push_back(static_cast<uint8_t>(((v1 & 0x0F) << 4) | (v2 >> 2)));",
+                "        } else {",
+                "            int v2 = _meme_b64_val(c2), v3 = _meme_b64_val(c3);",
+                "            if (v2 < 0 || v3 < 0) return std::nullopt;",
+                "            out.push_back(static_cast<uint8_t>((v0 << 2) | (v1 >> 4)));",
+                "            out.push_back(static_cast<uint8_t>(((v1 & 0x0F) << 4) | (v2 >> 2)));",
+                "            out.push_back(static_cast<uint8_t>(((v2 & 0x03) << 6) | v3));",
+                "        }",
+                "    }",
+                "    return out;",
                 "}",
                 "",
             ]
@@ -2412,7 +2704,7 @@ def generate_cpp(ir: ProgramIR) -> str:
             ]
         )
 
-    if gen.uses_str_helpers:
+    if gen.uses_str_helpers or gen.uses_file_io:
         helpers.extend(
             [
                 "inline std::string _meme_trim(const std::string& s) {",
@@ -2966,6 +3258,122 @@ def generate_cpp(ir: ProgramIR) -> str:
                 "            std::cout << \"Error renaming file: \" << path << \"\\n\";",
                 "            std::exit(1);",
                 "        }",
+                "    }",
+                "}",
+                "inline int _meme_open_readonly_nofollow(const std::string& p) {",
+                "    if (p.empty() || p.back() == '/' || p.find('\\0') != std::string::npos || _meme_has_symlink_ancestor(p)) return -1;",
+                "    int fd = ::open(p.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);",
+                "    if (fd < 0) return -1;",
+                "    struct stat st{};",
+                "    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { ::close(fd); return -1; }",
+                "    int fl = ::fcntl(fd, F_GETFL, 0);",
+                "    if (fl >= 0) ::fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);",
+                "    return fd;",
+                "}",
+            ]
+        )
+        if gen.uses_sha256_file:
+            helpers.extend(
+                [
+                    "inline std::optional<std::string> _meme_sha256_file(const std::string& path) {",
+                    "    std::string p = _meme_trim(path);",
+                    "    int fd = _meme_open_readonly_nofollow(p);",
+                    "    if (fd < 0) return std::nullopt;",
+                    "    _MemeSha256Ctx ctx;",
+                    "    uint8_t buf[65536];",
+                    "    for (;;) {",
+                    "        ssize_t n = ::read(fd, buf, sizeof(buf));",
+                    "        if (n > 0) { ctx.update(buf, static_cast<std::size_t>(n)); continue; }",
+                    "        if (n == 0) break;",
+                    "        if (errno == EINTR) continue;",
+                    "        ::close(fd); return std::nullopt;",
+                    "    }",
+                    "    ::close(fd);",
+                    "    return ctx.finalize();",
+                    "}",
+                ]
+            )
+        helpers.extend(
+            [
+                "inline std::optional<std::vector<uint8_t>> _meme_read_file_bytes(const std::string& path) {",
+                "    std::string p = _meme_trim(path);",
+                "    int fd = _meme_open_readonly_nofollow(p);",
+                "    if (fd < 0) return std::nullopt;",
+                "    struct stat st{};",
+                "    if (::fstat(fd, &st) != 0 || st.st_size < 0 || st.st_size > 268435456LL) { ::close(fd); return std::nullopt; }",
+                "    std::vector<uint8_t> out;",
+                "    out.reserve(static_cast<std::size_t>(st.st_size));",
+                "    uint8_t buf[65536];",
+                "    for (;;) {",
+                "        ssize_t n = ::read(fd, buf, sizeof(buf));",
+                "        if (n > 0) {",
+                "            if (out.size() + static_cast<std::size_t>(n) > 268435456ULL) { ::close(fd); return std::nullopt; }",
+                "            out.insert(out.end(), buf, buf + n);",
+                "            continue;",
+                "        }",
+                "        if (n == 0) break;",
+                "        if (errno == EINTR) continue;",
+                "        ::close(fd); return std::nullopt;",
+                "    }",
+                "    ::close(fd);",
+                "    return out;",
+                "}",
+                "inline std::optional<std::vector<uint8_t>> _meme_read_file_bytes_chunk(long long count, const std::string& path, long long offset) {",
+                "    if (count < 0 || count > 268435456LL || offset < 0) return std::nullopt;",
+                "    std::string p = _meme_trim(path);",
+                "    int fd = _meme_open_readonly_nofollow(p);",
+                "    if (fd < 0) return std::nullopt;",
+                "    struct stat st{};",
+                "    if (::fstat(fd, &st) != 0) { ::close(fd); return std::nullopt; }",
+                "    if (count == 0 || offset >= static_cast<long long>(st.st_size)) { ::close(fd); return std::vector<uint8_t>{}; }",
+                "    long long rem = static_cast<long long>(st.st_size) - offset;",
+                "    std::size_t want = static_cast<std::size_t>(count < rem ? count : rem);",
+                "    std::vector<uint8_t> out(want);",
+                "    std::size_t got = 0;",
+                "    while (got < want) {",
+                "        std::size_t need = (want - got) < 65536 ? (want - got) : 65536;",
+                "        ssize_t n = ::pread(fd, out.data() + got, need, static_cast<off_t>(offset + static_cast<long long>(got)));",
+                "        if (n > 0) { got += static_cast<std::size_t>(n); continue; }",
+                "        if (n == 0) break;",
+                "        if (errno == EINTR) continue;",
+                "        ::close(fd); return std::nullopt;",
+                "    }",
+                "    ::close(fd);",
+                "    out.resize(got);",
+                "    return out;",
+                "}",
+                "inline void _meme_write_file_bytes(const std::string& path, const std::vector<uint8_t>& data) {",
+                "    std::string p = _meme_trim(path);",
+                "    struct stat lst{};",
+                "    if (p.empty() || p.back() == '/' || p.find('\\0') != std::string::npos || _meme_has_symlink_ancestor(p) || (::lstat(p.c_str(), &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode)))) {",
+                "        std::cout << \"Error writing file: \" << path << \"\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    std::size_t slash = p.rfind('/');",
+                "    std::string dir = (slash != std::string::npos) ? p.substr(0, slash + 1) : \"\";",
+                "    std::string tmp = dir + \".meme_tmp_XXXXXX\";",
+                "    int fd = ::mkstemp(tmp.data());",
+                "    if (fd >= 0) {",
+                "        mode_t m = ::umask(0); ::umask(m);",
+                "        if (::fchmod(fd, 0666 & ~m) != 0) { ::close(fd); ::unlink(tmp.c_str()); fd = -1; }",
+                "    }",
+                "    if (fd < 0) {",
+                "        std::cout << \"Error writing file: \" << path << \"\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    std::size_t off = 0;",
+                "    while (off < data.size()) {",
+                "        ssize_t n = ::write(fd, data.data() + off, data.size() - off);",
+                "        if (n > 0) { off += static_cast<std::size_t>(n); continue; }",
+                "        if (n < 0 && errno == EINTR) continue;",
+                "        ::close(fd); ::unlink(tmp.c_str());",
+                "        std::cout << \"Error writing file: \" << path << \"\\n\";",
+                "        std::exit(1);",
+                "    }",
+                "    if (::close(fd) != 0 || (::lstat(p.c_str(), &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) || ::rename(tmp.c_str(), p.c_str()) != 0) {",
+                "        ::unlink(tmp.c_str());",
+                "        std::cout << \"Error writing file: \" << path << \"\\n\";",
+                "        std::exit(1);",
                 "    }",
                 "}",
                 "inline void _meme_delete_file(const std::string& path) {",
