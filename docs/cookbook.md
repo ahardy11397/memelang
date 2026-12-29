@@ -371,3 +371,21 @@ assert (value of restored) == weights
 delete file "weights.bin"
 print "score:", format score with 2 decimals, "sum:", format (sum of float buffer weights) with 2 decimals
 ```
+
+---
+
+## 21. Safe File Metadata, Symlink Containment & Elapsed Timing (Wave S3D)
+
+```meme
+write file "sample.txt" with "hello"
+define t0: Int as monotonic ms
+define info_opt: Optional<FileStat> as file stat "sample.txt"
+assert info_opt is not nothing
+define info: FileStat as value of info_opt
+define resolved: Optional<String> as realpath of "sample.txt"
+assert resolved is not nothing
+assert (value of resolved) is within "."
+define elapsed: Int as monotonic ms - t0
+delete file "sample.txt"
+print "file:", info.is_file, "elapsed_ok:", elapsed >= 0
+```

@@ -1447,6 +1447,114 @@ do
 done
 
 echo ""
+echo "Running Wave S3D native oracle & static checks ... "
+echo -n "Running native oracle: 549_file_stat_and_monotonic_clock ... "
+"$TRANSPILER_BIN" transpile "$ROOT_DIR/corpus/advanced/549_file_stat_and_monotonic_clock.meme" -o "$TMP_DIR/s3d_549.c"
+gcc -std=c11 -O2 "$TMP_DIR/s3d_549.c" -lm -o "$TMP_DIR/s3d_549_bin"
+mkdir -p "$TMP_DIR/s3d_549_run"
+set +e
+s3d_out="$(cd "$TMP_DIR/s3d_549_run" && "$TMP_DIR/s3d_549_bin" 2>&1)"
+s3d_rc=$?
+set -e
+if [ "$s3d_rc" -eq 0 ] && [ "$s3d_out" = "$(printf 'file_sz=11 link=true esc=false ctx=28\nstat_clock_ok')" ]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAILED (rc=$s3d_rc out='$s3d_out')"
+    failed=$((failed + 1))
+fi
+
+echo -n "Running native negative check: redefine FileStat ... "
+printf 'record FileStat:\n    size: Int\n' > "$TMP_DIR/s3d_redef.meme"
+set +e
+"$TRANSPILER_BIN" check "$TMP_DIR/s3d_redef.meme" >/dev/null 2>&1
+redef_rc=$?
+set -e
+if [ "$redef_rc" -ne 0 ]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAILED (expected non-zero exit)"
+    failed=$((failed + 1))
+fi
+
+echo -n "Running Wave S3D standalone is within & symlink dotdot escape ... "
+mkdir -p "$TMP_DIR/s3d_dd/root" "$TMP_DIR/s3d_dd/outside/deep"
+printf 'in' > "$TMP_DIR/s3d_dd/root/ok.txt"
+printf 'out' > "$TMP_DIR/s3d_dd/outside/ok.txt"
+ln -sfn "$TMP_DIR/s3d_dd/outside/deep" "$TMP_DIR/s3d_dd/root/sub"
+cat > "$TMP_DIR/s3d_within_only.meme" <<'EOF'
+print "." is within "/" == true
+EOF
+cat > "$TMP_DIR/s3d_dotdot.meme" <<EOF
+define rp_sym: Optional<String> as realpath of "$TMP_DIR/s3d_dd/root/sub/../ok.txt"
+define rp_out: Optional<String> as realpath of "$TMP_DIR/s3d_dd/outside/ok.txt"
+assert rp_sym is not nothing
+assert rp_out is not nothing
+assert (value of rp_sym) == (value of rp_out)
+assert not ("$TMP_DIR/s3d_dd/root/sub/../ok.txt" is within "$TMP_DIR/s3d_dd/root")
+assert (realpath of "$TMP_DIR/s3d_dd/root/no_such_dir/../ok.txt") is nothing
+assert not ("$TMP_DIR/s3d_dd/root/no_such_dir/../ok.txt" is within "$TMP_DIR/s3d_dd/root")
+print "s3d_dd_ok"
+EOF
+"$TRANSPILER_BIN" transpile "$TMP_DIR/s3d_within_only.meme" -o "$TMP_DIR/s3d_within_only.c"
+gcc -std=c11 -O2 "$TMP_DIR/s3d_within_only.c" -lm -o "$TMP_DIR/s3d_within_only_bin"
+"$TRANSPILER_BIN" transpile "$TMP_DIR/s3d_dotdot.meme" -o "$TMP_DIR/s3d_dotdot.c"
+gcc -std=c11 -O2 "$TMP_DIR/s3d_dotdot.c" -lm -o "$TMP_DIR/s3d_dotdot_bin"
+set +e
+wo_out="$("$TMP_DIR/s3d_within_only_bin" 2>&1)"
+wo_rc=$?
+dd_out="$("$TMP_DIR/s3d_dotdot_bin" 2>&1)"
+dd_rc=$?
+set -e
+if [ "$wo_rc" -eq 0 ] && [ "$wo_out" = "true" ] && [ "$dd_rc" -eq 0 ] && [ "$dd_out" = "s3d_dd_ok" ]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAILED (wo_rc=$wo_rc wo_out='$wo_out' dd_rc=$dd_rc dd_out='$dd_out')"
+    failed=$((failed + 1))
+fi
+
+if [ -x "$ROOT_DIR/build/bin/meme-tools" ]; then
+    echo -n "Running native emit roundtrip: wave_s3d ... "
+    cat > "$TMP_DIR/s3d_emit.meme" <<'EOF'
+define s: Optional<FileStat> as file stat "a.txt"
+define r: Optional<String> as realpath of "a.txt"
+define w: Bool as "a.txt" is within "."
+define t0: Int as monotonic ms
+define t1: Int as monotonic milliseconds
+print "ok"
+EOF
+    if "$ROOT_DIR/build/bin/meme-tools" emit "$TMP_DIR/s3d_emit.meme" > "$TMP_DIR/s3d_emit_out.meme" 2>&1 \
+        && grep -qF "file stat" "$TMP_DIR/s3d_emit_out.meme" \
+        && grep -qF "realpath of" "$TMP_DIR/s3d_emit_out.meme" \
+        && grep -qF "is within" "$TMP_DIR/s3d_emit_out.meme" \
+        && grep -qF "monotonic ms" "$TMP_DIR/s3d_emit_out.meme" \
+        && "$TRANSPILER_BIN" check "$TMP_DIR/s3d_emit_out.meme" >/dev/null 2>&1; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAILED"
+        cat "$TMP_DIR/s3d_emit_out.meme"
+        failed=$((failed + 1))
+    fi
+
+    echo -n "Running Wave S3D emit roundtrip: 549_file_stat_and_monotonic_clock ... "
+    "$ROOT_DIR/build/bin/meme-tools" emit "$ROOT_DIR/corpus/advanced/549_file_stat_and_monotonic_clock.meme" > "$TMP_DIR/s3d_emit_549.meme"
+    if "$TRANSPILER_BIN" check "$TMP_DIR/s3d_emit_549.meme" > "$TMP_DIR/s3d_emit_chk.log" 2>&1 && \
+       (cd "$TMP_DIR" && "$DRIVER_BIN" run "$ROOT_DIR/corpus/advanced/549_file_stat_and_monotonic_clock.meme") > "$TMP_DIR/s3d_orig_549.out" && \
+       (cd "$TMP_DIR" && "$DRIVER_BIN" run "$TMP_DIR/s3d_emit_549.meme") > "$TMP_DIR/s3d_emit_549.out" && \
+       diff -u "$TMP_DIR/s3d_orig_549.out" "$TMP_DIR/s3d_emit_549.out" > "$TMP_DIR/s3d_emit_diff.log"; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAILED"
+        cat "$TMP_DIR/s3d_emit_chk.log" "$TMP_DIR/s3d_emit_diff.log"
+        failed=$((failed + 1))
+    fi
+fi
+
+echo ""
 echo "=== Summary ==="
 echo "Total passed: $passed"
 echo "Total failed: $failed"

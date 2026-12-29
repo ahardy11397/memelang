@@ -56,6 +56,7 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FileStatExpr,
     FillFloatBufferStmt,
     FilterCollectionStmt,
     FloatBufferDotExpr,
@@ -99,6 +100,7 @@ from memelang.ir.schema import (
     MapSetStmt,
     MemeType,
     MoveFileStmt,
+    MonotonicMsExpr,
     NumberOfExpr,
     OptionalIsNothingExpr,
     OptionalNoneExpr,
@@ -107,6 +109,7 @@ from memelang.ir.schema import (
     OptionalWrapExpr,
     ParseIntExpr,
     ParseIntOrDefaultExpr,
+    PathWithinExpr,
     PrintErrorStmt,
     PrintRawStmt,
     PrintStmt,
@@ -128,6 +131,7 @@ from memelang.ir.schema import (
     ReadJsonRecordsExpr,
     ReadKeyExpr,
     ReadLineOptExpr,
+    RealpathExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldExpr,
@@ -224,6 +228,10 @@ class _PyGen(BaseGen):
         self.uses_raw_mode = False
         self.uses_is_terminal = False
         self.uses_terminal_size = False
+        self.uses_file_stat = False
+        self.uses_realpath = False
+        self.uses_path_within = False
+        self.uses_monotonic_ms = False
         self.uses_read_key = False
         self.uses_sleep_ms = False
         self.uses_math_helpers = False
@@ -642,6 +650,23 @@ class _PyGen(BaseGen):
         if isinstance(expr, TerminalSizeExpr):
             self.uses_terminal_size = True
             return "_meme_terminal_size()"
+
+        if isinstance(expr, FileStatExpr):
+            self.uses_file_stat = True
+            return f"_meme_file_stat({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, RealpathExpr):
+            self.uses_realpath = True
+            return f"_meme_realpath({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, PathWithinExpr):
+            self.uses_realpath = True
+            self.uses_path_within = True
+            return f"_meme_path_within({self.gen_expr(expr.filepath, scope)}, {self.gen_expr(expr.root, scope)})"
+
+        if isinstance(expr, MonotonicMsExpr):
+            self.uses_monotonic_ms = True
+            return "_meme_monotonic_ms()"
 
         if isinstance(expr, RandomFloatExpr):
             self.uses_random = True
@@ -1496,7 +1521,7 @@ def generate_python(ir: ProgramIR) -> str:
         header.append("from dataclasses import dataclass as _meme_dataclass")
     if gen.uses_json_io:
         header.append("import json as _meme_json")
-    if gen.uses_json_io or gen.uses_file_io or gen.uses_input or gen.uses_env or gen.uses_current_dir or gen.uses_change_dir or gen.uses_set_env_var or gen.uses_read_line_opt or gen.uses_run_interactive or gen.uses_raw_mode or gen.uses_is_terminal or gen.uses_terminal_size or gen.uses_read_key:
+    if gen.uses_json_io or gen.uses_file_io or gen.uses_input or gen.uses_env or gen.uses_current_dir or gen.uses_change_dir or gen.uses_set_env_var or gen.uses_read_line_opt or gen.uses_run_interactive or gen.uses_raw_mode or gen.uses_is_terminal or gen.uses_terminal_size or gen.uses_read_key or gen.uses_file_stat or gen.uses_realpath:
         header.append("import os as _meme_os")
     if gen.uses_json_io or gen.uses_file_io or gen.uses_argv or gen.uses_assert or gen.uses_stderr or gen.uses_read_line_opt or gen.uses_input or gen.uses_run_interactive or gen.uses_random or gen.uses_csprng or gen.uses_bytes or gen.uses_fbuf:
         header.append("import sys as _meme_sys")
@@ -1511,13 +1536,15 @@ def generate_python(ir: ProgramIR) -> str:
         header.append("import stat as _meme_stat")
         header.append("import errno as _meme_errno")
         header.append("import tempfile as _meme_tempfile")
+    elif gen.uses_file_stat:
+        header.append("import stat as _meme_stat")
     if gen.uses_math:
         header.append("import math as _meme_math")
     if gen.uses_random:
         header.append("import math as _meme_rand_math")
     if gen.uses_csprng:
         header.append("import secrets as _meme_secrets")
-    if gen.uses_time or gen.uses_read_key or gen.uses_sleep_ms:
+    if gen.uses_time or gen.uses_read_key or gen.uses_sleep_ms or gen.uses_monotonic_ms:
         header.append("import time as _meme_time")
     if gen.uses_raw_mode or gen.uses_terminal_size:
         header.append("import termios as _meme_termios")
@@ -2795,6 +2822,66 @@ def generate_python(ir: ProgramIR) -> str:
                 "        except _meme_builtins.OSError:",
                 "            continue",
                 "    return None",
+                "",
+            ]
+        )
+    if gen.uses_file_stat:
+        header.extend(
+            [
+                "def _meme_file_stat(path: str):",
+                "    _p = path.strip()",
+                "    if not _p or '\\x00' in _p:",
+                "        return None",
+                "    try:",
+                "        _st = _meme_os.lstat(_p)",
+                "    except _meme_builtins.OSError:",
+                "        return None",
+                "    return FileStat(",
+                "        size=_meme_builtins.int(_st.st_size),",
+                "        mtime=_meme_builtins.int(_st.st_mtime_ns // 1000000000),",
+                "        ctime=_meme_builtins.int(_st.st_ctime_ns // 1000000000),",
+                "        is_file=_meme_stat.S_ISREG(_st.st_mode),",
+                "        is_dir=_meme_stat.S_ISDIR(_st.st_mode),",
+                "        is_symlink=_meme_stat.S_ISLNK(_st.st_mode),",
+                "    )",
+                "",
+            ]
+        )
+    if gen.uses_realpath or gen.uses_path_within:
+        header.extend(
+            [
+                "def _meme_realpath(path: str):",
+                "    _p = path.strip()",
+                "    if not _p or '\\x00' in _p:",
+                "        return None",
+                "    try:",
+                "        return _meme_os.path.realpath(_p, strict=True)",
+                "    except _meme_builtins.OSError:",
+                "        return None",
+                "",
+            ]
+        )
+    if gen.uses_path_within:
+        header.extend(
+            [
+                "def _meme_path_within(path: str, root: str) -> bool:",
+                "    _rp = _meme_realpath(path)",
+                "    _rr = _meme_realpath(root)",
+                "    if _rp is None or _rr is None:",
+                "        return False",
+                "    if _rp == _rr:",
+                "        return True",
+                "    if _rr == '/':",
+                "        return _rp.startswith('/')",
+                "    return _rp.startswith(_rr + '/')",
+                "",
+            ]
+        )
+    if gen.uses_monotonic_ms:
+        header.extend(
+            [
+                "def _meme_monotonic_ms() -> int:",
+                "    return _meme_builtins.int(_meme_time.monotonic_ns() // 1000000)",
                 "",
             ]
         )

@@ -168,6 +168,10 @@ function try_consume_unary_prefix(tokens: List<Token>, cur_pos: Int, end_pos: In
         return UnaryPrefixStep(matched=true, kind="builtin", val="read_file", next_pos=cur_pos + 4)
     if u_tok.value == "file" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].value == "exists":
         return UnaryPrefixStep(matched=true, kind="builtin", val="file_exists", next_pos=cur_pos + 2)
+    if u_tok.kind != "string" and u_tok.value == "file" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "stat":
+        return UnaryPrefixStep(matched=true, kind="builtin", val="file_stat", next_pos=cur_pos + 2)
+    if u_tok.kind != "string" and u_tok.value == "realpath" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "of":
+        return UnaryPrefixStep(matched=true, kind="builtin", val="realpath", next_pos=cur_pos + 2)
     if u_tok.value == "trim" and (cur_pos + 1 >= end_pos or tokens[cur_pos + 1].value != "(" or not has_multi_or_empty_call_args(tokens, cur_pos + 1, end_pos)):
         return UnaryPrefixStep(matched=true, kind="builtin", val="trim", next_pos=cur_pos + 1)
     if (u_tok.value == "upper" or u_tok.value == "uppercase") and cur_pos + 1 < end_pos and is_unary_case_operand_next(tokens[cur_pos + 1]) and (tokens[cur_pos + 1].value != "(" or not has_multi_or_empty_call_args(tokens, cur_pos + 1, end_pos)):
@@ -672,6 +676,10 @@ function parse_primary_or_prefix_depth(tokens: List<Token>, cur_pos: Int, end_po
         set handled to true
     else if tok.kind != "string" and tok.value == "terminal" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "size":
         set prim_node to make_leaf("builtin", "terminal_size", tok.line)
+        set next_pos to cur_pos + 2
+        set handled to true
+    else if tok.kind != "string" and tok.value == "monotonic" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].kind != "string" and (tokens[cur_pos + 1].value == "ms" or tokens[cur_pos + 1].value == "milliseconds"):
+        set prim_node to make_leaf("builtin", "monotonic_ms", tok.line)
         set next_pos to cur_pos + 2
         set handled to true
     else if tok.kind != "string" and tok.value == "dot" and cur_pos + 2 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "product" and tokens[cur_pos + 2].kind != "string" and tokens[cur_pos + 2].value == "of":
@@ -1384,6 +1392,10 @@ function parse_expr_depth(tokens: List<Token>, pos: Int, end_pos: Int, depth: In
                         set op_str to "starts with"
                     else:
                         set op_str to "ends with"
+                    set op_prec to 3
+                    set op_len to 2
+                else if tok.kind != "string" and tok.value == "is" and cur_pos + 1 < end_pos and tokens[cur_pos + 1].kind != "string" and tokens[cur_pos + 1].value == "within":
+                    set op_str to "is within"
                     set op_prec to 3
                     set op_len to 2
                 else if tok.value == "starts_with" or tok.value == "ends_with":

@@ -1,0 +1,117 @@
+# Wave S3D: FileStat metadata, realpath, symlink containment, and monotonic clock
+
+function b2s(b: Bool) -> String:
+    if b:
+        return "true"
+    return "false"
+
+define tag: String as secure random hex 4
+define root_dir: String as "/tmp/meme_s3d_549_" + tag
+define sib_dir: String as root_dir + "_sib"
+define sub_dir: String as root_dir + "/sub"
+
+create directory sub_dir
+create directory sib_dir
+
+define f_in: String as root_dir + "/hello.txt"
+define f_out: String as sib_dir + "/outside.txt"
+write file f_in with "hello world"
+write file f_out with "secret"
+
+define link_in: String as root_dir + "/link_in.txt"
+define link_esc: String as root_dir + "/link_esc.txt"
+define link_dang: String as root_dir + "/link_dang.txt"
+define missing_p: String as root_dir + "/missing.txt"
+define dotdot_in: String as sub_dir + "/../hello.txt"
+define dotdot_out: String as sub_dir + "/../../meme_s3d_549_" + tag + "_sib/outside.txt"
+
+define ln1_opt: Optional<ProcessResult> as run command ["ln", "-s", f_in, link_in]
+define ln2_opt: Optional<ProcessResult> as run command ["ln", "-s", f_out, link_esc]
+define ln3_opt: Optional<ProcessResult> as run command ["ln", "-s", missing_p, link_dang]
+assert ln1_opt is not nothing
+assert ln2_opt is not nothing
+assert ln3_opt is not nothing
+assert (value of ln1_opt).exit_code == 0
+assert (value of ln2_opt).exit_code == 0
+assert (value of ln3_opt).exit_code == 0
+
+define st_file_opt: Optional<FileStat> as file stat f_in
+assert st_file_opt is not nothing
+define st_file: FileStat as value of st_file_opt
+assert st_file.size == 11
+assert st_file.mtime > 0
+assert st_file.ctime > 0
+assert st_file.is_file
+assert not st_file.is_dir
+assert not st_file.is_symlink
+
+define st_dir_opt: Optional<FileStat> as file stat sub_dir
+assert st_dir_opt is not nothing
+define st_dir: FileStat as value of st_dir_opt
+assert st_dir.is_dir
+assert not st_dir.is_file
+assert not st_dir.is_symlink
+
+define st_link_opt: Optional<FileStat> as file stat link_in
+assert st_link_opt is not nothing
+define st_link: FileStat as value of st_link_opt
+assert st_link.is_symlink
+assert not st_link.is_file
+assert not st_link.is_dir
+
+define st_dang_opt: Optional<FileStat> as file stat link_dang
+assert st_dang_opt is not nothing
+assert (value of st_dang_opt).is_symlink
+
+define st_miss: Optional<FileStat> as file stat missing_p
+define st_empty: Optional<FileStat> as file stat "   "
+assert st_miss is nothing
+assert st_empty is nothing
+
+define rp_file_opt: Optional<String> as realpath of f_in
+define rp_dd_opt: Optional<String> as realpath of dotdot_in
+define rp_link_opt: Optional<String> as realpath of link_in
+assert rp_file_opt is not nothing
+assert rp_dd_opt is not nothing
+assert rp_link_opt is not nothing
+define rp_file: String as value of rp_file_opt
+assert (value of rp_dd_opt) == rp_file
+assert (value of rp_link_opt) == rp_file
+
+assert (realpath of link_dang) is nothing
+assert (realpath of missing_p) is nothing
+assert (realpath of "") is nothing
+
+assert f_in is within root_dir
+assert root_dir is within root_dir
+assert dotdot_in is within root_dir
+assert not (dotdot_out is within root_dir)
+assert link_in is within root_dir
+assert not (link_esc is within root_dir)
+assert not (link_dang is within root_dir)
+assert not (f_out is within root_dir)
+assert f_in is within "/"
+assert not (missing_p is within root_dir)
+
+define fs_a: FileStat as FileStat(size=11, mtime=100, ctime=200, is_file=true, is_dir=false, is_symlink=false)
+define fs_b: FileStat as FileStat(size=11, mtime=100, ctime=200, is_file=true, is_dir=false, is_symlink=false)
+assert fs_a == fs_b
+
+define t0: Int as monotonic ms
+sleep 15 milliseconds
+define t1: Int as monotonic milliseconds
+assert t0 >= 0
+assert t1 >= t0
+assert (t1 - t0) >= 5
+
+define rm_opt: Optional<ProcessResult> as run command ["rm", "-rf", root_dir, sib_dir]
+assert rm_opt is not nothing
+assert (value of rm_opt).exit_code == 0
+
+define stat: Int as 2
+define realpath: Int as 3
+define within: Int as 5
+define monotonic: Int as 7
+define ms: Int as 11
+print "file_sz=" + text of st_file.size + " link=" + b2s(st_link.is_symlink) + " esc=" + b2s(link_esc is within root_dir) + " ctx=" + text of (stat + realpath + within + monotonic + ms)
+print "stat_clock_ok"

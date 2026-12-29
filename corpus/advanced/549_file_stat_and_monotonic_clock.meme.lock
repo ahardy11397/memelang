@@ -1,0 +1,3651 @@
+{
+  "lockfile_version": 1,
+  "entries": {
+    "corpus/advanced/549_file_stat_and_monotonic_clock.meme": {
+      "source_sha256": "0c81c55e8996fdb276ee2b853568f29d734e09f1989775365d6e8b49fb812a7e",
+      "provider": "heuristic",
+      "resolutions": {},
+      "pending_ambiguities": [],
+      "draft_items": [
+        {
+          "op": "func_def",
+          "name": "b2s",
+          "params": [
+            {
+              "name": "b",
+              "param_type": "Bool"
+            }
+          ],
+          "return_type": "String",
+          "body": [
+            {
+              "op": "if_stmt",
+              "condition": {
+                "expr_type": "var_ref",
+                "name": "b"
+              },
+              "then_body": [
+                {
+                  "op": "return_stmt",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": "true",
+                    "data_type": "String"
+                  },
+                  "source_line": 5
+                }
+              ],
+              "else_body": [],
+              "source_line": 4
+            },
+            {
+              "op": "return_stmt",
+              "value": {
+                "expr_type": "literal",
+                "value": "false",
+                "data_type": "String"
+              },
+              "source_line": 6
+            }
+          ],
+          "source_line": 3
+        },
+        {
+          "op": "var_decl",
+          "name": "tag",
+          "var_type": "String",
+          "value": {
+            "expr_type": "secure_random_hex",
+            "num_bytes": {
+              "expr_type": "literal",
+              "value": 4,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 8
+        },
+        {
+          "op": "var_decl",
+          "name": "root_dir",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "literal",
+              "value": "/tmp/meme_s3d_549_",
+              "data_type": "String"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "tag"
+            }
+          },
+          "source_line": 9
+        },
+        {
+          "op": "var_decl",
+          "name": "sib_dir",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "root_dir"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "_sib",
+              "data_type": "String"
+            }
+          },
+          "source_line": 10
+        },
+        {
+          "op": "var_decl",
+          "name": "sub_dir",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "root_dir"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "/sub",
+              "data_type": "String"
+            }
+          },
+          "source_line": 11
+        },
+        {
+          "op": "create_directory",
+          "path": {
+            "expr_type": "var_ref",
+            "name": "sub_dir"
+          },
+          "source_line": 13
+        },
+        {
+          "op": "create_directory",
+          "path": {
+            "expr_type": "var_ref",
+            "name": "sib_dir"
+          },
+          "source_line": 14
+        },
+        {
+          "op": "var_decl",
+          "name": "f_in",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "root_dir"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "/hello.txt",
+              "data_type": "String"
+            }
+          },
+          "source_line": 16
+        },
+        {
+          "op": "var_decl",
+          "name": "f_out",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "sib_dir"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "/outside.txt",
+              "data_type": "String"
+            }
+          },
+          "source_line": 17
+        },
+        {
+          "op": "write_file",
+          "filepath": {
+            "expr_type": "var_ref",
+            "name": "f_in"
+          },
+          "content": {
+            "expr_type": "literal",
+            "value": "hello world",
+            "data_type": "String"
+          },
+          "source_line": 18
+        },
+        {
+          "op": "write_file",
+          "filepath": {
+            "expr_type": "var_ref",
+            "name": "f_out"
+          },
+          "content": {
+            "expr_type": "literal",
+            "value": "secret",
+            "data_type": "String"
+          },
+          "source_line": 19
+        },
+        {
+          "op": "var_decl",
+          "name": "link_in",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "root_dir"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "/link_in.txt",
+              "data_type": "String"
+            }
+          },
+          "source_line": 21
+        },
+        {
+          "op": "var_decl",
+          "name": "link_esc",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "root_dir"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "/link_esc.txt",
+              "data_type": "String"
+            }
+          },
+          "source_line": 22
+        },
+        {
+          "op": "var_decl",
+          "name": "link_dang",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "root_dir"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "/link_dang.txt",
+              "data_type": "String"
+            }
+          },
+          "source_line": 23
+        },
+        {
+          "op": "var_decl",
+          "name": "missing_p",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "root_dir"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "/missing.txt",
+              "data_type": "String"
+            }
+          },
+          "source_line": 24
+        },
+        {
+          "op": "var_decl",
+          "name": "dotdot_in",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "sub_dir"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "/../hello.txt",
+              "data_type": "String"
+            }
+          },
+          "source_line": 25
+        },
+        {
+          "op": "var_decl",
+          "name": "dotdot_out",
+          "var_type": "String",
+          "value": {
+            "expr_type": "binary_op",
+            "op": "+",
+            "left": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "+",
+                "left": {
+                  "expr_type": "var_ref",
+                  "name": "sub_dir"
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": "/../../meme_s3d_549_",
+                  "data_type": "String"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "tag"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "_sib/outside.txt",
+              "data_type": "String"
+            }
+          },
+          "source_line": 26
+        },
+        {
+          "op": "var_decl",
+          "name": "ln1_opt",
+          "var_type": "Optional<ProcessResult>",
+          "value": {
+            "expr_type": "run_command",
+            "argv": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": "ln",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": "-s",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "var_ref",
+                  "name": "f_in"
+                },
+                {
+                  "expr_type": "var_ref",
+                  "name": "link_in"
+                }
+              ],
+              "element_type": "String"
+            }
+          },
+          "source_line": 28
+        },
+        {
+          "op": "var_decl",
+          "name": "ln2_opt",
+          "var_type": "Optional<ProcessResult>",
+          "value": {
+            "expr_type": "run_command",
+            "argv": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": "ln",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": "-s",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "var_ref",
+                  "name": "f_out"
+                },
+                {
+                  "expr_type": "var_ref",
+                  "name": "link_esc"
+                }
+              ],
+              "element_type": "String"
+            }
+          },
+          "source_line": 29
+        },
+        {
+          "op": "var_decl",
+          "name": "ln3_opt",
+          "var_type": "Optional<ProcessResult>",
+          "value": {
+            "expr_type": "run_command",
+            "argv": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": "ln",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": "-s",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "var_ref",
+                  "name": "missing_p"
+                },
+                {
+                  "expr_type": "var_ref",
+                  "name": "link_dang"
+                }
+              ],
+              "element_type": "String"
+            }
+          },
+          "source_line": 30
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "ln1_opt"
+            },
+            "negated": true
+          },
+          "source_line": 31,
+          "source_text": "ln1_opt is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "ln2_opt"
+            },
+            "negated": true
+          },
+          "source_line": 32,
+          "source_text": "ln2_opt is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "ln3_opt"
+            },
+            "negated": true
+          },
+          "source_line": 33,
+          "source_text": "ln3_opt is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "ln1_opt"
+                }
+              },
+              "field_name": "exit_code"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 34,
+          "source_text": "(value of ln1_opt).exit_code == 0"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "ln2_opt"
+                }
+              },
+              "field_name": "exit_code"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 35,
+          "source_text": "(value of ln2_opt).exit_code == 0"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "ln3_opt"
+                }
+              },
+              "field_name": "exit_code"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 36,
+          "source_text": "(value of ln3_opt).exit_code == 0"
+        },
+        {
+          "op": "var_decl",
+          "name": "st_file_opt",
+          "var_type": "Optional<FileStat>",
+          "value": {
+            "expr_type": "file_stat",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "f_in"
+            }
+          },
+          "source_line": 38
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "st_file_opt"
+            },
+            "negated": true
+          },
+          "source_line": 39,
+          "source_text": "st_file_opt is not nothing"
+        },
+        {
+          "op": "var_decl",
+          "name": "st_file",
+          "var_type": "FileStat",
+          "value": {
+            "expr_type": "optional_unwrap",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "st_file_opt"
+            }
+          },
+          "source_line": 40
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_file"
+              },
+              "field_name": "size"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 11,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 41,
+          "source_text": "st_file.size == 11"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": ">",
+            "left": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_file"
+              },
+              "field_name": "mtime"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 42,
+          "source_text": "st_file.mtime > 0"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": ">",
+            "left": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_file"
+              },
+              "field_name": "ctime"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 43,
+          "source_text": "st_file.ctime > 0"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "record_field",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "st_file"
+            },
+            "field_name": "is_file"
+          },
+          "source_line": 44,
+          "source_text": "st_file.is_file"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "unary_op",
+            "op": "not",
+            "operand": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_file"
+              },
+              "field_name": "is_dir"
+            }
+          },
+          "source_line": 45,
+          "source_text": "not st_file.is_dir"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "unary_op",
+            "op": "not",
+            "operand": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_file"
+              },
+              "field_name": "is_symlink"
+            }
+          },
+          "source_line": 46,
+          "source_text": "not st_file.is_symlink"
+        },
+        {
+          "op": "var_decl",
+          "name": "st_dir_opt",
+          "var_type": "Optional<FileStat>",
+          "value": {
+            "expr_type": "file_stat",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "sub_dir"
+            }
+          },
+          "source_line": 48
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "st_dir_opt"
+            },
+            "negated": true
+          },
+          "source_line": 49,
+          "source_text": "st_dir_opt is not nothing"
+        },
+        {
+          "op": "var_decl",
+          "name": "st_dir",
+          "var_type": "FileStat",
+          "value": {
+            "expr_type": "optional_unwrap",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "st_dir_opt"
+            }
+          },
+          "source_line": 50
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "record_field",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "st_dir"
+            },
+            "field_name": "is_dir"
+          },
+          "source_line": 51,
+          "source_text": "st_dir.is_dir"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "unary_op",
+            "op": "not",
+            "operand": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_dir"
+              },
+              "field_name": "is_file"
+            }
+          },
+          "source_line": 52,
+          "source_text": "not st_dir.is_file"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "unary_op",
+            "op": "not",
+            "operand": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_dir"
+              },
+              "field_name": "is_symlink"
+            }
+          },
+          "source_line": 53,
+          "source_text": "not st_dir.is_symlink"
+        },
+        {
+          "op": "var_decl",
+          "name": "st_link_opt",
+          "var_type": "Optional<FileStat>",
+          "value": {
+            "expr_type": "file_stat",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "link_in"
+            }
+          },
+          "source_line": 55
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "st_link_opt"
+            },
+            "negated": true
+          },
+          "source_line": 56,
+          "source_text": "st_link_opt is not nothing"
+        },
+        {
+          "op": "var_decl",
+          "name": "st_link",
+          "var_type": "FileStat",
+          "value": {
+            "expr_type": "optional_unwrap",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "st_link_opt"
+            }
+          },
+          "source_line": 57
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "record_field",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "st_link"
+            },
+            "field_name": "is_symlink"
+          },
+          "source_line": 58,
+          "source_text": "st_link.is_symlink"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "unary_op",
+            "op": "not",
+            "operand": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_link"
+              },
+              "field_name": "is_file"
+            }
+          },
+          "source_line": 59,
+          "source_text": "not st_link.is_file"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "unary_op",
+            "op": "not",
+            "operand": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_link"
+              },
+              "field_name": "is_dir"
+            }
+          },
+          "source_line": 60,
+          "source_text": "not st_link.is_dir"
+        },
+        {
+          "op": "var_decl",
+          "name": "st_dang_opt",
+          "var_type": "Optional<FileStat>",
+          "value": {
+            "expr_type": "file_stat",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "link_dang"
+            }
+          },
+          "source_line": 62
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "st_dang_opt"
+            },
+            "negated": true
+          },
+          "source_line": 63,
+          "source_text": "st_dang_opt is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "record_field",
+            "target": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_dang_opt"
+              }
+            },
+            "field_name": "is_symlink"
+          },
+          "source_line": 64,
+          "source_text": "(value of st_dang_opt).is_symlink"
+        },
+        {
+          "op": "var_decl",
+          "name": "st_miss",
+          "var_type": "Optional<FileStat>",
+          "value": {
+            "expr_type": "file_stat",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "missing_p"
+            }
+          },
+          "source_line": 66
+        },
+        {
+          "op": "var_decl",
+          "name": "st_empty",
+          "var_type": "Optional<FileStat>",
+          "value": {
+            "expr_type": "file_stat",
+            "filepath": {
+              "expr_type": "literal",
+              "value": "   ",
+              "data_type": "String"
+            }
+          },
+          "source_line": 67
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "st_miss"
+            },
+            "negated": false
+          },
+          "source_line": 68,
+          "source_text": "st_miss is nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "st_empty"
+            },
+            "negated": false
+          },
+          "source_line": 69,
+          "source_text": "st_empty is nothing"
+        },
+        {
+          "op": "var_decl",
+          "name": "rp_file_opt",
+          "var_type": "Optional<String>",
+          "value": {
+            "expr_type": "realpath",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "f_in"
+            }
+          },
+          "source_line": 71
+        },
+        {
+          "op": "var_decl",
+          "name": "rp_dd_opt",
+          "var_type": "Optional<String>",
+          "value": {
+            "expr_type": "realpath",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "dotdot_in"
+            }
+          },
+          "source_line": 72
+        },
+        {
+          "op": "var_decl",
+          "name": "rp_link_opt",
+          "var_type": "Optional<String>",
+          "value": {
+            "expr_type": "realpath",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "link_in"
+            }
+          },
+          "source_line": 73
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "rp_file_opt"
+            },
+            "negated": true
+          },
+          "source_line": 74,
+          "source_text": "rp_file_opt is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "rp_dd_opt"
+            },
+            "negated": true
+          },
+          "source_line": 75,
+          "source_text": "rp_dd_opt is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "rp_link_opt"
+            },
+            "negated": true
+          },
+          "source_line": 76,
+          "source_text": "rp_link_opt is not nothing"
+        },
+        {
+          "op": "var_decl",
+          "name": "rp_file",
+          "var_type": "String",
+          "value": {
+            "expr_type": "optional_unwrap",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "rp_file_opt"
+            }
+          },
+          "source_line": 77
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "rp_dd_opt"
+              }
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "rp_file"
+            }
+          },
+          "source_line": 78,
+          "source_text": "(value of rp_dd_opt) == rp_file"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "rp_link_opt"
+              }
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "rp_file"
+            }
+          },
+          "source_line": 79,
+          "source_text": "(value of rp_link_opt) == rp_file"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "realpath",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "link_dang"
+              }
+            },
+            "negated": false
+          },
+          "source_line": 81,
+          "source_text": "(realpath of link_dang) is nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "realpath",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "missing_p"
+              }
+            },
+            "negated": false
+          },
+          "source_line": 82,
+          "source_text": "(realpath of missing_p) is nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "realpath",
+              "filepath": {
+                "expr_type": "literal",
+                "value": "",
+                "data_type": "String"
+              }
+            },
+            "negated": false
+          },
+          "source_line": 83,
+          "source_text": "(realpath of \"\") is nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "path_within",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "f_in"
+            },
+            "root": {
+              "expr_type": "var_ref",
+              "name": "root_dir"
+            }
+          },
+          "source_line": 85,
+          "source_text": "f_in is within root_dir"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "path_within",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "root_dir"
+            },
+            "root": {
+              "expr_type": "var_ref",
+              "name": "root_dir"
+            }
+          },
+          "source_line": 86,
+          "source_text": "root_dir is within root_dir"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "path_within",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "dotdot_in"
+            },
+            "root": {
+              "expr_type": "var_ref",
+              "name": "root_dir"
+            }
+          },
+          "source_line": 87,
+          "source_text": "dotdot_in is within root_dir"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "unary_op",
+            "op": "not",
+            "operand": {
+              "expr_type": "path_within",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "dotdot_out"
+              },
+              "root": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              }
+            }
+          },
+          "source_line": 88,
+          "source_text": "not (dotdot_out is within root_dir)"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "path_within",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "link_in"
+            },
+            "root": {
+              "expr_type": "var_ref",
+              "name": "root_dir"
+            }
+          },
+          "source_line": 89,
+          "source_text": "link_in is within root_dir"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "unary_op",
+            "op": "not",
+            "operand": {
+              "expr_type": "path_within",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "link_esc"
+              },
+              "root": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              }
+            }
+          },
+          "source_line": 90,
+          "source_text": "not (link_esc is within root_dir)"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "unary_op",
+            "op": "not",
+            "operand": {
+              "expr_type": "path_within",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "link_dang"
+              },
+              "root": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              }
+            }
+          },
+          "source_line": 91,
+          "source_text": "not (link_dang is within root_dir)"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "unary_op",
+            "op": "not",
+            "operand": {
+              "expr_type": "path_within",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "f_out"
+              },
+              "root": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              }
+            }
+          },
+          "source_line": 92,
+          "source_text": "not (f_out is within root_dir)"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "path_within",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "f_in"
+            },
+            "root": {
+              "expr_type": "literal",
+              "value": "/",
+              "data_type": "String"
+            }
+          },
+          "source_line": 93,
+          "source_text": "f_in is within \"/\""
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "unary_op",
+            "op": "not",
+            "operand": {
+              "expr_type": "path_within",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "missing_p"
+              },
+              "root": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              }
+            }
+          },
+          "source_line": 94,
+          "source_text": "not (missing_p is within root_dir)"
+        },
+        {
+          "op": "var_decl",
+          "name": "fs_a",
+          "var_type": "FileStat",
+          "value": {
+            "expr_type": "record_literal",
+            "record_name": "FileStat",
+            "fields": [
+              {
+                "name": "size",
+                "value": {
+                  "expr_type": "literal",
+                  "value": 11,
+                  "data_type": "Int"
+                }
+              },
+              {
+                "name": "mtime",
+                "value": {
+                  "expr_type": "literal",
+                  "value": 100,
+                  "data_type": "Int"
+                }
+              },
+              {
+                "name": "ctime",
+                "value": {
+                  "expr_type": "literal",
+                  "value": 200,
+                  "data_type": "Int"
+                }
+              },
+              {
+                "name": "is_file",
+                "value": {
+                  "expr_type": "literal",
+                  "value": true,
+                  "data_type": "Bool"
+                }
+              },
+              {
+                "name": "is_dir",
+                "value": {
+                  "expr_type": "literal",
+                  "value": false,
+                  "data_type": "Bool"
+                }
+              },
+              {
+                "name": "is_symlink",
+                "value": {
+                  "expr_type": "literal",
+                  "value": false,
+                  "data_type": "Bool"
+                }
+              }
+            ]
+          },
+          "source_line": 96
+        },
+        {
+          "op": "var_decl",
+          "name": "fs_b",
+          "var_type": "FileStat",
+          "value": {
+            "expr_type": "record_literal",
+            "record_name": "FileStat",
+            "fields": [
+              {
+                "name": "size",
+                "value": {
+                  "expr_type": "literal",
+                  "value": 11,
+                  "data_type": "Int"
+                }
+              },
+              {
+                "name": "mtime",
+                "value": {
+                  "expr_type": "literal",
+                  "value": 100,
+                  "data_type": "Int"
+                }
+              },
+              {
+                "name": "ctime",
+                "value": {
+                  "expr_type": "literal",
+                  "value": 200,
+                  "data_type": "Int"
+                }
+              },
+              {
+                "name": "is_file",
+                "value": {
+                  "expr_type": "literal",
+                  "value": true,
+                  "data_type": "Bool"
+                }
+              },
+              {
+                "name": "is_dir",
+                "value": {
+                  "expr_type": "literal",
+                  "value": false,
+                  "data_type": "Bool"
+                }
+              },
+              {
+                "name": "is_symlink",
+                "value": {
+                  "expr_type": "literal",
+                  "value": false,
+                  "data_type": "Bool"
+                }
+              }
+            ]
+          },
+          "source_line": 97
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "fs_a"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "fs_b"
+            }
+          },
+          "source_line": 98,
+          "source_text": "fs_a == fs_b"
+        },
+        {
+          "op": "var_decl",
+          "name": "t0",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "monotonic_ms"
+          },
+          "source_line": 100
+        },
+        {
+          "op": "sleep_ms",
+          "duration_ms": {
+            "expr_type": "literal",
+            "value": 15,
+            "data_type": "Int"
+          },
+          "source_line": 101
+        },
+        {
+          "op": "var_decl",
+          "name": "t1",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "monotonic_ms"
+          },
+          "source_line": 102
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": ">=",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "t0"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 103,
+          "source_text": "t0 >= 0"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": ">=",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "t1"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "t0"
+            }
+          },
+          "source_line": 104,
+          "source_text": "t1 >= t0"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": ">=",
+            "left": {
+              "expr_type": "binary_op",
+              "op": "-",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "t1"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "t0"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 5,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 105,
+          "source_text": "(t1 - t0) >= 5"
+        },
+        {
+          "op": "var_decl",
+          "name": "rm_opt",
+          "var_type": "Optional<ProcessResult>",
+          "value": {
+            "expr_type": "run_command",
+            "argv": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": "rm",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": "-rf",
+                  "data_type": "String"
+                },
+                {
+                  "expr_type": "var_ref",
+                  "name": "root_dir"
+                },
+                {
+                  "expr_type": "var_ref",
+                  "name": "sib_dir"
+                }
+              ],
+              "element_type": "String"
+            }
+          },
+          "source_line": 107
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "rm_opt"
+            },
+            "negated": true
+          },
+          "source_line": 108,
+          "source_text": "rm_opt is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "rm_opt"
+                }
+              },
+              "field_name": "exit_code"
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 109,
+          "source_text": "(value of rm_opt).exit_code == 0"
+        },
+        {
+          "op": "var_decl",
+          "name": "stat",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 2,
+            "data_type": "Int"
+          },
+          "source_line": 111
+        },
+        {
+          "op": "var_decl",
+          "name": "realpath",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 3,
+            "data_type": "Int"
+          },
+          "source_line": 112
+        },
+        {
+          "op": "var_decl",
+          "name": "within",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 5,
+            "data_type": "Int"
+          },
+          "source_line": 113
+        },
+        {
+          "op": "var_decl",
+          "name": "monotonic",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 7,
+            "data_type": "Int"
+          },
+          "source_line": 114
+        },
+        {
+          "op": "var_decl",
+          "name": "ms",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 11,
+            "data_type": "Int"
+          },
+          "source_line": 115
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "+",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "+",
+                  "left": {
+                    "expr_type": "binary_op",
+                    "op": "+",
+                    "left": {
+                      "expr_type": "binary_op",
+                      "op": "+",
+                      "left": {
+                        "expr_type": "binary_op",
+                        "op": "+",
+                        "left": {
+                          "expr_type": "binary_op",
+                          "op": "+",
+                          "left": {
+                            "expr_type": "literal",
+                            "value": "file_sz=",
+                            "data_type": "String"
+                          },
+                          "right": {
+                            "expr_type": "format_int",
+                            "target": {
+                              "expr_type": "record_field",
+                              "target": {
+                                "expr_type": "var_ref",
+                                "name": "st_file"
+                              },
+                              "field_name": "size"
+                            }
+                          }
+                        },
+                        "right": {
+                          "expr_type": "literal",
+                          "value": " link=",
+                          "data_type": "String"
+                        }
+                      },
+                      "right": {
+                        "expr_type": "call",
+                        "func_name": "b2s",
+                        "args": [
+                          {
+                            "expr_type": "record_field",
+                            "target": {
+                              "expr_type": "var_ref",
+                              "name": "st_link"
+                            },
+                            "field_name": "is_symlink"
+                          }
+                        ]
+                      }
+                    },
+                    "right": {
+                      "expr_type": "literal",
+                      "value": " esc=",
+                      "data_type": "String"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "call",
+                    "func_name": "b2s",
+                    "args": [
+                      {
+                        "expr_type": "path_within",
+                        "filepath": {
+                          "expr_type": "var_ref",
+                          "name": "link_esc"
+                        },
+                        "root": {
+                          "expr_type": "var_ref",
+                          "name": "root_dir"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": " ctx=",
+                  "data_type": "String"
+                }
+              },
+              "right": {
+                "expr_type": "format_int",
+                "target": {
+                  "expr_type": "binary_op",
+                  "op": "+",
+                  "left": {
+                    "expr_type": "binary_op",
+                    "op": "+",
+                    "left": {
+                      "expr_type": "binary_op",
+                      "op": "+",
+                      "left": {
+                        "expr_type": "binary_op",
+                        "op": "+",
+                        "left": {
+                          "expr_type": "var_ref",
+                          "name": "stat"
+                        },
+                        "right": {
+                          "expr_type": "var_ref",
+                          "name": "realpath"
+                        }
+                      },
+                      "right": {
+                        "expr_type": "var_ref",
+                        "name": "within"
+                      }
+                    },
+                    "right": {
+                      "expr_type": "var_ref",
+                      "name": "monotonic"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "var_ref",
+                    "name": "ms"
+                  }
+                }
+              }
+            }
+          ],
+          "source_line": 116
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "stat_clock_ok",
+              "data_type": "String"
+            }
+          ],
+          "source_line": 117
+        }
+      ],
+      "canonical_meme": "function b2s(b: Bool) -> String:\n    if b:\n        return \"true\"\n    return \"false\"\ndefine tag: String as secure random hex 4\ndefine root_dir: String as \"/tmp/meme_s3d_549_\" + tag\ndefine sib_dir: String as root_dir + \"_sib\"\ndefine sub_dir: String as root_dir + \"/sub\"\ncreate directory sub_dir\ncreate directory sib_dir\ndefine f_in: String as root_dir + \"/hello.txt\"\ndefine f_out: String as sib_dir + \"/outside.txt\"\nwrite file f_in with \"hello world\"\nwrite file f_out with \"secret\"\ndefine link_in: String as root_dir + \"/link_in.txt\"\ndefine link_esc: String as root_dir + \"/link_esc.txt\"\ndefine link_dang: String as root_dir + \"/link_dang.txt\"\ndefine missing_p: String as root_dir + \"/missing.txt\"\ndefine dotdot_in: String as sub_dir + \"/../hello.txt\"\ndefine dotdot_out: String as sub_dir + \"/../../meme_s3d_549_\" + tag + \"_sib/outside.txt\"\ndefine ln1_opt: Optional<ProcessResult> as run command [\"ln\", \"-s\", f_in, link_in]\ndefine ln2_opt: Optional<ProcessResult> as run command [\"ln\", \"-s\", f_out, link_esc]\ndefine ln3_opt: Optional<ProcessResult> as run command [\"ln\", \"-s\", missing_p, link_dang]\nassert ln1_opt is not nothing\nassert ln2_opt is not nothing\nassert ln3_opt is not nothing\nassert (value of ln1_opt).exit_code == 0\nassert (value of ln2_opt).exit_code == 0\nassert (value of ln3_opt).exit_code == 0\ndefine st_file_opt: Optional<FileStat> as file stat f_in\nassert st_file_opt is not nothing\ndefine st_file: FileStat as value of st_file_opt\nassert st_file.size == 11\nassert st_file.mtime > 0\nassert st_file.ctime > 0\nassert st_file.is_file\nassert not st_file.is_dir\nassert not st_file.is_symlink\ndefine st_dir_opt: Optional<FileStat> as file stat sub_dir\nassert st_dir_opt is not nothing\ndefine st_dir: FileStat as value of st_dir_opt\nassert st_dir.is_dir\nassert not st_dir.is_file\nassert not st_dir.is_symlink\ndefine st_link_opt: Optional<FileStat> as file stat link_in\nassert st_link_opt is not nothing\ndefine st_link: FileStat as value of st_link_opt\nassert st_link.is_symlink\nassert not st_link.is_file\nassert not st_link.is_dir\ndefine st_dang_opt: Optional<FileStat> as file stat link_dang\nassert st_dang_opt is not nothing\nassert (value of st_dang_opt).is_symlink\ndefine st_miss: Optional<FileStat> as file stat missing_p\ndefine st_empty: Optional<FileStat> as file stat \"   \"\nassert st_miss is nothing\nassert st_empty is nothing\ndefine rp_file_opt: Optional<String> as realpath of f_in\ndefine rp_dd_opt: Optional<String> as realpath of dotdot_in\ndefine rp_link_opt: Optional<String> as realpath of link_in\nassert rp_file_opt is not nothing\nassert rp_dd_opt is not nothing\nassert rp_link_opt is not nothing\ndefine rp_file: String as value of rp_file_opt\nassert value of rp_dd_opt == rp_file\nassert value of rp_link_opt == rp_file\nassert realpath of link_dang is nothing\nassert realpath of missing_p is nothing\nassert realpath of \"\" is nothing\nassert f_in is within root_dir\nassert root_dir is within root_dir\nassert dotdot_in is within root_dir\nassert not (dotdot_out is within root_dir)\nassert link_in is within root_dir\nassert not (link_esc is within root_dir)\nassert not (link_dang is within root_dir)\nassert not (f_out is within root_dir)\nassert f_in is within \"/\"\nassert not (missing_p is within root_dir)\ndefine fs_a: FileStat as FileStat(size=11, mtime=100, ctime=200, is_file=true, is_dir=false, is_symlink=false)\ndefine fs_b: FileStat as FileStat(size=11, mtime=100, ctime=200, is_file=true, is_dir=false, is_symlink=false)\nassert fs_a == fs_b\ndefine t0: Int as monotonic ms\nsleep 15 milliseconds\ndefine t1: Int as monotonic ms\nassert t0 >= 0\nassert t1 >= t0\nassert t1 - t0 >= 5\ndefine rm_opt: Optional<ProcessResult> as run command [\"rm\", \"-rf\", root_dir, sib_dir]\nassert rm_opt is not nothing\nassert (value of rm_opt).exit_code == 0\ndefine stat: Int as 2\ndefine realpath: Int as 3\ndefine within: Int as 5\ndefine monotonic: Int as 7\ndefine ms: Int as 11\nprint \"file_sz=\" + text of st_file.size + \" link=\" + b2s(st_link.is_symlink) + \" esc=\" + b2s(link_esc is within root_dir) + \" ctx=\" + text of (stat + realpath + within + monotonic + ms)\nprint \"stat_clock_ok\"",
+      "ir": {
+        "statements": [
+          {
+            "op": "func_def",
+            "name": "b2s",
+            "params": [
+              {
+                "name": "b",
+                "param_type": "Bool"
+              }
+            ],
+            "return_type": "String",
+            "body": [
+              {
+                "op": "if_stmt",
+                "condition": {
+                  "expr_type": "var_ref",
+                  "name": "b"
+                },
+                "then_body": [
+                  {
+                    "op": "return_stmt",
+                    "value": {
+                      "expr_type": "literal",
+                      "value": "true",
+                      "data_type": "String"
+                    },
+                    "source_line": 5
+                  }
+                ],
+                "else_body": [],
+                "source_line": 4
+              },
+              {
+                "op": "return_stmt",
+                "value": {
+                  "expr_type": "literal",
+                  "value": "false",
+                  "data_type": "String"
+                },
+                "source_line": 6
+              }
+            ],
+            "source_line": 3
+          },
+          {
+            "op": "var_decl",
+            "name": "tag",
+            "var_type": "String",
+            "value": {
+              "expr_type": "secure_random_hex",
+              "num_bytes": {
+                "expr_type": "literal",
+                "value": 4,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 8
+          },
+          {
+            "op": "var_decl",
+            "name": "root_dir",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "literal",
+                "value": "/tmp/meme_s3d_549_",
+                "data_type": "String"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "tag"
+              }
+            },
+            "source_line": 9
+          },
+          {
+            "op": "var_decl",
+            "name": "sib_dir",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "_sib",
+                "data_type": "String"
+              }
+            },
+            "source_line": 10
+          },
+          {
+            "op": "var_decl",
+            "name": "sub_dir",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "/sub",
+                "data_type": "String"
+              }
+            },
+            "source_line": 11
+          },
+          {
+            "op": "create_directory",
+            "path": {
+              "expr_type": "var_ref",
+              "name": "sub_dir"
+            },
+            "source_line": 13
+          },
+          {
+            "op": "create_directory",
+            "path": {
+              "expr_type": "var_ref",
+              "name": "sib_dir"
+            },
+            "source_line": 14
+          },
+          {
+            "op": "var_decl",
+            "name": "f_in",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "/hello.txt",
+                "data_type": "String"
+              }
+            },
+            "source_line": 16
+          },
+          {
+            "op": "var_decl",
+            "name": "f_out",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "sib_dir"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "/outside.txt",
+                "data_type": "String"
+              }
+            },
+            "source_line": 17
+          },
+          {
+            "op": "write_file",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "f_in"
+            },
+            "content": {
+              "expr_type": "literal",
+              "value": "hello world",
+              "data_type": "String"
+            },
+            "source_line": 18
+          },
+          {
+            "op": "write_file",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "f_out"
+            },
+            "content": {
+              "expr_type": "literal",
+              "value": "secret",
+              "data_type": "String"
+            },
+            "source_line": 19
+          },
+          {
+            "op": "var_decl",
+            "name": "link_in",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "/link_in.txt",
+                "data_type": "String"
+              }
+            },
+            "source_line": 21
+          },
+          {
+            "op": "var_decl",
+            "name": "link_esc",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "/link_esc.txt",
+                "data_type": "String"
+              }
+            },
+            "source_line": 22
+          },
+          {
+            "op": "var_decl",
+            "name": "link_dang",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "/link_dang.txt",
+                "data_type": "String"
+              }
+            },
+            "source_line": 23
+          },
+          {
+            "op": "var_decl",
+            "name": "missing_p",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "/missing.txt",
+                "data_type": "String"
+              }
+            },
+            "source_line": 24
+          },
+          {
+            "op": "var_decl",
+            "name": "dotdot_in",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "sub_dir"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "/../hello.txt",
+                "data_type": "String"
+              }
+            },
+            "source_line": 25
+          },
+          {
+            "op": "var_decl",
+            "name": "dotdot_out",
+            "var_type": "String",
+            "value": {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "+",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "+",
+                  "left": {
+                    "expr_type": "var_ref",
+                    "name": "sub_dir"
+                  },
+                  "right": {
+                    "expr_type": "literal",
+                    "value": "/../../meme_s3d_549_",
+                    "data_type": "String"
+                  }
+                },
+                "right": {
+                  "expr_type": "var_ref",
+                  "name": "tag"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "_sib/outside.txt",
+                "data_type": "String"
+              }
+            },
+            "source_line": 26
+          },
+          {
+            "op": "var_decl",
+            "name": "ln1_opt",
+            "var_type": "Optional<ProcessResult>",
+            "value": {
+              "expr_type": "run_command",
+              "argv": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": "ln",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": "-s",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "var_ref",
+                    "name": "f_in"
+                  },
+                  {
+                    "expr_type": "var_ref",
+                    "name": "link_in"
+                  }
+                ],
+                "element_type": "String"
+              }
+            },
+            "source_line": 28
+          },
+          {
+            "op": "var_decl",
+            "name": "ln2_opt",
+            "var_type": "Optional<ProcessResult>",
+            "value": {
+              "expr_type": "run_command",
+              "argv": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": "ln",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": "-s",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "var_ref",
+                    "name": "f_out"
+                  },
+                  {
+                    "expr_type": "var_ref",
+                    "name": "link_esc"
+                  }
+                ],
+                "element_type": "String"
+              }
+            },
+            "source_line": 29
+          },
+          {
+            "op": "var_decl",
+            "name": "ln3_opt",
+            "var_type": "Optional<ProcessResult>",
+            "value": {
+              "expr_type": "run_command",
+              "argv": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": "ln",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": "-s",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "var_ref",
+                    "name": "missing_p"
+                  },
+                  {
+                    "expr_type": "var_ref",
+                    "name": "link_dang"
+                  }
+                ],
+                "element_type": "String"
+              }
+            },
+            "source_line": 30
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "ln1_opt"
+              },
+              "negated": true
+            },
+            "source_line": 31,
+            "source_text": "ln1_opt is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "ln2_opt"
+              },
+              "negated": true
+            },
+            "source_line": 32,
+            "source_text": "ln2_opt is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "ln3_opt"
+              },
+              "negated": true
+            },
+            "source_line": 33,
+            "source_text": "ln3_opt is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "optional_unwrap",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "ln1_opt"
+                  }
+                },
+                "field_name": "exit_code"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 34,
+            "source_text": "(value of ln1_opt).exit_code == 0"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "optional_unwrap",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "ln2_opt"
+                  }
+                },
+                "field_name": "exit_code"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 35,
+            "source_text": "(value of ln2_opt).exit_code == 0"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "optional_unwrap",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "ln3_opt"
+                  }
+                },
+                "field_name": "exit_code"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 36,
+            "source_text": "(value of ln3_opt).exit_code == 0"
+          },
+          {
+            "op": "var_decl",
+            "name": "st_file_opt",
+            "var_type": "Optional<FileStat>",
+            "value": {
+              "expr_type": "file_stat",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "f_in"
+              }
+            },
+            "source_line": 38
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_file_opt"
+              },
+              "negated": true
+            },
+            "source_line": 39,
+            "source_text": "st_file_opt is not nothing"
+          },
+          {
+            "op": "var_decl",
+            "name": "st_file",
+            "var_type": "FileStat",
+            "value": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_file_opt"
+              }
+            },
+            "source_line": 40
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "st_file"
+                },
+                "field_name": "size"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 11,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 41,
+            "source_text": "st_file.size == 11"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": ">",
+              "left": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "st_file"
+                },
+                "field_name": "mtime"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 42,
+            "source_text": "st_file.mtime > 0"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": ">",
+              "left": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "st_file"
+                },
+                "field_name": "ctime"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 43,
+            "source_text": "st_file.ctime > 0"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_file"
+              },
+              "field_name": "is_file"
+            },
+            "source_line": 44,
+            "source_text": "st_file.is_file"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "unary_op",
+              "op": "not",
+              "operand": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "st_file"
+                },
+                "field_name": "is_dir"
+              }
+            },
+            "source_line": 45,
+            "source_text": "not st_file.is_dir"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "unary_op",
+              "op": "not",
+              "operand": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "st_file"
+                },
+                "field_name": "is_symlink"
+              }
+            },
+            "source_line": 46,
+            "source_text": "not st_file.is_symlink"
+          },
+          {
+            "op": "var_decl",
+            "name": "st_dir_opt",
+            "var_type": "Optional<FileStat>",
+            "value": {
+              "expr_type": "file_stat",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "sub_dir"
+              }
+            },
+            "source_line": 48
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_dir_opt"
+              },
+              "negated": true
+            },
+            "source_line": 49,
+            "source_text": "st_dir_opt is not nothing"
+          },
+          {
+            "op": "var_decl",
+            "name": "st_dir",
+            "var_type": "FileStat",
+            "value": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_dir_opt"
+              }
+            },
+            "source_line": 50
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_dir"
+              },
+              "field_name": "is_dir"
+            },
+            "source_line": 51,
+            "source_text": "st_dir.is_dir"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "unary_op",
+              "op": "not",
+              "operand": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "st_dir"
+                },
+                "field_name": "is_file"
+              }
+            },
+            "source_line": 52,
+            "source_text": "not st_dir.is_file"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "unary_op",
+              "op": "not",
+              "operand": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "st_dir"
+                },
+                "field_name": "is_symlink"
+              }
+            },
+            "source_line": 53,
+            "source_text": "not st_dir.is_symlink"
+          },
+          {
+            "op": "var_decl",
+            "name": "st_link_opt",
+            "var_type": "Optional<FileStat>",
+            "value": {
+              "expr_type": "file_stat",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "link_in"
+              }
+            },
+            "source_line": 55
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_link_opt"
+              },
+              "negated": true
+            },
+            "source_line": 56,
+            "source_text": "st_link_opt is not nothing"
+          },
+          {
+            "op": "var_decl",
+            "name": "st_link",
+            "var_type": "FileStat",
+            "value": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_link_opt"
+              }
+            },
+            "source_line": 57
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_link"
+              },
+              "field_name": "is_symlink"
+            },
+            "source_line": 58,
+            "source_text": "st_link.is_symlink"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "unary_op",
+              "op": "not",
+              "operand": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "st_link"
+                },
+                "field_name": "is_file"
+              }
+            },
+            "source_line": 59,
+            "source_text": "not st_link.is_file"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "unary_op",
+              "op": "not",
+              "operand": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "st_link"
+                },
+                "field_name": "is_dir"
+              }
+            },
+            "source_line": 60,
+            "source_text": "not st_link.is_dir"
+          },
+          {
+            "op": "var_decl",
+            "name": "st_dang_opt",
+            "var_type": "Optional<FileStat>",
+            "value": {
+              "expr_type": "file_stat",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "link_dang"
+              }
+            },
+            "source_line": 62
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_dang_opt"
+              },
+              "negated": true
+            },
+            "source_line": 63,
+            "source_text": "st_dang_opt is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "record_field",
+              "target": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "st_dang_opt"
+                }
+              },
+              "field_name": "is_symlink"
+            },
+            "source_line": 64,
+            "source_text": "(value of st_dang_opt).is_symlink"
+          },
+          {
+            "op": "var_decl",
+            "name": "st_miss",
+            "var_type": "Optional<FileStat>",
+            "value": {
+              "expr_type": "file_stat",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "missing_p"
+              }
+            },
+            "source_line": 66
+          },
+          {
+            "op": "var_decl",
+            "name": "st_empty",
+            "var_type": "Optional<FileStat>",
+            "value": {
+              "expr_type": "file_stat",
+              "filepath": {
+                "expr_type": "literal",
+                "value": "   ",
+                "data_type": "String"
+              }
+            },
+            "source_line": 67
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_miss"
+              },
+              "negated": false
+            },
+            "source_line": 68,
+            "source_text": "st_miss is nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "st_empty"
+              },
+              "negated": false
+            },
+            "source_line": 69,
+            "source_text": "st_empty is nothing"
+          },
+          {
+            "op": "var_decl",
+            "name": "rp_file_opt",
+            "var_type": "Optional<String>",
+            "value": {
+              "expr_type": "realpath",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "f_in"
+              }
+            },
+            "source_line": 71
+          },
+          {
+            "op": "var_decl",
+            "name": "rp_dd_opt",
+            "var_type": "Optional<String>",
+            "value": {
+              "expr_type": "realpath",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "dotdot_in"
+              }
+            },
+            "source_line": 72
+          },
+          {
+            "op": "var_decl",
+            "name": "rp_link_opt",
+            "var_type": "Optional<String>",
+            "value": {
+              "expr_type": "realpath",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "link_in"
+              }
+            },
+            "source_line": 73
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "rp_file_opt"
+              },
+              "negated": true
+            },
+            "source_line": 74,
+            "source_text": "rp_file_opt is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "rp_dd_opt"
+              },
+              "negated": true
+            },
+            "source_line": 75,
+            "source_text": "rp_dd_opt is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "rp_link_opt"
+              },
+              "negated": true
+            },
+            "source_line": 76,
+            "source_text": "rp_link_opt is not nothing"
+          },
+          {
+            "op": "var_decl",
+            "name": "rp_file",
+            "var_type": "String",
+            "value": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "rp_file_opt"
+              }
+            },
+            "source_line": 77
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "rp_dd_opt"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "rp_file"
+              }
+            },
+            "source_line": 78,
+            "source_text": "(value of rp_dd_opt) == rp_file"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "rp_link_opt"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "rp_file"
+              }
+            },
+            "source_line": 79,
+            "source_text": "(value of rp_link_opt) == rp_file"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "realpath",
+                "filepath": {
+                  "expr_type": "var_ref",
+                  "name": "link_dang"
+                }
+              },
+              "negated": false
+            },
+            "source_line": 81,
+            "source_text": "(realpath of link_dang) is nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "realpath",
+                "filepath": {
+                  "expr_type": "var_ref",
+                  "name": "missing_p"
+                }
+              },
+              "negated": false
+            },
+            "source_line": 82,
+            "source_text": "(realpath of missing_p) is nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "realpath",
+                "filepath": {
+                  "expr_type": "literal",
+                  "value": "",
+                  "data_type": "String"
+                }
+              },
+              "negated": false
+            },
+            "source_line": 83,
+            "source_text": "(realpath of \"\") is nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "path_within",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "f_in"
+              },
+              "root": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              }
+            },
+            "source_line": 85,
+            "source_text": "f_in is within root_dir"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "path_within",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              },
+              "root": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              }
+            },
+            "source_line": 86,
+            "source_text": "root_dir is within root_dir"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "path_within",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "dotdot_in"
+              },
+              "root": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              }
+            },
+            "source_line": 87,
+            "source_text": "dotdot_in is within root_dir"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "unary_op",
+              "op": "not",
+              "operand": {
+                "expr_type": "path_within",
+                "filepath": {
+                  "expr_type": "var_ref",
+                  "name": "dotdot_out"
+                },
+                "root": {
+                  "expr_type": "var_ref",
+                  "name": "root_dir"
+                }
+              }
+            },
+            "source_line": 88,
+            "source_text": "not (dotdot_out is within root_dir)"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "path_within",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "link_in"
+              },
+              "root": {
+                "expr_type": "var_ref",
+                "name": "root_dir"
+              }
+            },
+            "source_line": 89,
+            "source_text": "link_in is within root_dir"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "unary_op",
+              "op": "not",
+              "operand": {
+                "expr_type": "path_within",
+                "filepath": {
+                  "expr_type": "var_ref",
+                  "name": "link_esc"
+                },
+                "root": {
+                  "expr_type": "var_ref",
+                  "name": "root_dir"
+                }
+              }
+            },
+            "source_line": 90,
+            "source_text": "not (link_esc is within root_dir)"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "unary_op",
+              "op": "not",
+              "operand": {
+                "expr_type": "path_within",
+                "filepath": {
+                  "expr_type": "var_ref",
+                  "name": "link_dang"
+                },
+                "root": {
+                  "expr_type": "var_ref",
+                  "name": "root_dir"
+                }
+              }
+            },
+            "source_line": 91,
+            "source_text": "not (link_dang is within root_dir)"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "unary_op",
+              "op": "not",
+              "operand": {
+                "expr_type": "path_within",
+                "filepath": {
+                  "expr_type": "var_ref",
+                  "name": "f_out"
+                },
+                "root": {
+                  "expr_type": "var_ref",
+                  "name": "root_dir"
+                }
+              }
+            },
+            "source_line": 92,
+            "source_text": "not (f_out is within root_dir)"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "path_within",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "f_in"
+              },
+              "root": {
+                "expr_type": "literal",
+                "value": "/",
+                "data_type": "String"
+              }
+            },
+            "source_line": 93,
+            "source_text": "f_in is within \"/\""
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "unary_op",
+              "op": "not",
+              "operand": {
+                "expr_type": "path_within",
+                "filepath": {
+                  "expr_type": "var_ref",
+                  "name": "missing_p"
+                },
+                "root": {
+                  "expr_type": "var_ref",
+                  "name": "root_dir"
+                }
+              }
+            },
+            "source_line": 94,
+            "source_text": "not (missing_p is within root_dir)"
+          },
+          {
+            "op": "var_decl",
+            "name": "fs_a",
+            "var_type": "FileStat",
+            "value": {
+              "expr_type": "record_literal",
+              "record_name": "FileStat",
+              "fields": [
+                {
+                  "name": "size",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": 11,
+                    "data_type": "Int"
+                  }
+                },
+                {
+                  "name": "mtime",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": 100,
+                    "data_type": "Int"
+                  }
+                },
+                {
+                  "name": "ctime",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": 200,
+                    "data_type": "Int"
+                  }
+                },
+                {
+                  "name": "is_file",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": true,
+                    "data_type": "Bool"
+                  }
+                },
+                {
+                  "name": "is_dir",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": false,
+                    "data_type": "Bool"
+                  }
+                },
+                {
+                  "name": "is_symlink",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": false,
+                    "data_type": "Bool"
+                  }
+                }
+              ]
+            },
+            "source_line": 96
+          },
+          {
+            "op": "var_decl",
+            "name": "fs_b",
+            "var_type": "FileStat",
+            "value": {
+              "expr_type": "record_literal",
+              "record_name": "FileStat",
+              "fields": [
+                {
+                  "name": "size",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": 11,
+                    "data_type": "Int"
+                  }
+                },
+                {
+                  "name": "mtime",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": 100,
+                    "data_type": "Int"
+                  }
+                },
+                {
+                  "name": "ctime",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": 200,
+                    "data_type": "Int"
+                  }
+                },
+                {
+                  "name": "is_file",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": true,
+                    "data_type": "Bool"
+                  }
+                },
+                {
+                  "name": "is_dir",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": false,
+                    "data_type": "Bool"
+                  }
+                },
+                {
+                  "name": "is_symlink",
+                  "value": {
+                    "expr_type": "literal",
+                    "value": false,
+                    "data_type": "Bool"
+                  }
+                }
+              ]
+            },
+            "source_line": 97
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "fs_a"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "fs_b"
+              }
+            },
+            "source_line": 98,
+            "source_text": "fs_a == fs_b"
+          },
+          {
+            "op": "var_decl",
+            "name": "t0",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "monotonic_ms"
+            },
+            "source_line": 100
+          },
+          {
+            "op": "sleep_ms",
+            "duration_ms": {
+              "expr_type": "literal",
+              "value": 15,
+              "data_type": "Int"
+            },
+            "source_line": 101
+          },
+          {
+            "op": "var_decl",
+            "name": "t1",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "monotonic_ms"
+            },
+            "source_line": 102
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": ">=",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "t0"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 103,
+            "source_text": "t0 >= 0"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": ">=",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "t1"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "t0"
+              }
+            },
+            "source_line": 104,
+            "source_text": "t1 >= t0"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": ">=",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "-",
+                "left": {
+                  "expr_type": "var_ref",
+                  "name": "t1"
+                },
+                "right": {
+                  "expr_type": "var_ref",
+                  "name": "t0"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 5,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 105,
+            "source_text": "(t1 - t0) >= 5"
+          },
+          {
+            "op": "var_decl",
+            "name": "rm_opt",
+            "var_type": "Optional<ProcessResult>",
+            "value": {
+              "expr_type": "run_command",
+              "argv": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": "rm",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": "-rf",
+                    "data_type": "String"
+                  },
+                  {
+                    "expr_type": "var_ref",
+                    "name": "root_dir"
+                  },
+                  {
+                    "expr_type": "var_ref",
+                    "name": "sib_dir"
+                  }
+                ],
+                "element_type": "String"
+              }
+            },
+            "source_line": 107
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "rm_opt"
+              },
+              "negated": true
+            },
+            "source_line": 108,
+            "source_text": "rm_opt is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "record_field",
+                "target": {
+                  "expr_type": "optional_unwrap",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "rm_opt"
+                  }
+                },
+                "field_name": "exit_code"
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 109,
+            "source_text": "(value of rm_opt).exit_code == 0"
+          },
+          {
+            "op": "var_decl",
+            "name": "stat",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 2,
+              "data_type": "Int"
+            },
+            "source_line": 111
+          },
+          {
+            "op": "var_decl",
+            "name": "realpath",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 3,
+              "data_type": "Int"
+            },
+            "source_line": 112
+          },
+          {
+            "op": "var_decl",
+            "name": "within",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 5,
+              "data_type": "Int"
+            },
+            "source_line": 113
+          },
+          {
+            "op": "var_decl",
+            "name": "monotonic",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 7,
+              "data_type": "Int"
+            },
+            "source_line": 114
+          },
+          {
+            "op": "var_decl",
+            "name": "ms",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 11,
+              "data_type": "Int"
+            },
+            "source_line": 115
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "binary_op",
+                "op": "+",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "+",
+                  "left": {
+                    "expr_type": "binary_op",
+                    "op": "+",
+                    "left": {
+                      "expr_type": "binary_op",
+                      "op": "+",
+                      "left": {
+                        "expr_type": "binary_op",
+                        "op": "+",
+                        "left": {
+                          "expr_type": "binary_op",
+                          "op": "+",
+                          "left": {
+                            "expr_type": "binary_op",
+                            "op": "+",
+                            "left": {
+                              "expr_type": "literal",
+                              "value": "file_sz=",
+                              "data_type": "String"
+                            },
+                            "right": {
+                              "expr_type": "format_int",
+                              "target": {
+                                "expr_type": "record_field",
+                                "target": {
+                                  "expr_type": "var_ref",
+                                  "name": "st_file"
+                                },
+                                "field_name": "size"
+                              }
+                            }
+                          },
+                          "right": {
+                            "expr_type": "literal",
+                            "value": " link=",
+                            "data_type": "String"
+                          }
+                        },
+                        "right": {
+                          "expr_type": "call",
+                          "func_name": "b2s",
+                          "args": [
+                            {
+                              "expr_type": "record_field",
+                              "target": {
+                                "expr_type": "var_ref",
+                                "name": "st_link"
+                              },
+                              "field_name": "is_symlink"
+                            }
+                          ]
+                        }
+                      },
+                      "right": {
+                        "expr_type": "literal",
+                        "value": " esc=",
+                        "data_type": "String"
+                      }
+                    },
+                    "right": {
+                      "expr_type": "call",
+                      "func_name": "b2s",
+                      "args": [
+                        {
+                          "expr_type": "path_within",
+                          "filepath": {
+                            "expr_type": "var_ref",
+                            "name": "link_esc"
+                          },
+                          "root": {
+                            "expr_type": "var_ref",
+                            "name": "root_dir"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "right": {
+                    "expr_type": "literal",
+                    "value": " ctx=",
+                    "data_type": "String"
+                  }
+                },
+                "right": {
+                  "expr_type": "format_int",
+                  "target": {
+                    "expr_type": "binary_op",
+                    "op": "+",
+                    "left": {
+                      "expr_type": "binary_op",
+                      "op": "+",
+                      "left": {
+                        "expr_type": "binary_op",
+                        "op": "+",
+                        "left": {
+                          "expr_type": "binary_op",
+                          "op": "+",
+                          "left": {
+                            "expr_type": "var_ref",
+                            "name": "stat"
+                          },
+                          "right": {
+                            "expr_type": "var_ref",
+                            "name": "realpath"
+                          }
+                        },
+                        "right": {
+                          "expr_type": "var_ref",
+                          "name": "within"
+                        }
+                      },
+                      "right": {
+                        "expr_type": "var_ref",
+                        "name": "monotonic"
+                      }
+                    },
+                    "right": {
+                      "expr_type": "var_ref",
+                      "name": "ms"
+                    }
+                  }
+                }
+              }
+            ],
+            "source_line": 116
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "stat_clock_ok",
+                "data_type": "String"
+              }
+            ],
+            "source_line": 117
+          }
+        ],
+        "imported_definitions": [],
+        "module_files": {}
+      },
+      "module_files": {}
+    }
+  }
+}

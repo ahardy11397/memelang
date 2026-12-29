@@ -90,6 +90,7 @@ run_san_case "545_math_builtins" "corpus/advanced/545_math_builtins.meme"
 run_san_case "546_random_and_csprng" "corpus/advanced/546_random_and_csprng.meme"
 run_san_case "547_bytes_and_binary_io" "corpus/advanced/547_bytes_and_binary_io.meme"
 run_san_case "548_float_buffer" "corpus/advanced/548_float_buffer.meme"
+run_san_case "549_file_stat_and_monotonic_clock" "corpus/advanced/549_file_stat_and_monotonic_clock.meme"
 
 # Self-hosted toolchain smoke checks under ASan + UBSan
 for tool_spec in \

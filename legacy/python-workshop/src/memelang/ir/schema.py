@@ -21,6 +21,14 @@ BUILTIN_RECORDS: dict[str, tuple[tuple[str, str], ...]] = {
         ("rows", "Int"),
         ("cols", "Int"),
     ),
+    "FileStat": (
+        ("size", "Int"),
+        ("mtime", "Int"),
+        ("ctime", "Int"),
+        ("is_file", "Bool"),
+        ("is_dir", "Bool"),
+        ("is_symlink", "Bool"),
+    ),
 }
 
 # Scope guard (Phase 2 Task 16): Bitwise and shift operators (`&`, `|`, `^`, `<<`, `>>`)
@@ -674,6 +682,26 @@ class FloatBufferSumExpr(IRNode):
     target: IRExpr
 
 
+class FileStatExpr(IRNode):
+    expr_type: Literal["file_stat"] = "file_stat"
+    filepath: IRExpr
+
+
+class RealpathExpr(IRNode):
+    expr_type: Literal["realpath"] = "realpath"
+    filepath: IRExpr
+
+
+class PathWithinExpr(IRNode):
+    expr_type: Literal["path_within"] = "path_within"
+    filepath: IRExpr
+    root: IRExpr
+
+
+class MonotonicMsExpr(IRNode):
+    expr_type: Literal["monotonic_ms"] = "monotonic_ms"
+
+
 type IRExpr = Annotated[
     LiteralExpr
     | ListLiteralExpr
@@ -773,7 +801,11 @@ type IRExpr = Annotated[
     | FloatBufferLengthExpr
     | FloatBufferSliceExpr
     | FloatBufferDotExpr
-    | FloatBufferSumExpr,
+    | FloatBufferSumExpr
+    | FileStatExpr
+    | RealpathExpr
+    | PathWithinExpr
+    | MonotonicMsExpr,
     Field(discriminator="expr_type"),
 ]
 
@@ -1416,6 +1448,10 @@ FloatBufferLengthExpr.model_rebuild()
 FloatBufferSliceExpr.model_rebuild()
 FloatBufferDotExpr.model_rebuild()
 FloatBufferSumExpr.model_rebuild()
+FileStatExpr.model_rebuild()
+RealpathExpr.model_rebuild()
+PathWithinExpr.model_rebuild()
+MonotonicMsExpr.model_rebuild()
 FillFloatBufferStmt.model_rebuild()
 AmbiguityCandidate.model_rebuild()
 AmbiguityDiagnostic.model_rebuild()

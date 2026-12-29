@@ -58,6 +58,7 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FileStatExpr,
     FillFloatBufferStmt,
     FilterCollectionStmt,
     FloatBufferDotExpr,
@@ -101,6 +102,7 @@ from memelang.ir.schema import (
     MapSetStmt,
     MemeType,
     MoveFileStmt,
+    MonotonicMsExpr,
     NumberOfExpr,
     OptionalIsNothingExpr,
     OptionalNoneExpr,
@@ -109,6 +111,7 @@ from memelang.ir.schema import (
     OptionalWrapExpr,
     ParseIntExpr,
     ParseIntOrDefaultExpr,
+    PathWithinExpr,
     PrintErrorStmt,
     PrintRawStmt,
     PrintStmt,
@@ -130,6 +133,7 @@ from memelang.ir.schema import (
     ReadJsonRecordsExpr,
     ReadKeyExpr,
     ReadLineOptExpr,
+    RealpathExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldExpr,
@@ -272,6 +276,10 @@ class _GoGen(BaseGen):
         self.uses_raw_mode = False
         self.uses_is_terminal = False
         self.uses_terminal_size = False
+        self.uses_file_stat = False
+        self.uses_realpath = False
+        self.uses_path_within = False
+        self.uses_monotonic_ms = False
         self.uses_read_key = False
         self.uses_sleep_ms = False
         self.uses_math_helpers = False
@@ -834,6 +842,33 @@ class _GoGen(BaseGen):
         if isinstance(expr, TerminalSizeExpr):
             self.uses_terminal_size = True
             return "_meme_terminal_size()"
+
+        if isinstance(expr, FileStatExpr):
+            self.uses_file_stat = True
+            self.uses_os = True
+            self.uses_strings = True
+            self.uses_reflect = True
+            return f"_meme_file_stat({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, RealpathExpr):
+            self.uses_realpath = True
+            self.uses_os = True
+            self.uses_filepath = True
+            self.uses_strings = True
+            return f"_meme_realpath({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, PathWithinExpr):
+            self.uses_realpath = True
+            self.uses_path_within = True
+            self.uses_os = True
+            self.uses_filepath = True
+            self.uses_strings = True
+            return f"_meme_path_within({self.gen_expr(expr.filepath, scope)}, {self.gen_expr(expr.root, scope)})"
+
+        if isinstance(expr, MonotonicMsExpr):
+            self.uses_monotonic_ms = True
+            self.uses_time = True
+            return "_meme_monotonic_ms()"
 
         if isinstance(expr, RandomFloatExpr):
             self.uses_random_helpers = True
@@ -3942,6 +3977,138 @@ def generate_go(ir: ProgramIR) -> str:
                 "        }",
                 "    }",
                 "    return nil",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_file_stat:
+        fs_type = _go_ident("FileStat")
+        fs_size = _go_ident("size")
+        fs_mtime = _go_ident("mtime")
+        fs_ctime = _go_ident("ctime")
+        fs_is_file = _go_ident("is_file")
+        fs_is_dir = _go_ident("is_dir")
+        fs_is_symlink = _go_ident("is_symlink")
+        helpers.extend(
+            [
+                "func _meme_stat_ctime(sys any) int64 {",
+                "    if sys == nil {",
+                "        return 0",
+                "    }",
+                "    v := reflect.ValueOf(sys)",
+                "    if v.Kind() == reflect.Ptr {",
+                "        if v.IsNil() {",
+                "            return 0",
+                "        }",
+                "        v = v.Elem()",
+                "    }",
+                "    if v.Kind() != reflect.Struct {",
+                "        return 0",
+                "    }",
+                '    for _, fname := range []string{"Ctim", "Ctimespec"} {',
+                "        f := v.FieldByName(fname)",
+                "        if f.IsValid() && f.Kind() == reflect.Struct {",
+                '            sec := f.FieldByName("Sec")',
+                "            if sec.IsValid() {",
+                "                switch sec.Kind() {",
+                "                case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:",
+                "                    return sec.Int()",
+                "                case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:",
+                "                    return int64(sec.Uint())",
+                "                }",
+                "            }",
+                "        }",
+                "    }",
+                "    return 0",
+                "}",
+                "",
+                f"func _meme_file_stat(path string) *{fs_type} {{",
+                "    p := strings.TrimSpace(path)",
+                '    if p == "" || strings.ContainsRune(p, 0) {',
+                "        return nil",
+                "    }",
+                "    fi, err := os.Lstat(p)",
+                "    if err != nil {",
+                "        return nil",
+                "    }",
+                "    mode := fi.Mode()",
+                f"    res := {fs_type}{{",
+                f"        {fs_size}: fi.Size(),",
+                f"        {fs_mtime}: fi.ModTime().Unix(),",
+                f"        {fs_ctime}: _meme_stat_ctime(fi.Sys()),",
+                f"        {fs_is_file}: mode.IsRegular(),",
+                f"        {fs_is_dir}: mode.IsDir(),",
+                f"        {fs_is_symlink}: mode&os.ModeSymlink != 0,",
+                "    }",
+                "    return &res",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_realpath or gen.uses_path_within:
+        helpers.extend(
+            [
+                "func _meme_realpath(path string) *string {",
+                "    p := strings.TrimSpace(path)",
+                '    if p == "" || strings.ContainsRune(p, 0) {',
+                "        return nil",
+                "    }",
+                "    target := p",
+                "    if !filepath.IsAbs(p) {",
+                "        wd, err := os.Getwd()",
+                "        if err != nil {",
+                "            return nil",
+                "        }",
+                "        realWd, err := filepath.EvalSymlinks(wd)",
+                "        if err != nil {",
+                "            return nil",
+                "        }",
+                "        if realWd == string(os.PathSeparator) {",
+                "            target = realWd + p",
+                "        } else {",
+                "            target = realWd + string(os.PathSeparator) + p",
+                "        }",
+                "    }",
+                "    real, err := filepath.EvalSymlinks(target)",
+                "    if err != nil {",
+                "        return nil",
+                "    }",
+                "    return &real",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_path_within:
+        helpers.extend(
+            [
+                "func _meme_path_within(path string, root string) bool {",
+                "    rp := _meme_realpath(path)",
+                "    rr := _meme_realpath(root)",
+                "    if rp == nil || rr == nil {",
+                "        return false",
+                "    }",
+                "    if *rp == *rr {",
+                "        return true",
+                "    }",
+                '    if *rr == "/" {',
+                '        return strings.HasPrefix(*rp, "/")',
+                "    }",
+                '    return strings.HasPrefix(*rp, *rr+"/")',
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_monotonic_ms:
+        helpers.extend(
+            [
+                "var _memeMonoStart = time.Now()",
+                "",
+                "func _meme_monotonic_ms() int64 {",
+                "    return time.Since(_memeMonoStart).Milliseconds()",
                 "}",
                 "",
             ]

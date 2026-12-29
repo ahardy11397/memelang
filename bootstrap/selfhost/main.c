@@ -4,6 +4,9 @@
 #if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
 #define _DARWIN_C_SOURCE
 #endif
+#if !defined(__APPLE__) && !defined(_XOPEN_SOURCE)
+#define _XOPEN_SOURCE 700
+#endif
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -1517,6 +1520,11 @@ struct ProcessUsage {
     bool uses_list_from_fbuf;
     bool uses_bytes_from_fbuf;
     bool uses_fbuf_from_bytes;
+    bool has_file_stat;
+    bool uses_file_stat;
+    bool uses_realpath;
+    bool uses_path_within;
+    bool uses_monotonic_ms;
 };
 static inline meme_list_Int _meme_list_Int_new(void);
 static inline meme_list_Int _meme_list_Int_create(int64_t count, int64_t const* items);
@@ -4782,7 +4790,7 @@ static inline const char* _meme_fmt_JsonDecodeResult(JsonDecodeResult r) {
     return sb.data;
 }
 static inline bool ProcessUsage_eq(ProcessUsage a, ProcessUsage b) {
-    return (a.has_process_result == b.has_process_result) && (a.uses_run_cmd == b.uses_run_cmd) && (a.uses_run_inter == b.uses_run_inter) && (a.uses_cur_dir == b.uses_cur_dir) && (a.uses_chg_dir == b.uses_chg_dir) && (a.uses_set_env == b.uses_set_env) && (a.uses_rl_opt == b.uses_rl_opt) && (a.uses_input == b.uses_input) && (a.has_terminal_size == b.has_terminal_size) && (a.uses_raw_mode == b.uses_raw_mode) && (a.uses_terminal_size == b.uses_terminal_size) && (a.uses_read_key == b.uses_read_key) && (a.uses_sleep_ms == b.uses_sleep_ms) && (a.uses_math_helpers == b.uses_math_helpers) && (a.uses_csprng_helpers == b.uses_csprng_helpers) && (a.uses_bytes == b.uses_bytes) && (a.uses_base64 == b.uses_base64) && (a.uses_sha256_file == b.uses_sha256_file) && (a.uses_bytes_from_list == b.uses_bytes_from_list) && (a.uses_string_from_bytes == b.uses_string_from_bytes) && (a.uses_base64_decode == b.uses_base64_decode) && (a.uses_read_file_bytes == b.uses_read_file_bytes) && (a.uses_read_file_bytes_chunk == b.uses_read_file_bytes_chunk) && (a.uses_write_file_bytes == b.uses_write_file_bytes) && (a.uses_fbuf == b.uses_fbuf) && (a.uses_fbuf_from_list == b.uses_fbuf_from_list) && (a.uses_list_from_fbuf == b.uses_list_from_fbuf) && (a.uses_bytes_from_fbuf == b.uses_bytes_from_fbuf) && (a.uses_fbuf_from_bytes == b.uses_fbuf_from_bytes);
+    return (a.has_process_result == b.has_process_result) && (a.uses_run_cmd == b.uses_run_cmd) && (a.uses_run_inter == b.uses_run_inter) && (a.uses_cur_dir == b.uses_cur_dir) && (a.uses_chg_dir == b.uses_chg_dir) && (a.uses_set_env == b.uses_set_env) && (a.uses_rl_opt == b.uses_rl_opt) && (a.uses_input == b.uses_input) && (a.has_terminal_size == b.has_terminal_size) && (a.uses_raw_mode == b.uses_raw_mode) && (a.uses_terminal_size == b.uses_terminal_size) && (a.uses_read_key == b.uses_read_key) && (a.uses_sleep_ms == b.uses_sleep_ms) && (a.uses_math_helpers == b.uses_math_helpers) && (a.uses_csprng_helpers == b.uses_csprng_helpers) && (a.uses_bytes == b.uses_bytes) && (a.uses_base64 == b.uses_base64) && (a.uses_sha256_file == b.uses_sha256_file) && (a.uses_bytes_from_list == b.uses_bytes_from_list) && (a.uses_string_from_bytes == b.uses_string_from_bytes) && (a.uses_base64_decode == b.uses_base64_decode) && (a.uses_read_file_bytes == b.uses_read_file_bytes) && (a.uses_read_file_bytes_chunk == b.uses_read_file_bytes_chunk) && (a.uses_write_file_bytes == b.uses_write_file_bytes) && (a.uses_fbuf == b.uses_fbuf) && (a.uses_fbuf_from_list == b.uses_fbuf_from_list) && (a.uses_list_from_fbuf == b.uses_list_from_fbuf) && (a.uses_bytes_from_fbuf == b.uses_bytes_from_fbuf) && (a.uses_fbuf_from_bytes == b.uses_fbuf_from_bytes) && (a.has_file_stat == b.has_file_stat) && (a.uses_file_stat == b.uses_file_stat) && (a.uses_realpath == b.uses_realpath) && (a.uses_path_within == b.uses_path_within) && (a.uses_monotonic_ms == b.uses_monotonic_ms);
 }
 static inline ProcessUsage ProcessUsage_copy(ProcessUsage r) {
     ProcessUsage res = r;
@@ -4877,6 +4885,21 @@ static inline const char* _meme_fmt_ProcessUsage(ProcessUsage r) {
     _meme_sb_append(&sb, ", ");
     _meme_sb_append(&sb, "uses_fbuf_from_bytes=");
     _meme_sb_append(&sb, _meme_fmt_bool(r.uses_fbuf_from_bytes));
+    _meme_sb_append(&sb, ", ");
+    _meme_sb_append(&sb, "has_file_stat=");
+    _meme_sb_append(&sb, _meme_fmt_bool(r.has_file_stat));
+    _meme_sb_append(&sb, ", ");
+    _meme_sb_append(&sb, "uses_file_stat=");
+    _meme_sb_append(&sb, _meme_fmt_bool(r.uses_file_stat));
+    _meme_sb_append(&sb, ", ");
+    _meme_sb_append(&sb, "uses_realpath=");
+    _meme_sb_append(&sb, _meme_fmt_bool(r.uses_realpath));
+    _meme_sb_append(&sb, ", ");
+    _meme_sb_append(&sb, "uses_path_within=");
+    _meme_sb_append(&sb, _meme_fmt_bool(r.uses_path_within));
+    _meme_sb_append(&sb, ", ");
+    _meme_sb_append(&sb, "uses_monotonic_ms=");
+    _meme_sb_append(&sb, _meme_fmt_bool(r.uses_monotonic_ms));
     _meme_sb_append_char(&sb, ')');
     return sb.data;
 }
@@ -5614,6 +5637,7 @@ static meme_list_String get_c_bytes_core_helpers(bool);
 static meme_list_String get_c_bytes_late_helpers(bool, bool, bool, bool, bool, bool, bool);
 static meme_list_String get_c_fbuf_core_helpers(void);
 static meme_list_String get_c_fbuf_late_helpers(bool, bool, bool, bool);
+static meme_list_String get_c_fs_clock_helpers(bool, bool, bool, bool);
 static ModuleCollector collect_modules_step(const char*, meme_opt_Node, ModuleCollector, int64_t);
 static bool is_c_keyword(const char*);
 static const char* c_ident(const char*);
@@ -6464,6 +6488,12 @@ static UnaryPrefixStep try_consume_unary_prefix(meme_list_Token tokens, int64_t 
     }
     if ((((strcmp(u_tok.value, "file") == 0) && ((cur_pos + 1LL) < end_pos)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).value, "exists") == 0))) {
         return (UnaryPrefixStep){ .matched = true, .kind = "builtin", .val = "file_exists", .next_pos = (cur_pos + 2LL) };
+    }
+    if ((((((strcmp(u_tok.kind, "string") != 0) && (strcmp(u_tok.value, "file") == 0)) && ((cur_pos + 1LL) < end_pos)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).kind, "string") != 0)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).value, "stat") == 0))) {
+        return (UnaryPrefixStep){ .matched = true, .kind = "builtin", .val = "file_stat", .next_pos = (cur_pos + 2LL) };
+    }
+    if ((((((strcmp(u_tok.kind, "string") != 0) && (strcmp(u_tok.value, "realpath") == 0)) && ((cur_pos + 1LL) < end_pos)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).kind, "string") != 0)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).value, "of") == 0))) {
+        return (UnaryPrefixStep){ .matched = true, .kind = "builtin", .val = "realpath", .next_pos = (cur_pos + 2LL) };
     }
     if (((strcmp(u_tok.value, "trim") == 0) && ((((cur_pos + 1LL) >= end_pos) || (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).value, "(") != 0)) || (!has_multi_or_empty_call_args(_meme_list_Token_copy(tokens), (cur_pos + 1LL), end_pos))))) {
         return (UnaryPrefixStep){ .matched = true, .kind = "builtin", .val = "trim", .next_pos = (cur_pos + 1LL) };
@@ -7355,6 +7385,10 @@ static ParseExprResult parse_primary_or_prefix_depth(meme_list_Token tokens, int
         handled = true;
     } else if ((((((strcmp(tok.kind, "string") != 0) && (strcmp(tok.value, "terminal") == 0)) && ((cur_pos + 1LL) < end_pos)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).kind, "string") != 0)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).value, "size") == 0))) {
         prim_node = make_leaf("builtin", "terminal_size", tok.line);
+        next_pos = (cur_pos + 2LL);
+        handled = true;
+    } else if ((((((strcmp(tok.kind, "string") != 0) && (strcmp(tok.value, "monotonic") == 0)) && ((cur_pos + 1LL) < end_pos)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).kind, "string") != 0)) && ((strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).value, "ms") == 0) || (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).value, "milliseconds") == 0)))) {
+        prim_node = make_leaf("builtin", "monotonic_ms", tok.line);
         next_pos = (cur_pos + 2LL);
         handled = true;
     } else if ((((((((strcmp(tok.kind, "string") != 0) && (strcmp(tok.value, "dot") == 0)) && ((cur_pos + 2LL) < end_pos)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).kind, "string") != 0)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).value, "product") == 0)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 2LL)).kind, "string") != 0)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 2LL)).value, "of") == 0))) {
@@ -8392,6 +8426,10 @@ static ParseExprResult parse_expr_depth(meme_list_Token tokens, int64_t pos, int
                     } else {
                         op_str = "ends with";
                     }
+                    op_prec = 3LL;
+                    op_len = 2LL;
+                } else if ((((((strcmp(tok.kind, "string") != 0) && (strcmp(tok.value, "is") == 0)) && ((cur_pos + 1LL) < end_pos)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).kind, "string") != 0)) && (strcmp(_meme_list_Token_get(tokens, (cur_pos + 1LL)).value, "within") == 0))) {
+                    op_str = "is within";
                     op_prec = 3LL;
                     op_len = 2LL;
                 } else if (((strcmp(tok.value, "starts_with") == 0) || (strcmp(tok.value, "ends_with") == 0))) {
@@ -9709,7 +9747,7 @@ static meme_opt_Node parse_file(const char* path) {
 
 static bool is_builtin_record_name(const char* name) {
     (void)name;
-    if (((strcmp(name, "ProcessResult") == 0) || (strcmp(name, "TerminalSize") == 0))) {
+    if ((((strcmp(name, "ProcessResult") == 0) || (strcmp(name, "TerminalSize") == 0)) || (strcmp(name, "FileStat") == 0))) {
         return true;
     }
     return false;
@@ -9746,6 +9784,15 @@ static meme_list_RecordDef builtin_record_defs(void) {
     _meme_list_FieldDef_append(&ts_fields, (FieldDef){ .name = "rows", .field_type = "Int" });
     _meme_list_FieldDef_append(&ts_fields, (FieldDef){ .name = "cols", .field_type = "Int" });
     _meme_list_RecordDef_append(&out, (RecordDef){ .name = "TerminalSize", .fields = _meme_list_FieldDef_copy(ts_fields) });
+    meme_list_FieldDef fs_fields = _meme_list_FieldDef_new();
+    (void)fs_fields;
+    _meme_list_FieldDef_append(&fs_fields, (FieldDef){ .name = "size", .field_type = "Int" });
+    _meme_list_FieldDef_append(&fs_fields, (FieldDef){ .name = "mtime", .field_type = "Int" });
+    _meme_list_FieldDef_append(&fs_fields, (FieldDef){ .name = "ctime", .field_type = "Int" });
+    _meme_list_FieldDef_append(&fs_fields, (FieldDef){ .name = "is_file", .field_type = "Bool" });
+    _meme_list_FieldDef_append(&fs_fields, (FieldDef){ .name = "is_dir", .field_type = "Bool" });
+    _meme_list_FieldDef_append(&fs_fields, (FieldDef){ .name = "is_symlink", .field_type = "Bool" });
+    _meme_list_RecordDef_append(&out, (RecordDef){ .name = "FileStat", .fields = _meme_list_FieldDef_copy(fs_fields) });
     return out;
 }
 
@@ -11653,6 +11700,9 @@ static InferResult infer_expr_depth(Node expr, meme_list_VarSymbol symbols, meme
         if ((strcmp(expr.value, "terminal_size") == 0)) {
             return ok_infer("Optional<TerminalSize>");
         }
+        if ((strcmp(expr.value, "monotonic_ms") == 0)) {
+            return ok_infer("Int");
+        }
         if ((strcmp(expr.value, "read_key") == 0)) {
             meme_list_TypeError errs = _meme_list_TypeError_new();
             (void)errs;
@@ -12307,6 +12357,50 @@ static InferResult infer_expr_depth(Node expr, meme_list_VarSymbol symbols, meme
         if ((strcmp(expr.value, "file_exists") == 0)) {
             return ok_infer("Bool");
         }
+        if ((strcmp(expr.value, "file_stat") == 0)) {
+            meme_list_TypeError errs = _meme_list_TypeError_new();
+            (void)errs;
+            if ((!(_meme_opt_Node_copy(expr.child)).present)) {
+                _meme_list_TypeError_append(&errs, (TypeError){ .line = expr.line, .message = "`file_stat` requires String filepath" });
+            } else {
+                InferResult p_res = infer_expr_depth(_meme_opt_Node_unwrap(_meme_opt_Node_copy(expr.child)), _meme_list_VarSymbol_copy(symbols), _meme_list_RecordDef_copy(records), _meme_list_FnDef_copy(functions), (depth + 1LL));
+                (void)p_res;
+                {
+                    meme_list_TypeError _meme_col = _meme_list_TypeError_copy(_meme_list_TypeError_copy(p_res.errors));
+                    for (int64_t _meme_idx = 0; _meme_idx < _meme_col.len; ++_meme_idx) {
+                        TypeError e = TypeError_copy(_meme_col.data[_meme_idx]);
+                        (void)e;
+                        _meme_list_TypeError_append(&errs, e);
+                    }
+                }
+                if (((strcmp(p_res.inferred_type, "String") != 0) && (strcmp(p_res.inferred_type, "unknown") != 0))) {
+                    _meme_list_TypeError_append(&errs, (TypeError){ .line = expr.line, .message = _meme_str_concat("`file_stat` requires String filepath, got ", p_res.inferred_type) });
+                }
+            }
+            return (InferResult){ .inferred_type = "Optional<FileStat>", .errors = _meme_list_TypeError_copy(errs) };
+        }
+        if ((strcmp(expr.value, "realpath") == 0)) {
+            meme_list_TypeError errs = _meme_list_TypeError_new();
+            (void)errs;
+            if ((!(_meme_opt_Node_copy(expr.child)).present)) {
+                _meme_list_TypeError_append(&errs, (TypeError){ .line = expr.line, .message = "`realpath` requires String filepath" });
+            } else {
+                InferResult p_res = infer_expr_depth(_meme_opt_Node_unwrap(_meme_opt_Node_copy(expr.child)), _meme_list_VarSymbol_copy(symbols), _meme_list_RecordDef_copy(records), _meme_list_FnDef_copy(functions), (depth + 1LL));
+                (void)p_res;
+                {
+                    meme_list_TypeError _meme_col = _meme_list_TypeError_copy(_meme_list_TypeError_copy(p_res.errors));
+                    for (int64_t _meme_idx = 0; _meme_idx < _meme_col.len; ++_meme_idx) {
+                        TypeError e = TypeError_copy(_meme_col.data[_meme_idx]);
+                        (void)e;
+                        _meme_list_TypeError_append(&errs, e);
+                    }
+                }
+                if (((strcmp(p_res.inferred_type, "String") != 0) && (strcmp(p_res.inferred_type, "unknown") != 0))) {
+                    _meme_list_TypeError_append(&errs, (TypeError){ .line = expr.line, .message = _meme_str_concat("`realpath` requires String filepath, got ", p_res.inferred_type) });
+                }
+            }
+            return (InferResult){ .inferred_type = "Optional<String>", .errors = _meme_list_TypeError_copy(errs) };
+        }
         if (_meme_starts_with(expr.value, "read_json_record:")) {
             int64_t rj_len = _meme_str_len(expr.value);
             (void)rj_len;
@@ -12549,7 +12643,7 @@ static InferResult infer_expr_depth(Node expr, meme_list_VarSymbol symbols, meme
                 return (InferResult){ .inferred_type = right_t, .errors = _meme_list_TypeError_copy(errs) };
             }
         }
-        if (((strcmp(op, "starts with") == 0) || (strcmp(op, "ends with") == 0))) {
+        if ((((strcmp(op, "starts with") == 0) || (strcmp(op, "ends with") == 0)) || (strcmp(op, "is within") == 0))) {
             if (((strcmp(left_t, "String") != 0) && (strcmp(left_t, "unknown") != 0))) {
                 _meme_list_TypeError_append(&errs, (TypeError){ .line = expr.line, .message = _meme_str_concat(_meme_str_concat(op, " target must be String, got "), left_t) });
             }
@@ -15181,6 +15275,9 @@ static meme_list_String get_c_headers(bool use_process, bool use_poll, bool use_
     _meme_list_String_append(&lines, "// Leaks are acceptable for CLI-lifetime execution; all helpers are bounds-checked.");
     _meme_list_String_append(&lines, "#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)");
     _meme_list_String_append(&lines, "#define _DARWIN_C_SOURCE");
+    _meme_list_String_append(&lines, "#endif");
+    _meme_list_String_append(&lines, "#if !defined(__APPLE__) && !defined(_XOPEN_SOURCE)");
+    _meme_list_String_append(&lines, "#define _XOPEN_SOURCE 700");
     _meme_list_String_append(&lines, "#endif");
     _meme_list_String_append(&lines, "#ifndef _POSIX_C_SOURCE");
     _meme_list_String_append(&lines, "#define _POSIX_C_SOURCE 200809L");
@@ -18295,6 +18392,73 @@ static meme_list_String get_c_fbuf_late_helpers(bool uses_fbuf_from_list, bool u
     return lines;
 }
 
+static meme_list_String get_c_fs_clock_helpers(bool uses_file_stat, bool uses_realpath, bool uses_path_within, bool uses_monotonic_ms) {
+    (void)uses_file_stat;
+    (void)uses_realpath;
+    (void)uses_path_within;
+    (void)uses_monotonic_ms;
+    meme_list_String lines = _meme_list_String_new();
+    (void)lines;
+    if (uses_file_stat) {
+        _meme_list_String_append(&lines, "static inline meme_opt_FileStat _meme_file_stat(const char* path) {");
+        _meme_list_String_append(&lines, "    const char* p = _meme_trim(path);");
+        _meme_list_String_append(&lines, "    if (!p || p[0] == '\\0') return (meme_opt_FileStat){0};");
+        _meme_list_String_append(&lines, "    struct stat st;");
+        _meme_list_String_append(&lines, "    if (lstat(p, &st) != 0) return (meme_opt_FileStat){0};");
+        _meme_list_String_append(&lines, "    FileStat* fs = (FileStat*)malloc(sizeof(FileStat));");
+        _meme_list_String_append(&lines, "    if (!fs) { printf(\"Error: out of memory\\n\"); exit(1); }");
+        _meme_list_String_append(&lines, "    fs->size = (int64_t)st.st_size;");
+        _meme_list_String_append(&lines, "    fs->mtime = (int64_t)st.st_mtime;");
+        _meme_list_String_append(&lines, "    fs->ctime = (int64_t)st.st_ctime;");
+        _meme_list_String_append(&lines, "    fs->is_file = S_ISREG(st.st_mode);");
+        _meme_list_String_append(&lines, "    fs->is_dir = S_ISDIR(st.st_mode);");
+        _meme_list_String_append(&lines, "    fs->is_symlink = S_ISLNK(st.st_mode);");
+        _meme_list_String_append(&lines, "    return (meme_opt_FileStat){ .present = true, .value = fs };");
+        _meme_list_String_append(&lines, "}");
+        _meme_list_String_append(&lines, "");
+    }
+    if ((uses_realpath || uses_path_within)) {
+        _meme_list_String_append(&lines, "static inline meme_opt_String _meme_realpath(const char* path) {");
+        _meme_list_String_append(&lines, "    const char* p = _meme_trim(path);");
+        _meme_list_String_append(&lines, "    if (!p || p[0] == '\\0') return (meme_opt_String){0};");
+        _meme_list_String_append(&lines, "    char* rp = realpath(p, NULL);");
+        _meme_list_String_append(&lines, "    if (!rp) return (meme_opt_String){0};");
+        _meme_list_String_append(&lines, "    return (meme_opt_String){ .present = true, .value = rp };");
+        _meme_list_String_append(&lines, "}");
+        _meme_list_String_append(&lines, "");
+    }
+    if (uses_path_within) {
+        _meme_list_String_append(&lines, "static inline bool _meme_path_within(const char* path, const char* root) {");
+        _meme_list_String_append(&lines, "    meme_opt_String rp = _meme_realpath(path);");
+        _meme_list_String_append(&lines, "    meme_opt_String rr = _meme_realpath(root);");
+        _meme_list_String_append(&lines, "    bool ok = false;");
+        _meme_list_String_append(&lines, "    if (rp.present && rr.present) {");
+        _meme_list_String_append(&lines, "        if (strcmp(rp.value, rr.value) == 0) {");
+        _meme_list_String_append(&lines, "            ok = true;");
+        _meme_list_String_append(&lines, "        } else if (strcmp(rr.value, \"/\") == 0) {");
+        _meme_list_String_append(&lines, "            ok = (rp.value[0] == '/');");
+        _meme_list_String_append(&lines, "        } else {");
+        _meme_list_String_append(&lines, "            size_t rlen = strlen(rr.value);");
+        _meme_list_String_append(&lines, "            ok = (strncmp(rp.value, rr.value, rlen) == 0 && rp.value[rlen] == '/');");
+        _meme_list_String_append(&lines, "        }");
+        _meme_list_String_append(&lines, "    }");
+        _meme_list_String_append(&lines, "    if (rp.present) free((void*)rp.value);");
+        _meme_list_String_append(&lines, "    if (rr.present) free((void*)rr.value);");
+        _meme_list_String_append(&lines, "    return ok;");
+        _meme_list_String_append(&lines, "}");
+        _meme_list_String_append(&lines, "");
+    }
+    if (uses_monotonic_ms) {
+        _meme_list_String_append(&lines, "static inline int64_t _meme_monotonic_ms(void) {");
+        _meme_list_String_append(&lines, "    struct timespec ts;");
+        _meme_list_String_append(&lines, "    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;");
+        _meme_list_String_append(&lines, "    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);");
+        _meme_list_String_append(&lines, "}");
+        _meme_list_String_append(&lines, "");
+    }
+    return lines;
+}
+
 static ModuleCollector collect_modules_step(const char* mod_path, meme_opt_Node pre_root, ModuleCollector col, int64_t depth) {
     (void)mod_path;
     (void)pre_root;
@@ -21083,6 +21247,9 @@ static ExprResult transpile_expr(Node expr, meme_list_VarSymbol symbols, meme_li
         if ((strcmp(op, "ends with") == 0)) {
             return (ExprResult){ .code = _meme_str_concat(_meme_str_concat(_meme_str_concat(_meme_str_concat("_meme_ends_with_ci(", l_res.code), ", "), r_res.code), ")"), .inferred_type = "Bool", .error = "", .error_line = 0LL };
         }
+        if ((strcmp(op, "is within") == 0)) {
+            return (ExprResult){ .code = _meme_str_concat(_meme_str_concat(_meme_str_concat(_meme_str_concat("_meme_path_within(", l_res.code), ", "), r_res.code), ")"), .inferred_type = "Bool", .error = "", .error_line = 0LL };
+        }
         if ((strcmp(op, "has key") == 0)) {
             if (_meme_starts_with(lt, "Map<")) {
                 const char* m_k = mangle_type(map_key_type_of(lt));
@@ -21701,6 +21868,28 @@ static ExprResult transpile_expr(Node expr, meme_list_VarSymbol symbols, meme_li
             }
             return (ExprResult){ .code = _meme_str_concat(_meme_str_concat("_meme_file_exists(", p_res.code), ")"), .inferred_type = "Bool", .error = "", .error_line = 0LL };
         }
+        if ((strcmp(bname, "file_stat") == 0)) {
+            if ((!(_meme_opt_Node_copy(expr.child)).present)) {
+                return (ExprResult){ .code = "(meme_opt_FileStat){0}", .inferred_type = "Optional<FileStat>", .error = "", .error_line = 0LL };
+            }
+            ExprResult p_res = transpile_expr(_meme_opt_Node_unwrap(_meme_opt_Node_copy(expr.child)), _meme_list_VarSymbol_copy(symbols), _meme_list_RecordDef_copy(records), _meme_list_FnDef_copy(functions));
+            (void)p_res;
+            if ((_meme_str_len(p_res.error) > 0LL)) {
+                return p_res;
+            }
+            return (ExprResult){ .code = _meme_str_concat(_meme_str_concat("_meme_file_stat(", p_res.code), ")"), .inferred_type = "Optional<FileStat>", .error = "", .error_line = 0LL };
+        }
+        if ((strcmp(bname, "realpath") == 0)) {
+            if ((!(_meme_opt_Node_copy(expr.child)).present)) {
+                return (ExprResult){ .code = "(meme_opt_String){0}", .inferred_type = "Optional<String>", .error = "", .error_line = 0LL };
+            }
+            ExprResult p_res = transpile_expr(_meme_opt_Node_unwrap(_meme_opt_Node_copy(expr.child)), _meme_list_VarSymbol_copy(symbols), _meme_list_RecordDef_copy(records), _meme_list_FnDef_copy(functions));
+            (void)p_res;
+            if ((_meme_str_len(p_res.error) > 0LL)) {
+                return p_res;
+            }
+            return (ExprResult){ .code = _meme_str_concat(_meme_str_concat("_meme_realpath(", p_res.code), ")"), .inferred_type = "Optional<String>", .error = "", .error_line = 0LL };
+        }
         if ((strcmp(bname, "read_file_lines") == 0)) {
             if ((!(_meme_opt_Node_copy(expr.child)).present)) {
                 return (ExprResult){ .code = "_meme_list_String_new()", .inferred_type = "List<String>", .error = "", .error_line = 0LL };
@@ -21745,6 +21934,9 @@ static ExprResult transpile_expr(Node expr, meme_list_VarSymbol symbols, meme_li
         }
         if ((strcmp(bname, "terminal_size") == 0)) {
             return (ExprResult){ .code = "_meme_terminal_size()", .inferred_type = "Optional<TerminalSize>", .error = "", .error_line = 0LL };
+        }
+        if ((strcmp(bname, "monotonic_ms") == 0)) {
+            return (ExprResult){ .code = "_meme_monotonic_ms()", .inferred_type = "Int", .error = "", .error_line = 0LL };
         }
         if ((strcmp(bname, "read_key") == 0)) {
             if ((!(_meme_opt_Node_copy(expr.child)).present)) {
@@ -23425,7 +23617,7 @@ static meme_list_String collect_types_from_expr_typed(Node expr, meme_list_VarSy
                 out = add_type_recursive(_meme_list_String_copy(out), tname);
                 out = add_type_recursive(_meme_list_String_copy(out), _meme_str_concat(_meme_str_concat("Optional<", tname), ">"));
             }
-        } else if ((((((strcmp(bname, "read_file") == 0) || (strcmp(bname, "read_line_opt") == 0)) || (strcmp(bname, "read_key") == 0)) || (strcmp(bname, "string_from_bytes") == 0)) || (strcmp(bname, "sha256_file") == 0))) {
+        } else if (((((((strcmp(bname, "read_file") == 0) || (strcmp(bname, "read_line_opt") == 0)) || (strcmp(bname, "read_key") == 0)) || (strcmp(bname, "string_from_bytes") == 0)) || (strcmp(bname, "sha256_file") == 0)) || (strcmp(bname, "realpath") == 0))) {
             out = add_type_recursive(_meme_list_String_copy(out), "Optional<String>");
         } else if ((((strcmp(bname, "read_file_bytes") == 0) || (strcmp(bname, "read_file_bytes_chunk") == 0)) || (strcmp(bname, "base64_decode") == 0))) {
             out = add_type_recursive(_meme_list_String_copy(out), "Optional<Bytes>");
@@ -23438,6 +23630,9 @@ static meme_list_String collect_types_from_expr_typed(Node expr, meme_list_VarSy
         } else if ((strcmp(bname, "terminal_size") == 0)) {
             out = add_type_recursive(_meme_list_String_copy(out), "TerminalSize");
             out = add_type_recursive(_meme_list_String_copy(out), "Optional<TerminalSize>");
+        } else if ((strcmp(bname, "file_stat") == 0)) {
+            out = add_type_recursive(_meme_list_String_copy(out), "FileStat");
+            out = add_type_recursive(_meme_list_String_copy(out), "Optional<FileStat>");
         } else if ((strcmp(bname, "run_command") == 0)) {
             out = add_type_recursive(_meme_list_String_copy(out), "ProcessResult");
             out = add_type_recursive(_meme_list_String_copy(out), "Optional<ProcessResult>");
@@ -24115,6 +24310,16 @@ static ProcessUsage scan_node_process_usage(Node node, ProcessUsage u) {
     (void)u_bfb;
     bool u_fbby = u.uses_fbuf_from_bytes;
     (void)u_fbby;
+    bool has_fs = u.has_file_stat;
+    (void)has_fs;
+    bool u_fs = u.uses_file_stat;
+    (void)u_fs;
+    bool u_rp = u.uses_realpath;
+    (void)u_rp;
+    bool u_pw = u.uses_path_within;
+    (void)u_pw;
+    bool u_mms = u.uses_monotonic_ms;
+    (void)u_mms;
     const char* nkind = node.kind;
     (void)nkind;
     if ((strcmp(nkind, "type") == 0)) {
@@ -24123,6 +24328,9 @@ static ProcessUsage scan_node_process_usage(Node node, ProcessUsage u) {
         }
         if (((!has_ts) && type_mentions_name(node.value, "TerminalSize"))) {
             has_ts = true;
+        }
+        if (((!has_fs) && type_mentions_name(node.value, "FileStat"))) {
+            has_fs = true;
         }
         if (((!u_bytes) && type_mentions_name(node.value, "Bytes"))) {
             u_bytes = true;
@@ -24143,6 +24351,9 @@ static ProcessUsage scan_node_process_usage(Node node, ProcessUsage u) {
                 if (((!has_ts) && type_mentions_name(sig_ret, "TerminalSize"))) {
                     has_ts = true;
                 }
+                if (((!has_fs) && type_mentions_name(sig_ret, "FileStat"))) {
+                    has_fs = true;
+                }
                 if (((!u_bytes) && type_mentions_name(sig_ret, "Bytes"))) {
                     u_bytes = true;
                 }
@@ -24152,7 +24363,7 @@ static ProcessUsage scan_node_process_usage(Node node, ProcessUsage u) {
             }
         }
     } else if ((strcmp(nkind, "define") == 0)) {
-        if (((((!has_pr) || (!has_ts)) || (!u_bytes)) || (!u_fbuf))) {
+        if ((((((!has_pr) || (!has_ts)) || (!has_fs)) || (!u_bytes)) || (!u_fbuf))) {
             int64_t cpos = _meme_str_index_of(node.value, ": ");
             (void)cpos;
             if ((cpos != (-1LL))) {
@@ -24163,6 +24374,9 @@ static ProcessUsage scan_node_process_usage(Node node, ProcessUsage u) {
                 }
                 if (((!has_ts) && type_mentions_name(ann_t, "TerminalSize"))) {
                     has_ts = true;
+                }
+                if (((!has_fs) && type_mentions_name(ann_t, "FileStat"))) {
+                    has_fs = true;
                 }
                 if (((!u_bytes) && type_mentions_name(ann_t, "Bytes"))) {
                     u_bytes = true;
@@ -24177,6 +24391,8 @@ static ProcessUsage scan_node_process_usage(Node node, ProcessUsage u) {
             has_pr = true;
         } else if ((strcmp(node.value, "TerminalSize") == 0)) {
             has_ts = true;
+        } else if ((strcmp(node.value, "FileStat") == 0)) {
+            has_fs = true;
         }
     } else if ((strcmp(nkind, "empty_collection") == 0)) {
         if (((!has_pr) && type_mentions_name(node.value, "ProcessResult"))) {
@@ -24184,6 +24400,9 @@ static ProcessUsage scan_node_process_usage(Node node, ProcessUsage u) {
         }
         if (((!has_ts) && type_mentions_name(node.value, "TerminalSize"))) {
             has_ts = true;
+        }
+        if (((!has_fs) && type_mentions_name(node.value, "FileStat"))) {
+            has_fs = true;
         }
         if (((!u_bytes) && type_mentions_name(node.value, "Bytes"))) {
             u_bytes = true;
@@ -24204,6 +24423,13 @@ static ProcessUsage scan_node_process_usage(Node node, ProcessUsage u) {
         } else if ((strcmp(node.value, "terminal_size") == 0)) {
             has_ts = true;
             u_ts = true;
+        } else if ((strcmp(node.value, "file_stat") == 0)) {
+            has_fs = true;
+            u_fs = true;
+        } else if ((strcmp(node.value, "realpath") == 0)) {
+            u_rp = true;
+        } else if ((strcmp(node.value, "monotonic_ms") == 0)) {
+            u_mms = true;
         } else if ((strcmp(node.value, "read_key") == 0)) {
             u_rk = true;
         } else if ((((strcmp(node.value, "secure_random_hex") == 0) || (strcmp(node.value, "secure_random_int") == 0)) || (strcmp(node.value, "random_uuid") == 0))) {
@@ -24256,7 +24482,12 @@ static ProcessUsage scan_node_process_usage(Node node, ProcessUsage u) {
             has_pr = true;
         } else if (((strcmp(node.value, "read_json_record: TerminalSize") == 0) || (strcmp(node.value, "read_json_records: TerminalSize") == 0))) {
             has_ts = true;
+        } else if (((strcmp(node.value, "read_json_record: FileStat") == 0) || (strcmp(node.value, "read_json_records: FileStat") == 0))) {
+            has_fs = true;
         }
+    } else if (((strcmp(nkind, "binary_op") == 0) && (strcmp(node.value, "is within") == 0))) {
+        u_rp = true;
+        u_pw = true;
     } else if ((strcmp(nkind, "write_bytes") == 0)) {
         u_bytes = true;
         u_wfb = true;
@@ -24273,7 +24504,7 @@ static ProcessUsage scan_node_process_usage(Node node, ProcessUsage u) {
     } else if (((strcmp(nkind, "call") == 0) && is_math_builtin_name(node.value))) {
         u_math = true;
     }
-    ProcessUsage cur = (ProcessUsage){ .has_process_result = has_pr, .uses_run_cmd = u_cmd, .uses_run_inter = u_inter, .uses_cur_dir = u_cur, .uses_chg_dir = u_chg, .uses_set_env = u_env, .uses_rl_opt = u_rl, .uses_input = u_inp, .has_terminal_size = has_ts, .uses_raw_mode = u_raw, .uses_terminal_size = u_ts, .uses_read_key = u_rk, .uses_sleep_ms = u_slp, .uses_math_helpers = u_math, .uses_csprng_helpers = u_csprng, .uses_bytes = u_bytes, .uses_base64 = u_b64, .uses_sha256_file = u_sha_f, .uses_bytes_from_list = u_bfl, .uses_string_from_bytes = u_sfb, .uses_base64_decode = u_b64d, .uses_read_file_bytes = u_rfb, .uses_read_file_bytes_chunk = u_rfbc, .uses_write_file_bytes = u_wfb, .uses_fbuf = u_fbuf, .uses_fbuf_from_list = u_fbl, .uses_list_from_fbuf = u_lfb, .uses_bytes_from_fbuf = u_bfb, .uses_fbuf_from_bytes = u_fbby };
+    ProcessUsage cur = (ProcessUsage){ .has_process_result = has_pr, .uses_run_cmd = u_cmd, .uses_run_inter = u_inter, .uses_cur_dir = u_cur, .uses_chg_dir = u_chg, .uses_set_env = u_env, .uses_rl_opt = u_rl, .uses_input = u_inp, .has_terminal_size = has_ts, .uses_raw_mode = u_raw, .uses_terminal_size = u_ts, .uses_read_key = u_rk, .uses_sleep_ms = u_slp, .uses_math_helpers = u_math, .uses_csprng_helpers = u_csprng, .uses_bytes = u_bytes, .uses_base64 = u_b64, .uses_sha256_file = u_sha_f, .uses_bytes_from_list = u_bfl, .uses_string_from_bytes = u_sfb, .uses_base64_decode = u_b64d, .uses_read_file_bytes = u_rfb, .uses_read_file_bytes_chunk = u_rfbc, .uses_write_file_bytes = u_wfb, .uses_fbuf = u_fbuf, .uses_fbuf_from_list = u_fbl, .uses_list_from_fbuf = u_lfb, .uses_bytes_from_fbuf = u_bfb, .uses_fbuf_from_bytes = u_fbby, .has_file_stat = has_fs, .uses_file_stat = u_fs, .uses_realpath = u_rp, .uses_path_within = u_pw, .uses_monotonic_ms = u_mms };
     (void)cur;
     if (((_meme_opt_Node_copy(node.child)).present)) {
         cur = scan_node_process_usage(_meme_opt_Node_unwrap(_meme_opt_Node_copy(node.child)), ProcessUsage_copy(cur));
@@ -24376,7 +24607,7 @@ static TranspileResult transpile_file_to_result(const char* path) {
     }
     meme_list_Node parsed_roots = _meme_list_Node_copy(full_col.roots);
     (void)parsed_roots;
-    ProcessUsage p_usage = (ProcessUsage){ .has_process_result = false, .uses_run_cmd = false, .uses_run_inter = false, .uses_cur_dir = false, .uses_chg_dir = false, .uses_set_env = false, .uses_rl_opt = false, .uses_input = false, .has_terminal_size = false, .uses_raw_mode = false, .uses_terminal_size = false, .uses_read_key = false, .uses_sleep_ms = false, .uses_math_helpers = false, .uses_csprng_helpers = false, .uses_bytes = false, .uses_base64 = false, .uses_sha256_file = false, .uses_bytes_from_list = false, .uses_string_from_bytes = false, .uses_base64_decode = false, .uses_read_file_bytes = false, .uses_read_file_bytes_chunk = false, .uses_write_file_bytes = false, .uses_fbuf = false, .uses_fbuf_from_list = false, .uses_list_from_fbuf = false, .uses_bytes_from_fbuf = false, .uses_fbuf_from_bytes = false };
+    ProcessUsage p_usage = (ProcessUsage){ .has_process_result = false, .uses_run_cmd = false, .uses_run_inter = false, .uses_cur_dir = false, .uses_chg_dir = false, .uses_set_env = false, .uses_rl_opt = false, .uses_input = false, .has_terminal_size = false, .uses_raw_mode = false, .uses_terminal_size = false, .uses_read_key = false, .uses_sleep_ms = false, .uses_math_helpers = false, .uses_csprng_helpers = false, .uses_bytes = false, .uses_base64 = false, .uses_sha256_file = false, .uses_bytes_from_list = false, .uses_string_from_bytes = false, .uses_base64_decode = false, .uses_read_file_bytes = false, .uses_read_file_bytes_chunk = false, .uses_write_file_bytes = false, .uses_fbuf = false, .uses_fbuf_from_list = false, .uses_list_from_fbuf = false, .uses_bytes_from_fbuf = false, .uses_fbuf_from_bytes = false, .has_file_stat = false, .uses_file_stat = false, .uses_realpath = false, .uses_path_within = false, .uses_monotonic_ms = false };
     (void)p_usage;
     {
         meme_list_Node _meme_col = _meme_list_Node_copy(parsed_roots);
@@ -24386,7 +24617,7 @@ static TranspileResult transpile_file_to_result(const char* path) {
             p_usage = scan_node_process_usage(Node_copy(m_root), ProcessUsage_copy(p_usage));
         }
     }
-    if ((p_usage.has_process_result || p_usage.has_terminal_size)) {
+    if (((p_usage.has_process_result || p_usage.has_terminal_size) || p_usage.has_file_stat)) {
         {
             meme_list_RecordDef _meme_col = _meme_list_RecordDef_copy(builtin_record_defs());
             for (int64_t _meme_idx = 0; _meme_idx < _meme_col.len; ++_meme_idx) {
@@ -24396,6 +24627,8 @@ static TranspileResult transpile_file_to_result(const char* path) {
                     _meme_list_RecordDef_append(&records, br);
                 } else if (((strcmp(br.name, "TerminalSize") == 0) && p_usage.has_terminal_size)) {
                     _meme_list_RecordDef_append(&records, br);
+                } else if (((strcmp(br.name, "FileStat") == 0) && p_usage.has_file_stat)) {
+                    _meme_list_RecordDef_append(&records, br);
                 }
             }
         }
@@ -24404,6 +24637,9 @@ static TranspileResult transpile_file_to_result(const char* path) {
         }
         if (p_usage.has_terminal_size) {
             all_types = add_type_recursive(_meme_list_String_copy(all_types), "TerminalSize");
+        }
+        if (p_usage.has_file_stat) {
+            all_types = add_type_recursive(_meme_list_String_copy(all_types), "FileStat");
         }
     }
     {
@@ -25028,6 +25264,14 @@ static TranspileResult transpile_file_to_result(const char* path) {
     }
     {
         meme_list_String _meme_col = _meme_list_String_copy(get_c_terminal_helpers(p_usage.uses_raw_mode, p_usage.uses_terminal_size, p_usage.uses_read_key, p_usage.uses_sleep_ms));
+        for (int64_t _meme_idx = 0; _meme_idx < _meme_col.len; ++_meme_idx) {
+            const char* l = _meme_col.data[_meme_idx];
+            (void)l;
+            _meme_list_String_append(&out_lines, l);
+        }
+    }
+    {
+        meme_list_String _meme_col = _meme_list_String_copy(get_c_fs_clock_helpers(p_usage.uses_file_stat, p_usage.uses_realpath, p_usage.uses_path_within, p_usage.uses_monotonic_ms));
         for (int64_t _meme_idx = 0; _meme_idx < _meme_col.len; ++_meme_idx) {
             const char* l = _meme_col.data[_meme_idx];
             (void)l;

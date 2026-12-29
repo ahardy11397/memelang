@@ -56,6 +56,7 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FileStatExpr,
     FillFloatBufferStmt,
     FilterCollectionStmt,
     FloatBufferDotExpr,
@@ -99,6 +100,7 @@ from memelang.ir.schema import (
     MapSetStmt,
     MemeType,
     MoveFileStmt,
+    MonotonicMsExpr,
     NumberOfExpr,
     OptionalIsNothingExpr,
     OptionalNoneExpr,
@@ -107,6 +109,7 @@ from memelang.ir.schema import (
     OptionalWrapExpr,
     ParseIntExpr,
     ParseIntOrDefaultExpr,
+    PathWithinExpr,
     PrintErrorStmt,
     PrintRawStmt,
     PrintStmt,
@@ -128,6 +131,7 @@ from memelang.ir.schema import (
     ReadJsonRecordsExpr,
     ReadKeyExpr,
     ReadLineOptExpr,
+    RealpathExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldExpr,
@@ -274,6 +278,10 @@ class _CppGen(BaseGen):
         self.uses_read_line_opt = False
         self.uses_raw_mode = False
         self.uses_terminal_size = False
+        self.uses_file_stat = False
+        self.uses_realpath = False
+        self.uses_path_within = False
+        self.uses_monotonic_ms = False
         self.uses_read_key = False
         self.uses_sleep_ms = False
         self.uses_math_helpers = False
@@ -720,6 +728,23 @@ class _CppGen(BaseGen):
         if isinstance(expr, TerminalSizeExpr):
             self.uses_terminal_size = True
             return "_meme_terminal_size()"
+
+        if isinstance(expr, FileStatExpr):
+            self.uses_file_stat = True
+            return f"_meme_file_stat({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, RealpathExpr):
+            self.uses_realpath = True
+            return f"_meme_realpath({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, PathWithinExpr):
+            self.uses_realpath = True
+            self.uses_path_within = True
+            return f"_meme_path_within({self.gen_expr(expr.filepath, scope)}, {self.gen_expr(expr.root, scope)})"
+
+        if isinstance(expr, MonotonicMsExpr):
+            self.uses_monotonic_ms = True
+            return "_meme_monotonic_ms()"
 
         if isinstance(expr, RandomFloatExpr):
             self.uses_random = True
@@ -4266,6 +4291,74 @@ def generate_cpp(ir: ProgramIR) -> str:
             f"    ts.{ts_rows} = static_cast<long long>(ws.ws_row);",
             f"    ts.{ts_cols} = static_cast<long long>(ws.ws_col);",
             "    return ts;",
+            "}",
+            "",
+        ])
+
+    if gen.uses_file_stat:
+        fs_size = _cpp_ident("size")
+        fs_mtime = _cpp_ident("mtime")
+        fs_ctime = _cpp_ident("ctime")
+        fs_is_file = _cpp_ident("is_file")
+        fs_is_dir = _cpp_ident("is_dir")
+        fs_is_symlink = _cpp_ident("is_symlink")
+        terminal_helpers.extend([
+            "inline std::optional<FileStat> _meme_file_stat(const std::string& path) {",
+            "    size_t a = 0;",
+            "    while (a < path.size() && (path[a] == ' ' || path[a] == '\\t' || path[a] == '\\r' || path[a] == '\\n')) a++;",
+            "    size_t b = path.size();",
+            "    while (b > a && (path[b - 1] == ' ' || path[b - 1] == '\\t' || path[b - 1] == '\\r' || path[b - 1] == '\\n')) b--;",
+            "    std::string p = path.substr(a, b - a);",
+            "    if (p.empty() || p.find('\\0') != std::string::npos) return std::nullopt;",
+            "    struct stat st{};",
+            "    if (::lstat(p.c_str(), &st) != 0) return std::nullopt;",
+            "    FileStat fs{};",
+            f"    fs.{fs_size} = static_cast<long long>(st.st_size);",
+            f"    fs.{fs_mtime} = static_cast<long long>(st.st_mtime);",
+            f"    fs.{fs_ctime} = static_cast<long long>(st.st_ctime);",
+            f"    fs.{fs_is_file} = S_ISREG(st.st_mode);",
+            f"    fs.{fs_is_dir} = S_ISDIR(st.st_mode);",
+            f"    fs.{fs_is_symlink} = S_ISLNK(st.st_mode);",
+            "    return fs;",
+            "}",
+            "",
+        ])
+
+    if gen.uses_realpath or gen.uses_path_within:
+        terminal_helpers.extend([
+            "inline std::optional<std::string> _meme_realpath(const std::string& path) {",
+            "    size_t a = 0;",
+            "    while (a < path.size() && (path[a] == ' ' || path[a] == '\\t' || path[a] == '\\r' || path[a] == '\\n')) a++;",
+            "    size_t b = path.size();",
+            "    while (b > a && (path[b - 1] == ' ' || path[b - 1] == '\\t' || path[b - 1] == '\\r' || path[b - 1] == '\\n')) b--;",
+            "    std::string p = path.substr(a, b - a);",
+            "    if (p.empty() || p.find('\\0') != std::string::npos) return std::nullopt;",
+            "    char* rp = ::realpath(p.c_str(), nullptr);",
+            "    if (!rp) return std::nullopt;",
+            "    std::string out(rp);",
+            "    std::free(rp);",
+            "    return out;",
+            "}",
+            "",
+        ])
+
+    if gen.uses_path_within:
+        terminal_helpers.extend([
+            "inline bool _meme_path_within(const std::string& path, const std::string& root) {",
+            "    auto rp = _meme_realpath(path);",
+            "    auto rr = _meme_realpath(root);",
+            "    if (!rp.has_value() || !rr.has_value()) return false;",
+            "    if (*rp == *rr) return true;",
+            '    if (*rr == "/") return !rp->empty() && (*rp)[0] == \'/\';',
+            "    return rp->size() > rr->size() && rp->compare(0, rr->size(), *rr) == 0 && (*rp)[rr->size()] == '/';",
+            "}",
+            "",
+        ])
+
+    if gen.uses_monotonic_ms:
+        terminal_helpers.extend([
+            "inline long long _meme_monotonic_ms() {",
+            "    return static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());",
             "}",
             "",
         ])

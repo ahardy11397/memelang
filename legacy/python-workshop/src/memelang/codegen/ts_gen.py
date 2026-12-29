@@ -65,6 +65,7 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FileStatExpr,
     FillFloatBufferStmt,
     FilterCollectionStmt,
     FloatBufferDotExpr,
@@ -116,6 +117,7 @@ from memelang.ir.schema import (
     MapSetStmt,
     MemeType,
     MoveFileStmt,
+    MonotonicMsExpr,
     OptionalIsNothingExpr,
     OptionalNoneExpr,
     OptionalUnwrapExpr,
@@ -123,6 +125,7 @@ from memelang.ir.schema import (
     OptionalWrapExpr,
     ParseIntExpr,
     ParseIntOrDefaultExpr,
+    PathWithinExpr,
     PrintErrorStmt,
     PrintRawStmt,
     PrintStmt,
@@ -144,6 +147,7 @@ from memelang.ir.schema import (
     ReadJsonRecordsExpr,
     ReadKeyExpr,
     ReadLineOptExpr,
+    RealpathExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldExpr,
@@ -289,6 +293,10 @@ class _TSGen(BaseGen):
         self.uses_read_line_opt = False
         self.uses_raw_mode = False
         self.uses_terminal_size = False
+        self.uses_file_stat = False
+        self.uses_realpath = False
+        self.uses_path_within = False
+        self.uses_monotonic_ms = False
         self.uses_read_key = False
         self.uses_sleep_ms = False
         self.uses_math_helpers = False
@@ -740,6 +748,23 @@ class _TSGen(BaseGen):
         if isinstance(expr, TerminalSizeExpr):
             self.uses_terminal_size = True
             return "_meme_terminal_size()"
+
+        if isinstance(expr, FileStatExpr):
+            self.uses_file_stat = True
+            return f"_meme_file_stat({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, RealpathExpr):
+            self.uses_realpath = True
+            return f"_meme_realpath({self.gen_expr(expr.filepath, scope)})"
+
+        if isinstance(expr, PathWithinExpr):
+            self.uses_realpath = True
+            self.uses_path_within = True
+            return f"_meme_path_within({self.gen_expr(expr.filepath, scope)}, {self.gen_expr(expr.root, scope)})"
+
+        if isinstance(expr, MonotonicMsExpr):
+            self.uses_monotonic_ms = True
+            return "_meme_monotonic_ms()"
 
         if isinstance(expr, RandomFloatExpr):
             if expr.min_val is not None and expr.max_val is not None:
@@ -3087,6 +3112,71 @@ def generate_ts(ir: ProgramIR) -> str:
             f'        return {{ _meme_type: "TerminalSize", {ts_rows}: inRows, {ts_cols}: inCols }};',
             "    }",
             "    return null;",
+            "}",
+            "",
+        ])
+
+    if gen.uses_file_stat:
+        fs_type = _ts_ident("FileStat")
+        fs_size = _ts_ident("size")
+        fs_mtime = _ts_ident("mtime")
+        fs_ctime = _ts_ident("ctime")
+        fs_is_file = _ts_ident("is_file")
+        fs_is_dir = _ts_ident("is_dir")
+        fs_is_symlink = _ts_ident("is_symlink")
+        terminal_blocks.extend([
+            f"function _meme_file_stat(filePath: string): {fs_type} | null {{",
+            "    const p = filePath.trim();",
+            '    if (!p || p.includes("\\0")) return null;',
+            "    try {",
+            "        const st = _fs.lstatSync(p, { bigint: true });",
+            "        return {",
+            '            _meme_type: "FileStat",',
+            f"            {fs_size}: Number(st.size),",
+            f"            {fs_mtime}: Number(st.mtimeNs / 1000000000n),",
+            f"            {fs_ctime}: Number(st.ctimeNs / 1000000000n),",
+            f"            {fs_is_file}: st.isFile(),",
+            f"            {fs_is_dir}: st.isDirectory(),",
+            f"            {fs_is_symlink}: st.isSymbolicLink(),",
+            "        };",
+            "    } catch {",
+            "        return null;",
+            "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_realpath or gen.uses_path_within:
+        terminal_blocks.extend([
+            "function _meme_realpath(filePath: string): string | null {",
+            "    const p = filePath.trim();",
+            '    if (!p || p.includes("\\0")) return null;',
+            "    try {",
+            "        return _fs.realpathSync(p);",
+            "    } catch {",
+            "        return null;",
+            "    }",
+            "}",
+            "",
+        ])
+
+    if gen.uses_path_within:
+        terminal_blocks.extend([
+            "function _meme_path_within(filePath: string, root: string): boolean {",
+            "    const rp = _meme_realpath(filePath);",
+            "    const rr = _meme_realpath(root);",
+            "    if (rp === null || rr === null) return false;",
+            "    if (rp === rr) return true;",
+            '    if (rr === "/") return rp.startsWith("/");',
+            '    return rp.startsWith(rr + "/");',
+            "}",
+            "",
+        ])
+
+    if gen.uses_monotonic_ms:
+        terminal_blocks.extend([
+            "function _meme_monotonic_ms(): number {",
+            "    return Number(process.hrtime.bigint() / 1000000n);",
             "}",
             "",
         ])

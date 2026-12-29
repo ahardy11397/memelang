@@ -52,9 +52,10 @@ English** as compiled by the native self-hosted Memelang compiler.
 | `record Name` | User-defined product type | Supports collections and recursive `Optional<Record>` |
 | `ProcessResult` | Built-in record | `{ exit_code: Int, stdout: String, stderr: String }` |
 | `TerminalSize` | Built-in record | `{ rows: Int, cols: Int }` |
+| `FileStat` | Built-in record | `{ size: Int, mtime: Int, ctime: Int, is_file: Bool, is_dir: Bool, is_symlink: Bool }` |
 
-Redefining built-in records `ProcessResult` or `TerminalSize` is rejected
-statically (`cannot redefine built-in record <Name>`).
+Redefining built-in records `ProcessResult`, `TerminalSize`, or `FileStat` is
+rejected statically (`cannot redefine built-in record <Name>`).
 
 ### Type Inference & Strictness
 
@@ -76,7 +77,7 @@ statically (`cannot redefine built-in record <Name>`).
 | Category | Operators | Rules |
 |---|---|---|
 | Arithmetic | `+`, `-`, `*`, `/`, `//`, `%`, unary `-` | `+` also concatenates `String`. On `Int`, `/` and `//` both perform truncating integer division (`7 // 2 == 3`, `-7 // 2 == -3`). `//` rejects `Float` operands statically. `%` is Euclidean modulo. Literal division/modulo by `0` is rejected statically. |
-| Comparisons | `==`, `!=`, `<`, `<=`, `>`, `>=` | Yield `Bool` |
+| Comparisons | `==`, `!=`, `<`, `<=`, `>`, `>=`, `is within` | Yield `Bool` (`is within` performs symlink-safe canonical path containment) |
 | Logical | `and`, `or`, `not` | Short-circuiting boolean operators |
 
 ---

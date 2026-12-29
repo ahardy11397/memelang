@@ -68,6 +68,7 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FileStatExpr,
     FillFloatBufferStmt,
     FilterCollectionStmt,
     FloatBufferDotExpr,
@@ -118,6 +119,7 @@ from memelang.ir.schema import (
     MapSetStmt,
     MemeType,
     MoveFileStmt,
+    MonotonicMsExpr,
     NumberOfExpr,
     OptionalIsNothingExpr,
     OptionalNoneExpr,
@@ -126,6 +128,7 @@ from memelang.ir.schema import (
     OptionalWrapExpr,
     ParseIntExpr,
     ParseIntOrDefaultExpr,
+    PathWithinExpr,
     PrintErrorStmt,
     PrintRawStmt,
     PrintStmt,
@@ -147,6 +150,7 @@ from memelang.ir.schema import (
     ReadJsonRecordsExpr,
     ReadKeyExpr,
     ReadLineOptExpr,
+    RealpathExpr,
     RecordDefStmt,
     RecordFieldExpr,
     RecordLiteralExpr,
@@ -296,6 +300,12 @@ def _collect_types_from_expr(expr: IRExpr, out: set[str]) -> None:
     elif isinstance(expr, TerminalSizeExpr):
         out.add("TerminalSize")
         out.add("Optional<TerminalSize>")
+    elif isinstance(expr, FileStatExpr):
+        out.add("FileStat")
+        out.add("Optional<FileStat>")
+    elif isinstance(expr, (RealpathExpr, PathWithinExpr)):
+        out.add("String")
+        out.add("Optional<String>")
     elif isinstance(expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesSliceExpr)):
         out.add("Bytes")
     elif isinstance(expr, BytesFromListExpr):
@@ -405,6 +415,10 @@ class _CGen(BaseGen):
         self.uses_read_line_opt = False
         self.uses_raw_mode = False
         self.uses_terminal_size = False
+        self.uses_file_stat = False
+        self.uses_realpath = False
+        self.uses_path_within = False
+        self.uses_monotonic_ms = False
         self.uses_read_key = False
         self.uses_sleep_ms = False
         self.uses_math_helpers = False
@@ -1002,6 +1016,23 @@ class _CGen(BaseGen):
         if isinstance(expr, TerminalSizeExpr):
             self.uses_terminal_size = True
             return "_meme_terminal_size()"
+
+        if isinstance(expr, FileStatExpr):
+            self.uses_file_stat = True
+            return f"_meme_file_stat({self.gen_expr(expr.filepath, scope, 'String')})"
+
+        if isinstance(expr, RealpathExpr):
+            self.uses_realpath = True
+            return f"_meme_realpath({self.gen_expr(expr.filepath, scope, 'String')})"
+
+        if isinstance(expr, PathWithinExpr):
+            self.uses_realpath = True
+            self.uses_path_within = True
+            return f"_meme_path_within({self.gen_expr(expr.filepath, scope, 'String')}, {self.gen_expr(expr.root, scope, 'String')})"
+
+        if isinstance(expr, MonotonicMsExpr):
+            self.uses_monotonic_ms = True
+            return "_meme_monotonic_ms()"
 
         if isinstance(expr, RandomFloatExpr):
             self.uses_random = True
@@ -3298,6 +3329,9 @@ def generate_c(ir: ProgramIR) -> str:
         "// Leaks are acceptable for CLI-lifetime execution; all helpers are bounds-checked.",
         "#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)",
         "#define _DARWIN_C_SOURCE",
+        "#endif",
+        "#if !defined(__APPLE__) && !defined(_XOPEN_SOURCE)",
+        "#define _XOPEN_SOURCE 700",
         "#endif",
         "#ifndef _POSIX_C_SOURCE",
         "#define _POSIX_C_SOURCE 200809L",
@@ -5599,6 +5633,77 @@ def generate_c(ir: ProgramIR) -> str:
             "    ts->rows = (int64_t)ws.ws_row;",
             "    ts->cols = (int64_t)ws.ws_col;",
             "    return (meme_opt_TerminalSize){ .present = true, .value = ts };",
+            "}",
+            "",
+        ])
+
+    if gen.uses_file_stat:
+        fs_size = _c_ident("size")
+        fs_mtime = _c_ident("mtime")
+        fs_ctime = _c_ident("ctime")
+        fs_is_file = _c_ident("is_file")
+        fs_is_dir = _c_ident("is_dir")
+        fs_is_symlink = _c_ident("is_symlink")
+        terminal_helpers.extend([
+            "static inline meme_opt_FileStat _meme_file_stat(const char* path) {",
+            "    const char* p = _meme_trim(path);",
+            "    if (!p || p[0] == '\\0') return (meme_opt_FileStat){0};",
+            "    struct stat st;",
+            "    if (lstat(p, &st) != 0) return (meme_opt_FileStat){0};",
+            "    FileStat* fs = (FileStat*)malloc(sizeof(FileStat));",
+            "    if (!fs) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            f"    fs->{fs_size} = (int64_t)st.st_size;",
+            f"    fs->{fs_mtime} = (int64_t)st.st_mtime;",
+            f"    fs->{fs_ctime} = (int64_t)st.st_ctime;",
+            f"    fs->{fs_is_file} = S_ISREG(st.st_mode);",
+            f"    fs->{fs_is_dir} = S_ISDIR(st.st_mode);",
+            f"    fs->{fs_is_symlink} = S_ISLNK(st.st_mode);",
+            "    return (meme_opt_FileStat){ .present = true, .value = fs };",
+            "}",
+            "",
+        ])
+
+    if gen.uses_realpath or gen.uses_path_within:
+        terminal_helpers.extend([
+            "static inline meme_opt_String _meme_realpath(const char* path) {",
+            "    const char* p = _meme_trim(path);",
+            "    if (!p || p[0] == '\\0') return (meme_opt_String){0};",
+            "    char* rp = realpath(p, NULL);",
+            "    if (!rp) return (meme_opt_String){0};",
+            "    return (meme_opt_String){ .present = true, .value = rp };",
+            "}",
+            "",
+        ])
+
+    if gen.uses_path_within:
+        terminal_helpers.extend([
+            "static inline bool _meme_path_within(const char* path, const char* root) {",
+            "    meme_opt_String rp = _meme_realpath(path);",
+            "    meme_opt_String rr = _meme_realpath(root);",
+            "    bool ok = false;",
+            "    if (rp.present && rr.present) {",
+            "        if (strcmp(rp.value, rr.value) == 0) {",
+            "            ok = true;",
+            "        } else if (strcmp(rr.value, \"/\") == 0) {",
+            "            ok = (rp.value[0] == '/');",
+            "        } else {",
+            "            size_t rlen = strlen(rr.value);",
+            "            ok = (strncmp(rp.value, rr.value, rlen) == 0 && rp.value[rlen] == '/');",
+            "        }",
+            "    }",
+            "    if (rp.present) free((void*)rp.value);",
+            "    if (rr.present) free((void*)rr.value);",
+            "    return ok;",
+            "}",
+            "",
+        ])
+
+    if gen.uses_monotonic_ms:
+        terminal_helpers.extend([
+            "static inline int64_t _meme_monotonic_ms(void) {",
+            "    struct timespec ts;",
+            "    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;",
+            "    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);",
             "}",
             "",
         ])

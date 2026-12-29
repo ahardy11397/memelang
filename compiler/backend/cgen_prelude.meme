@@ -7,6 +7,9 @@ function get_c_headers(use_process: Bool, use_poll: Bool, use_termios: Bool, use
     append "#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)" to lines
     append "#define _DARWIN_C_SOURCE" to lines
     append "#endif" to lines
+    append "#if !defined(__APPLE__) && !defined(_XOPEN_SOURCE)" to lines
+    append "#define _XOPEN_SOURCE 700" to lines
+    append "#endif" to lines
     append "#ifndef _POSIX_C_SOURCE" to lines
     append "#define _POSIX_C_SOURCE 200809L" to lines
     append "#endif" to lines
@@ -3029,5 +3032,62 @@ function get_c_fbuf_late_helpers(uses_fbuf_from_list: Bool, uses_list_from_fbuf:
         append "    return (meme_opt_FloatBuffer){ .present = true, .value = fb };" to lines
         append "}" to lines
     if length of lines > 0:
+        append "" to lines
+    return lines
+
+function get_c_fs_clock_helpers(uses_file_stat: Bool, uses_realpath: Bool, uses_path_within: Bool, uses_monotonic_ms: Bool) -> List<String>:
+    define lines: List<String> as empty List<String>
+    if uses_file_stat:
+        append "static inline meme_opt_FileStat _meme_file_stat(const char* path) {" to lines
+        append "    const char* p = _meme_trim(path);" to lines
+        append "    if (!p || p[0] == '\\0') return (meme_opt_FileStat){0};" to lines
+        append "    struct stat st;" to lines
+        append "    if (lstat(p, &st) != 0) return (meme_opt_FileStat){0};" to lines
+        append "    FileStat* fs = (FileStat*)malloc(sizeof(FileStat));" to lines
+        append "    if (!fs) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+        append "    fs->size = (int64_t)st.st_size;" to lines
+        append "    fs->mtime = (int64_t)st.st_mtime;" to lines
+        append "    fs->ctime = (int64_t)st.st_ctime;" to lines
+        append "    fs->is_file = S_ISREG(st.st_mode);" to lines
+        append "    fs->is_dir = S_ISDIR(st.st_mode);" to lines
+        append "    fs->is_symlink = S_ISLNK(st.st_mode);" to lines
+        append "    return (meme_opt_FileStat){ .present = true, .value = fs };" to lines
+        append "}" to lines
+        append "" to lines
+    if uses_realpath or uses_path_within:
+        append "static inline meme_opt_String _meme_realpath(const char* path) {" to lines
+        append "    const char* p = _meme_trim(path);" to lines
+        append "    if (!p || p[0] == '\\0') return (meme_opt_String){0};" to lines
+        append "    char* rp = realpath(p, NULL);" to lines
+        append "    if (!rp) return (meme_opt_String){0};" to lines
+        append "    return (meme_opt_String){ .present = true, .value = rp };" to lines
+        append "}" to lines
+        append "" to lines
+    if uses_path_within:
+        append "static inline bool _meme_path_within(const char* path, const char* root) {" to lines
+        append "    meme_opt_String rp = _meme_realpath(path);" to lines
+        append "    meme_opt_String rr = _meme_realpath(root);" to lines
+        append "    bool ok = false;" to lines
+        append "    if (rp.present && rr.present) {" to lines
+        append "        if (strcmp(rp.value, rr.value) == 0) {" to lines
+        append "            ok = true;" to lines
+        append "        } else if (strcmp(rr.value, \"/\") == 0) {" to lines
+        append "            ok = (rp.value[0] == '/');" to lines
+        append "        } else {" to lines
+        append "            size_t rlen = strlen(rr.value);" to lines
+        append "            ok = (strncmp(rp.value, rr.value, rlen) == 0 && rp.value[rlen] == '/');" to lines
+        append "        }" to lines
+        append "    }" to lines
+        append "    if (rp.present) free((void*)rp.value);" to lines
+        append "    if (rr.present) free((void*)rr.value);" to lines
+        append "    return ok;" to lines
+        append "}" to lines
+        append "" to lines
+    if uses_monotonic_ms:
+        append "static inline int64_t _meme_monotonic_ms(void) {" to lines
+        append "    struct timespec ts;" to lines
+        append "    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;" to lines
+        append "    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);" to lines
+        append "}" to lines
         append "" to lines
     return lines

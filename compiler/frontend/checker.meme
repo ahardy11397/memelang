@@ -58,7 +58,7 @@ record ScopedVerifyResult:
     cache: List<ModuleExports>
 
 function is_builtin_record_name(name: String) -> Bool:
-    if name == "ProcessResult" or name == "TerminalSize":
+    if name == "ProcessResult" or name == "TerminalSize" or name == "FileStat":
         return true
     return false
 
@@ -84,6 +84,14 @@ function builtin_record_defs() -> List<RecordDef>:
     append FieldDef(name="rows", field_type="Int") to ts_fields
     append FieldDef(name="cols", field_type="Int") to ts_fields
     append RecordDef(name="TerminalSize", fields=ts_fields) to out
+    define fs_fields: List<FieldDef> as empty List<FieldDef>
+    append FieldDef(name="size", field_type="Int") to fs_fields
+    append FieldDef(name="mtime", field_type="Int") to fs_fields
+    append FieldDef(name="ctime", field_type="Int") to fs_fields
+    append FieldDef(name="is_file", field_type="Bool") to fs_fields
+    append FieldDef(name="is_dir", field_type="Bool") to fs_fields
+    append FieldDef(name="is_symlink", field_type="Bool") to fs_fields
+    append RecordDef(name="FileStat", fields=fs_fields) to out
     return out
 
 function is_base_type(t: String) -> Bool:
@@ -1048,6 +1056,8 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
             return ok_infer("Bool")
         if expr.value == "terminal_size":
             return ok_infer("Optional<TerminalSize>")
+        if expr.value == "monotonic_ms":
+            return ok_infer("Int")
         if expr.value == "read_key":
             define errs: List<TypeError> as empty List<TypeError>
             if expr.child is not nothing:
@@ -1358,6 +1368,28 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
             return InferResult(inferred_type="Bool", errors=errs)
         if expr.value == "file_exists":
             return ok_infer("Bool")
+        if expr.value == "file_stat":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is nothing:
+                append TypeError(line=expr.line, message="`file_stat` requires String filepath") to errs
+            else:
+                define p_res: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in p_res.errors:
+                    append e to errs
+                if p_res.inferred_type != "String" and p_res.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`file_stat` requires String filepath, got " + p_res.inferred_type) to errs
+            return InferResult(inferred_type="Optional<FileStat>", errors=errs)
+        if expr.value == "realpath":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is nothing:
+                append TypeError(line=expr.line, message="`realpath` requires String filepath") to errs
+            else:
+                define p_res: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in p_res.errors:
+                    append e to errs
+                if p_res.inferred_type != "String" and p_res.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`realpath` requires String filepath, got " + p_res.inferred_type) to errs
+            return InferResult(inferred_type="Optional<String>", errors=errs)
         if expr.value starts with "read_json_record:":
             define rj_len: Int as length of string expr.value
             define rj_name: String as ""
@@ -1506,7 +1538,7 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
             else:
                 append TypeError(line=expr.line, message="or else requires Optional operand, got " + left_t) to errs
                 return InferResult(inferred_type=right_t, errors=errs)
-        if op == "starts with" or op == "ends with":
+        if op == "starts with" or op == "ends with" or op == "is within":
             if left_t != "String" and left_t != "unknown":
                 append TypeError(line=expr.line, message=op + " target must be String, got " + left_t) to errs
             if right_t != "String" and right_t != "unknown":

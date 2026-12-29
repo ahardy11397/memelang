@@ -56,6 +56,7 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FileStatExpr,
     FillFloatBufferStmt,
     FilterCollectionStmt,
     FloatBufferDotExpr,
@@ -99,6 +100,7 @@ from memelang.ir.schema import (
     MapSetStmt,
     MemeType,
     MoveFileStmt,
+    MonotonicMsExpr,
     NumberOfExpr,
     OptionalIsNothingExpr,
     OptionalNoneExpr,
@@ -107,6 +109,7 @@ from memelang.ir.schema import (
     OptionalWrapExpr,
     ParseIntExpr,
     ParseIntOrDefaultExpr,
+    PathWithinExpr,
     PrintErrorStmt,
     PrintRawStmt,
     PrintStmt,
@@ -128,6 +131,7 @@ from memelang.ir.schema import (
     ReadJsonRecordsExpr,
     ReadKeyExpr,
     ReadLineOptExpr,
+    RealpathExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldExpr,
@@ -268,6 +272,10 @@ class _RustGen(BaseGen):
         self.uses_is_terminal = False
         self.uses_raw_mode = False
         self.uses_terminal_size = False
+        self.uses_file_stat = False
+        self.uses_realpath = False
+        self.uses_path_within = False
+        self.uses_monotonic_ms = False
         self.uses_read_key = False
         self.uses_sleep_ms = False
         self.uses_math_helpers = False
@@ -723,6 +731,23 @@ class _RustGen(BaseGen):
         if isinstance(expr, TerminalSizeExpr):
             self.uses_terminal_size = True
             return "_meme_terminal_size()"
+
+        if isinstance(expr, FileStatExpr):
+            self.uses_file_stat = True
+            return f"_meme_file_stat(&({self.gen_expr(expr.filepath, scope)}))"
+
+        if isinstance(expr, RealpathExpr):
+            self.uses_realpath = True
+            return f"_meme_realpath(&({self.gen_expr(expr.filepath, scope)}))"
+
+        if isinstance(expr, PathWithinExpr):
+            self.uses_realpath = True
+            self.uses_path_within = True
+            return f"_meme_path_within(&({self.gen_expr(expr.filepath, scope)}), &({self.gen_expr(expr.root, scope)}))"
+
+        if isinstance(expr, MonotonicMsExpr):
+            self.uses_monotonic_ms = True
+            return "_meme_monotonic_ms()"
 
         if isinstance(expr, RandomFloatExpr):
             self.uses_random = True
@@ -3807,6 +3832,72 @@ def generate_rust(ir: ProgramIR) -> str:
             f"        {ts_rows}: ws.ws_row as i64,",
             f"        {ts_cols}: ws.ws_col as i64,",
             "    })",
+            "}",
+            "",
+        ])
+
+    if gen.uses_file_stat:
+        fs_size = _rust_ident("size")
+        fs_mtime = _rust_ident("mtime")
+        fs_ctime = _rust_ident("ctime")
+        fs_is_file = _rust_ident("is_file")
+        fs_is_dir = _rust_ident("is_dir")
+        fs_is_symlink = _rust_ident("is_symlink")
+        terminal_helpers.extend([
+            "fn _meme_file_stat(path: &str) -> Option<FileStat> {",
+            "    use std::os::unix::fs::MetadataExt;",
+            "    let p = path.trim();",
+            "    if p.is_empty() || p.contains('\\0') {",
+            "        return None;",
+            "    }",
+            "    let meta = std::fs::symlink_metadata(p).ok()?;",
+            "    let ft = meta.file_type();",
+            "    Some(FileStat {",
+            f"        {fs_size}: meta.size() as i64,",
+            f"        {fs_mtime}: meta.mtime(),",
+            f"        {fs_ctime}: meta.ctime(),",
+            f"        {fs_is_file}: ft.is_file(),",
+            f"        {fs_is_dir}: ft.is_dir(),",
+            f"        {fs_is_symlink}: ft.is_symlink(),",
+            "    })",
+            "}",
+            "",
+        ])
+
+    if gen.uses_realpath or gen.uses_path_within:
+        terminal_helpers.extend([
+            "fn _meme_realpath(path: &str) -> Option<String> {",
+            "    let p = path.trim();",
+            "    if p.is_empty() || p.contains('\\0') {",
+            "        return None;",
+            "    }",
+            "    std::fs::canonicalize(p).ok().and_then(|pb| pb.to_str().map(|s| s.to_string()))",
+            "}",
+            "",
+        ])
+
+    if gen.uses_path_within:
+        terminal_helpers.extend([
+            "fn _meme_path_within(path: &str, root: &str) -> bool {",
+            "    let (Some(rp), Some(rr)) = (_meme_realpath(path), _meme_realpath(root)) else {",
+            "        return false;",
+            "    };",
+            "    if rp == rr {",
+            "        return true;",
+            "    }",
+            '    if rr == "/" {',
+            "        return rp.starts_with('/');",
+            "    }",
+            "    rp.len() > rr.len() && rp.starts_with(&rr) && rp.as_bytes()[rr.len()] == b'/'",
+            "}",
+            "",
+        ])
+
+    if gen.uses_monotonic_ms:
+        terminal_helpers.extend([
+            "fn _meme_monotonic_ms() -> i64 {",
+            "    static _MEME_MONO_ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();",
+            "    _MEME_MONO_ORIGIN.get_or_init(std::time::Instant::now).elapsed().as_millis() as i64",
             "}",
             "",
         ])

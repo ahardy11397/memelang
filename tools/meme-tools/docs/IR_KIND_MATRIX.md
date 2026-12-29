@@ -72,6 +72,7 @@ Summary: **47 statement kinds**, **69 expression kinds**, **8 helper nodes**.
 | `empty_set` | `EmptySetExpr` | `expr_type, element_type` | empty_collection (Set<T>) | lowered |
 | `env_var` | `EnvVarExpr` | `expr_type, var_name, default_val` | builtin:env_var | lowered |
 | `file_exists` | `FileExistsExpr` | `expr_type, filepath` | builtin:file_exists | lowered |
+| `file_stat` | `FileStatExpr` | `expr_type, filepath` | builtin:file_stat | lowered |
 | `float_of` | `FloatOfExpr` | `expr_type, target` | builtin:float_of | lowered |
 | `format_float` | `FormatFloatExpr` | `expr_type, target, decimals` | builtin:format_decimals | lowered |
 | `format_int` | `FormatIntExpr` | `expr_type, target` | text_of | lowered |
@@ -88,6 +89,7 @@ Summary: **47 statement kinds**, **69 expression kinds**, **8 helper nodes**.
 | `map_get` | `MapGetExpr` | `expr_type, target, key, default_val` | index (Map target) / map_get_default | lowered |
 | `map_has_key` | `MapHasKeyExpr` | `expr_type, target, key` | binary_op(has key) | lowered |
 | `map_literal` | `MapLiteralExpr` | `expr_type, key_type, value_type, entries` | map / empty_collection (Map<K, V>) | lowered |
+| `monotonic_ms` | `MonotonicMsExpr` | `expr_type` | builtin:monotonic_ms | lowered |
 | `number_of` | `NumberOfExpr` | `expr_type, target` | builtin:number_of | lowered |
 | `optional_is_nothing` | `OptionalIsNothingExpr` | `expr_type, target, negated` | comparison (is [not] nothing) | lowered |
 | `optional_none` | `OptionalNoneExpr` | `expr_type` | nothing | lowered |
@@ -96,6 +98,7 @@ Summary: **47 statement kinds**, **69 expression kinds**, **8 helper nodes**.
 | `optional_wrap` | `OptionalWrapExpr` | `expr_type, value` | optional | lowered |
 | `parse_int` | `ParseIntExpr` | `expr_type, target` | builtin:parse_int | lowered |
 | `parse_int_or_default` | `ParseIntOrDefaultExpr` | `expr_type, target, default_val` | binary_op(or else on parse_int) | lowered |
+| `path_within` | `PathWithinExpr` | `expr_type, filepath, root` | binary_op(is within) | lowered |
 | `random_int` | `RandomIntExpr` | `expr_type, min_val, max_val` | (LLM-only / unreachable) | refuse-list |
 | `random_list` | `RandomListExpr` | `expr_type, count, min_val, max_val, implicit_bounds` | (LLM-only / unreachable) | refuse-list |
 | `read_file_lines` | `ReadFileLinesExpr` | `expr_type, filepath, default_val` | builtin:read_file_lines | lowered |
@@ -106,6 +109,7 @@ Summary: **47 statement kinds**, **69 expression kinds**, **8 helper nodes**.
 | `read_json_records` | `ReadJsonRecordsExpr` | `expr_type, record_name, filepath, default_val` | builtin:read_json_records: <R> | lowered |
 | `read_key` | `ReadKeyExpr` | `expr_type, timeout_ms` | builtin:read_key | lowered |
 | `read_line_opt` | `ReadLineOptExpr` | `expr_type, prompt, default_val` | builtin:read_line_opt | lowered |
+| `realpath` | `RealpathExpr` | `expr_type, filepath` | builtin:realpath | lowered |
 | `record_field` | `RecordFieldExpr` | `expr_type, target, field_name` | field_access | lowered |
 | `record_literal` | `RecordLiteralExpr` | `expr_type, record_name, fields` | record_init | lowered |
 | `run_command` | `RunCommandExpr` | `expr_type, argv` | builtin:run_command | lowered |

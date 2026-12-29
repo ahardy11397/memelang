@@ -354,6 +354,10 @@ function eval_binary_cmp_vals(op: String, a: Value, b: Value) -> PureEvalResult:
         if a.kind != "String" or b.kind != "String":
             return pure_err("ends with requires String operands")
         return pure_ok(make_bool(a.str_val ends with b.str_val))
+    if op == "is within":
+        if a.kind != "String" or b.kind != "String":
+            return pure_err("is within requires String operands")
+        return pure_ok(make_bool(a.str_val is within b.str_val))
     if op == "has key":
         if a.kind != "Map":
             return pure_err("has key requires Map target, got " + a.kind)
@@ -934,6 +938,22 @@ function eval_builtin_sys_io(bname: String, args: List<Value>) -> PureEvalResult
         if n < 1 or args[0].kind != "String":
             return pure_err("file exists requires String path")
         return pure_ok(make_bool(file exists args[0].str_val))
+    if bname == "file_stat":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("file stat requires String path")
+        define fs_opt: Optional<FileStat> as file stat args[0].str_val
+        if fs_opt is nothing:
+            return pure_ok(make_opt(nothing, "Optional<FileStat>"))
+        define fs: FileStat as value of fs_opt
+        define fs_val: Value as make_record("FileStat", ["size", "mtime", "ctime", "is_file", "is_dir", "is_symlink"], [make_int(fs.size), make_int(fs.mtime), make_int(fs.ctime), make_bool(fs.is_file), make_bool(fs.is_dir), make_bool(fs.is_symlink)])
+        return pure_ok(make_opt(optional fs_val, "Optional<FileStat>"))
+    if bname == "realpath":
+        if n < 1 or args[0].kind != "String":
+            return pure_err("realpath requires String path")
+        define rp_opt: Optional<String> as realpath of args[0].str_val
+        if rp_opt is nothing:
+            return pure_ok(make_opt(nothing, "Optional<String>"))
+        return pure_ok(make_opt(optional make_str(value of rp_opt), "Optional<String>"))
     if bname == "read_file":
         if n < 1 or args[0].kind != "String":
             return pure_err("read string from file requires String path")
@@ -971,6 +991,8 @@ function eval_builtin_sys_io(bname: String, args: List<Value>) -> PureEvalResult
         return pure_ok(make_opt(optional make_str(value of ev_opt), "Optional<String>"))
     if bname == "current_epoch":
         return pure_ok(make_int(current epoch seconds))
+    if bname == "monotonic_ms":
+        return pure_ok(make_int(monotonic ms))
     if bname == "current_dir":
         return pure_ok(make_str(current directory))
     if bname == "read_line_opt":

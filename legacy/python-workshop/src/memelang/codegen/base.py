@@ -34,6 +34,7 @@ from memelang.ir.schema import (
     EmptySetExpr,
     EnvVarExpr,
     FileExistsExpr,
+    FileStatExpr,
     FloatOfExpr,
     FloatBufferDotExpr,
     FloatBufferFromBytesExpr,
@@ -65,6 +66,7 @@ from memelang.ir.schema import (
     MathConstExpr,
     MathFuncExpr,
     MemeType,
+    MonotonicMsExpr,
     NumberOfExpr,
     OptionalIsNothingExpr,
     OptionalNoneExpr,
@@ -73,6 +75,7 @@ from memelang.ir.schema import (
     OptionalWrapExpr,
     ParseIntExpr,
     ParseIntOrDefaultExpr,
+    PathWithinExpr,
     ProgramIR,
     RandomFloatExpr,
     RandomIntExpr,
@@ -90,6 +93,7 @@ from memelang.ir.schema import (
     ReadJsonRecordsExpr,
     ReadKeyExpr,
     ReadLineOptExpr,
+    RealpathExpr,
     RecordDefStmt,
     RecordFieldExpr,
     RecordLiteralExpr,
@@ -292,6 +296,8 @@ def _scan_expr_builtin_records(expr: IRExpr, used: set[str]) -> None:
         used.add("ProcessResult")
     elif isinstance(expr, TerminalSizeExpr):
         used.add("TerminalSize")
+    elif isinstance(expr, FileStatExpr):
+        used.add("FileStat")
     elif isinstance(expr, ListLiteralExpr):
         _collect_builtin_names_from_type(expr.element_type, used)
     elif isinstance(expr, MapLiteralExpr):
@@ -420,6 +426,14 @@ class BaseGen:
             return "Bool"
         if isinstance(expr, TerminalSizeExpr):
             return "Optional<TerminalSize>"
+        if isinstance(expr, FileStatExpr):
+            return "Optional<FileStat>"
+        if isinstance(expr, RealpathExpr):
+            return "Optional<String>"
+        if isinstance(expr, PathWithinExpr):
+            return "Bool"
+        if isinstance(expr, MonotonicMsExpr):
+            return "Int"
         if isinstance(expr, ReadKeyExpr):
             return "Optional<String>"
         if isinstance(expr, RandomFloatExpr):

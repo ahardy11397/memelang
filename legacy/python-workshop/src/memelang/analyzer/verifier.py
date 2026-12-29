@@ -51,6 +51,7 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FileStatExpr,
     FillFloatBufferStmt,
     FilterCollectionStmt,
     FloatBufferDotExpr,
@@ -95,6 +96,7 @@ from memelang.ir.schema import (
     MathFuncExpr,
     MemeType,
     MoveFileStmt,
+    MonotonicMsExpr,
     NumberOfExpr,
     OptionalIsNothingExpr,
     OptionalNoneExpr,
@@ -103,6 +105,7 @@ from memelang.ir.schema import (
     OptionalWrapExpr,
     ParseIntExpr,
     ParseIntOrDefaultExpr,
+    PathWithinExpr,
     PrintErrorStmt,
     PrintRawStmt,
     PrintStmt,
@@ -124,6 +127,7 @@ from memelang.ir.schema import (
     ReadJsonRecordsExpr,
     ReadKeyExpr,
     ReadLineOptExpr,
+    RealpathExpr,
     RecordDefStmt,
     RecordFieldExpr,
     RecordLiteralExpr,
@@ -1261,6 +1265,30 @@ class _StaticChecker:
                 expr.filepath, "String", scope, stmt_idx, "`file_exists` requires String filepath"
             )
             return "Bool"
+
+        if isinstance(expr, FileStatExpr):
+            self._expect_type(
+                expr.filepath, "String", scope, stmt_idx, "`file_stat` requires String filepath"
+            )
+            return "Optional<FileStat>"
+
+        if isinstance(expr, RealpathExpr):
+            self._expect_type(
+                expr.filepath, "String", scope, stmt_idx, "`realpath` requires String filepath"
+            )
+            return "Optional<String>"
+
+        if isinstance(expr, PathWithinExpr):
+            fp_t = self.infer_expr_type(expr.filepath, scope, stmt_idx)
+            rt_t = self.infer_expr_type(expr.root, scope, stmt_idx)
+            if fp_t != "String" or rt_t != "String":
+                raise StaticVerificationError(
+                    f"`path_within` requires String operands, got ({fp_t}, {rt_t})", stmt_idx
+                )
+            return "Bool"
+
+        if isinstance(expr, MonotonicMsExpr):
+            return "Int"
 
         if isinstance(expr, (ReadFileStringExpr, ReadFileLinesExpr)):
             self._expect_type(

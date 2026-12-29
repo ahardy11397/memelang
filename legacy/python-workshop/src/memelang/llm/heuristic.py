@@ -53,6 +53,7 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FileStatExpr,
     FillFloatBufferStmt,
     FilterCollectionStmt,
     FloatBufferDotExpr,
@@ -99,6 +100,7 @@ from memelang.ir.schema import (
     MathFuncExpr,
     MathFuncName,
     MemeType,
+    MonotonicMsExpr,
     MoveFileStmt,
     NumberOfExpr,
     OptionalIsNothingExpr,
@@ -108,6 +110,7 @@ from memelang.ir.schema import (
     OptionalWrapExpr,
     ParseIntExpr,
     ParseIntOrDefaultExpr,
+    PathWithinExpr,
     PrintErrorStmt,
     PrintRawStmt,
     PrintStmt,
@@ -129,6 +132,7 @@ from memelang.ir.schema import (
     ReadJsonRecordsExpr,
     ReadKeyExpr,
     ReadLineOptExpr,
+    RealpathExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldDef,
@@ -468,6 +472,15 @@ class _ExprParser:
                 return OptionalIsNothingExpr(target=left, negated=True)
             if (
                 self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "within"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                right = self.parse_or_else()
+                left = PathWithinExpr(filepath=left, root=right)
+                t = self.peek()
+            elif (
+                self.tokens[self.pos + 1].kind == "IDENT"
                 and self.tokens[self.pos + 1].val.lower() == "equal"
                 and self.pos + 2 < len(self.tokens)
                 and self.tokens[self.pos + 2].kind == "IDENT"
@@ -478,7 +491,7 @@ class _ExprParser:
                 self.consume("IDENT")
                 right = self.parse_or_else()
                 return BinaryOpExpr(op="==", left=left, right=right)
-            if (
+            elif (
                 self.tokens[self.pos + 1].kind == "IDENT"
                 and self.tokens[self.pos + 1].val.lower() == "not"
             ):
@@ -486,9 +499,10 @@ class _ExprParser:
                 self.consume("IDENT")
                 right = self.parse_or_else()
                 return BinaryOpExpr(op="!=", left=left, right=right)
-            self.consume("IDENT")
-            right = self.parse_or_else()
-            return BinaryOpExpr(op="==", left=left, right=right)
+            else:
+                self.consume("IDENT")
+                right = self.parse_or_else()
+                return BinaryOpExpr(op="==", left=left, right=right)
         if t and t.kind == "IDENT" and t.val == "has":
             self.consume("IDENT", "has")
             if (nxt := self.peek()) and nxt.kind == "IDENT" and nxt.val == "key":
@@ -937,6 +951,26 @@ class _ExprParser:
                 self.consume("IDENT")
                 self.consume("IDENT")
                 return TerminalSizeExpr()
+
+            if (
+                t.val.lower() == "monotonic"
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() in ("ms", "milliseconds")
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                return MonotonicMsExpr()
+
+            if (
+                t.val.lower() == "realpath"
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "of"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                return RealpathExpr(filepath=self.parse_unary())
 
             if (
                 self._is_unshadowed_keyword(t)
@@ -1716,6 +1750,16 @@ class _ExprParser:
                 self.consume("IDENT", "exists")
                 fp = self.parse_postfix()
                 return FileExistsExpr(filepath=fp)
+
+            if (
+                t.val.lower() == "file"
+                and self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "stat"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                return FileStatExpr(filepath=self.parse_unary())
 
             if (
                 self._is_unshadowed_keyword(t)
@@ -2513,6 +2557,14 @@ def _guess_expr_type(
         return "Optional<String>"
     if isinstance(expr, TerminalSizeExpr):
         return "Optional<TerminalSize>"
+    if isinstance(expr, FileStatExpr):
+        return "Optional<FileStat>"
+    if isinstance(expr, RealpathExpr):
+        return "Optional<String>"
+    if isinstance(expr, PathWithinExpr):
+        return "Bool"
+    if isinstance(expr, MonotonicMsExpr):
+        return "Int"
     if isinstance(expr, ReadKeyExpr):
         return "Optional<String>"
     if isinstance(expr, RandomFloatExpr):

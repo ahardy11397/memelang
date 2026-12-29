@@ -464,3 +464,48 @@ print "ok", a, format d with 2 decimals
   mismatch), and `sum of float buffer <fb>`.
 - The words `buffer`, `dot`, `product`, `sum`, and `fill` are contextual and
   remain valid variable names.
+
+---
+
+## 12. Filesystem Metadata, Realpath & Monotonic Clock (Wave S3D)
+
+```meme
+write file "sample.txt" with "hello"
+define info_opt: Optional<FileStat> as file stat "sample.txt"
+assert info_opt is not nothing
+define info: FileStat as value of info_opt
+assert info.is_file and info.size == 5
+assert "sample.txt" is within "."
+define t0: Int as monotonic ms
+sleep 5 milliseconds
+define t1: Int as monotonic ms
+assert t1 >= t0
+delete file "sample.txt"
+print "ok"
+```
+
+- **`FileStat`** is a built-in record (cannot be redefined) with fields:
+  - `size: Int` — entry size in bytes
+  - `mtime: Int` — last modification time (epoch seconds)
+  - `ctime: Int` — metadata status change time (epoch seconds)
+  - `is_file: Bool` — true for regular files
+  - `is_dir: Bool` — true for directories
+  - `is_symlink: Bool` — true for symbolic links (does **not** follow final symlink)
+- **`file stat <path>`** → `Optional<FileStat>`: calls `lstat` on the trimmed
+  path without rewriting via `MEME_SOURCE_DIR`. Returns `nothing` for empty,
+  NUL-containing, or missing paths.
+- **`realpath of <path>`** → `Optional<String>`: resolves all symlinks and `..`
+  segments to a canonical absolute path. Returns `nothing` for empty,
+  NUL-containing, missing, or dangling symlink paths.
+  *(Note: on C11 targets, strings are NUL-terminated C strings, so avoid
+  embedded `\0` escapes in string literals; runtime `string from bytes` rejects
+  NUL bytes across all targets.)*
+- **`<path> is within <root>`** → `Bool`: resolves both operands via `realpath`
+  and checks segment-boundary containment (`rp == rr`, `rr == "/"`, or `rp`
+  starts with `rr + "/"`). Rejects symlink escapes, sibling prefix tricks
+  (e.g. `/tmp/foo2` vs `/tmp/foo`), dangling symlinks, and missing paths.
+- **`monotonic ms`** (alias: `monotonic milliseconds`) → `Int`: returns a
+  non-negative monotonically non-decreasing millisecond timestamp suitable for
+  measuring elapsed durations (`t1 - t0`). Its zero origin is process/OS-defined.
+- The words `stat`, `realpath`, `within`, `monotonic`, `ms`, and `milliseconds`
+  are contextual and remain valid variable names.

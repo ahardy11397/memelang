@@ -52,7 +52,7 @@ Translate the user's English `.meme` source file into a strict JSON object match
 
 ### Allowed Static Types (`MemeType`)
 `"Int"`, `"Float"`, `"Bool"`, `"String"`, `"List<Int>"`, `"List<Float>"`, `"List<Bool>"`, `"List<String>"`, `"List<List<Int>>"`, `"List<List<Float>>"`, `"List<List<Bool>>"`, `"List<List<String>>"`, `"Map<K, V>"` (where `K` is `"Int"`, `"Bool"`, or `"String"`), `"Optional<T>"` (where `T` is any scalar, record, `List`, or `Map`), `<RecordName>`, `"List<<RecordName>>"`, `"Void"`.
-Built-in records (always available without `record_def`; never redefine): `ProcessResult(exit_code: Int, stdout: String, stderr: String)`, `TerminalSize(rows: Int, cols: Int)`.
+Built-in records (always available without `record_def`; never redefine): `ProcessResult(exit_code: Int, stdout: String, stderr: String)`, `TerminalSize(rows: Int, cols: Int)`, `FileStat(size: Int, mtime: Int, ctime: Int, is_file: Bool, is_dir: Bool, is_symlink: Bool)`.
 
 ### Allowed Expressions (`expr_type` REQUIRED on every expression)
 - `{"expr_type": "literal", "value": 10, "data_type": "Int"}` (also `"Float"`, `"Bool"`, `"String"`)
@@ -96,6 +96,10 @@ Built-in records (always available without `record_def`; never redefine): `Proce
 - `{"expr_type": "is_upper", "target": <String expr>}` (`is upper <target>`, returns `"Bool"`, true if single ASCII uppercase letter 'A'..'Z', false otherwise)
 - `{"expr_type": "is_lower", "target": <String expr>}` (`is lower <target>`, returns `"Bool"`, true if single ASCII lowercase letter 'a'..'z', false otherwise)
 - `{"expr_type": "file_exists", "filepath": <String expr>}` (`file exists <path>`, returns `"Bool"`, never errors)
+- `{"expr_type": "file_stat", "filepath": <String expr>}` (`file stat <path>`, uses `lstat`, returns `"Optional<FileStat>"` without following final symlink)
+- `{"expr_type": "realpath", "filepath": <String expr>}` (`realpath of <path>`, resolves canonical absolute path, returns `"Optional<String>"`)
+- `{"expr_type": "path_within", "filepath": <String expr>, "root": <String expr>}` (`<path> is within <root>`, canonical symlink-safe containment check, returns `"Bool"`)
+- `{"expr_type": "monotonic_ms"}` (`monotonic ms`, returns non-negative monotonically non-decreasing `"Int"` milliseconds)
 - `{"expr_type": "read_file_string", "filepath": <String expr>, "default_val": <optional default expr>}` (`read string from file <path> or else nothing`, returns `"Optional<String>"` if optional, else `"String"`)
 - `{"expr_type": "read_file_lines", "filepath": <String expr>, "default_val": <optional default expr>}` (`read lines from file <path> or else nothing`, returns `"Optional<List<String>>"` if optional, else `"List<String>"`)
 - `{"expr_type": "list_files", "path": <String expr>}` (`list files in <path>`, returns `"List<String>"`)

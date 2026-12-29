@@ -78,7 +78,7 @@ Every release below closes concrete gaps from the live `memelang` and `auto-file
 - [x] Seeded PRNG + OS-backed CSPRNG: deterministic float/int RNG for `meme-nn` & rendering, plus cryptographic random hex/bytes for nonces and UUIDs *(Wave S3B)*
 - [x] First-class `Bytes` buffer: NUL-safe binary file read/write, chunked streaming reads, streaming `sha256 of file` (64 KB chunks), and strict RFC 4648 `base64 encode` / `base64 decode` *(Wave S3C-1)*
 - [x] First-class `FloatBuffer` contiguous float buffer for numeric/ML workloads *(Wave S3C-2)*
-- [ ] Filesystem metadata & monotonic timing: `file stat` (`FileStat`: `size`, `mtime`, `ctime`, `is_file`, `is_dir`, `is_symlink`), `realpath` / symlink-containment verification, and high-resolution `monotonic ms` clock
+- [x] Filesystem metadata & monotonic timing: `file stat` (`FileStat`: `size`, `mtime`, `ctime`, `is_file`, `is_dir`, `is_symlink`), `realpath` / symlink-containment verification, and high-resolution `monotonic ms` clock
 
 ### `v0.8.3` — Systems Wave S4: Calendar Date/Time, Bounded Regex & Unicode Hardening
 

@@ -32,7 +32,7 @@ function get_expr_prec(node: Node) -> Int:
     if node.kind == "unary_op" or node.kind == "optional" or node.kind == "value_of" or node.kind == "text_of" or node.kind == "is_digit" or node.kind == "is_letter" or node.kind == "is_upper" or node.kind == "is_lower":
         return 6
     if node.kind == "builtin":
-        if node.value == "argument_count" or node.value == "current_dir" or node.value == "current_epoch" or node.value == "is_terminal" or node.value == "terminal_size" or node.value == "math_pi" or node.value == "random_float" or node.value == "random_uuid" or node.value == "empty_bytes" or node.value == "empty_fbuf" or starts_with(node.value, "read "):
+        if node.value == "argument_count" or node.value == "current_dir" or node.value == "current_epoch" or node.value == "is_terminal" or node.value == "terminal_size" or node.value == "monotonic_ms" or node.value == "math_pi" or node.value == "random_float" or node.value == "random_uuid" or node.value == "empty_bytes" or node.value == "empty_fbuf" or starts_with(node.value, "read "):
             return 7
         if node.value == "join" or node.value == "split" or node.value == "replace" or node.value == "random_float_range" or node.value == "random_int" or node.value == "secure_random_int" or node.value == "bytes_slice" or node.value == "fbuf_slice" or node.value == "fbuf_dot" or node.value == "read_file_bytes_chunk":
             return 3
@@ -216,6 +216,18 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
             if get_expr_prec(ch) < 6:
                 return "file exists (" + ch_str + ")"
             return "file exists " + ch_str
+        if node.value == "file_stat":
+            define ch: Node as value of node.child
+            define ch_str: String as emit_expr_depth(ch, depth + 1)
+            if get_expr_prec(ch) < 6:
+                return "file stat (" + ch_str + ")"
+            return "file stat " + ch_str
+        if node.value == "realpath":
+            define ch: Node as value of node.child
+            define ch_str: String as emit_expr_depth(ch, depth + 1)
+            if get_expr_prec(ch) < 6:
+                return "realpath of (" + ch_str + ")"
+            return "realpath of " + ch_str
         if node.value == "char_at":
             define i_str: String as emit_expr_depth(node.children[0], depth + 1)
             define s_node: Node as node.children[1]
@@ -294,6 +306,8 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
             return "is terminal"
         if node.value == "terminal_size":
             return "terminal size"
+        if node.value == "monotonic_ms":
+            return "monotonic ms"
         if node.value == "math_pi":
             return "math pi"
         if node.value == "random_float":

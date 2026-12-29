@@ -74,6 +74,11 @@ record ProcessUsage:
     uses_list_from_fbuf: Bool
     uses_bytes_from_fbuf: Bool
     uses_fbuf_from_bytes: Bool
+    has_file_stat: Bool
+    uses_file_stat: Bool
+    uses_realpath: Bool
+    uses_path_within: Bool
+    uses_monotonic_ms: Bool
 
 function collect_modules_step(mod_path: String, pre_root: Optional<Node>, col: ModuleCollector, depth: Int) -> ModuleCollector:
     if length of string col.error > 0:
@@ -1971,6 +1976,8 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
             return ExprResult(code="_meme_starts_with(" + l_res.code + ", " + r_res.code + ")", inferred_type="Bool", error="", error_line=0)
         if op == "ends with":
             return ExprResult(code="_meme_ends_with_ci(" + l_res.code + ", " + r_res.code + ")", inferred_type="Bool", error="", error_line=0)
+        if op == "is within":
+            return ExprResult(code="_meme_path_within(" + l_res.code + ", " + r_res.code + ")", inferred_type="Bool", error="", error_line=0)
 
         if op == "has key":
             if lt starts with "Map<":
@@ -2370,6 +2377,20 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
             if length of string p_res.error > 0:
                 return p_res
             return ExprResult(code="_meme_file_exists(" + p_res.code + ")", inferred_type="Bool", error="", error_line=0)
+        if bname == "file_stat":
+            if expr.child is nothing:
+                return ExprResult(code="(meme_opt_FileStat){0}", inferred_type="Optional<FileStat>", error="", error_line=0)
+            define p_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string p_res.error > 0:
+                return p_res
+            return ExprResult(code="_meme_file_stat(" + p_res.code + ")", inferred_type="Optional<FileStat>", error="", error_line=0)
+        if bname == "realpath":
+            if expr.child is nothing:
+                return ExprResult(code="(meme_opt_String){0}", inferred_type="Optional<String>", error="", error_line=0)
+            define p_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string p_res.error > 0:
+                return p_res
+            return ExprResult(code="_meme_realpath(" + p_res.code + ")", inferred_type="Optional<String>", error="", error_line=0)
         if bname == "read_file_lines":
             if expr.child is nothing:
                 return ExprResult(code="_meme_list_String_new()", inferred_type="List<String>", error="", error_line=0)
@@ -2399,6 +2420,8 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
             return ExprResult(code="((bool)(isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)))", inferred_type="Bool", error="", error_line=0)
         if bname == "terminal_size":
             return ExprResult(code="_meme_terminal_size()", inferred_type="Optional<TerminalSize>", error="", error_line=0)
+        if bname == "monotonic_ms":
+            return ExprResult(code="_meme_monotonic_ms()", inferred_type="Int", error="", error_line=0)
         if bname == "read_key":
             if expr.child is nothing:
                 return ExprResult(code="_meme_read_key(false, 0LL)", inferred_type="Optional<String>", error="", error_line=0)
@@ -3447,7 +3470,7 @@ function collect_types_from_expr_typed(expr: Node, symbols: List<VarSymbol>, rec
             if tname == "List<Int>" or tname == "List<Float>" or tname == "List<String>" or tname == "List<Bool>":
                 set out to add_type_recursive(out, tname)
                 set out to add_type_recursive(out, "Optional<" + tname + ">")
-        else if bname == "read_file" or bname == "read_line_opt" or bname == "read_key" or bname == "string_from_bytes" or bname == "sha256_file":
+        else if bname == "read_file" or bname == "read_line_opt" or bname == "read_key" or bname == "string_from_bytes" or bname == "sha256_file" or bname == "realpath":
             set out to add_type_recursive(out, "Optional<String>")
         else if bname == "read_file_bytes" or bname == "read_file_bytes_chunk" or bname == "base64_decode":
             set out to add_type_recursive(out, "Optional<Bytes>")
@@ -3460,6 +3483,9 @@ function collect_types_from_expr_typed(expr: Node, symbols: List<VarSymbol>, rec
         else if bname == "terminal_size":
             set out to add_type_recursive(out, "TerminalSize")
             set out to add_type_recursive(out, "Optional<TerminalSize>")
+        else if bname == "file_stat":
+            set out to add_type_recursive(out, "FileStat")
+            set out to add_type_recursive(out, "Optional<FileStat>")
         else if bname == "run_command":
             set out to add_type_recursive(out, "ProcessResult")
             set out to add_type_recursive(out, "Optional<ProcessResult>")
@@ -3811,12 +3837,19 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
     define u_lfb: Bool as u.uses_list_from_fbuf
     define u_bfb: Bool as u.uses_bytes_from_fbuf
     define u_fbby: Bool as u.uses_fbuf_from_bytes
+    define has_fs: Bool as u.has_file_stat
+    define u_fs: Bool as u.uses_file_stat
+    define u_rp: Bool as u.uses_realpath
+    define u_pw: Bool as u.uses_path_within
+    define u_mms: Bool as u.uses_monotonic_ms
     define nkind: String as node.kind
     if nkind == "type":
         if not has_pr and type_mentions_name(node.value, "ProcessResult"):
             set has_pr to true
         if not has_ts and type_mentions_name(node.value, "TerminalSize"):
             set has_ts to true
+        if not has_fs and type_mentions_name(node.value, "FileStat"):
+            set has_fs to true
         if not u_bytes and type_mentions_name(node.value, "Bytes"):
             set u_bytes to true
         if not u_fbuf and type_mentions_name(node.value, "FloatBuffer"):
@@ -3830,12 +3863,14 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
                     set has_pr to true
                 if not has_ts and type_mentions_name(sig_ret, "TerminalSize"):
                     set has_ts to true
+                if not has_fs and type_mentions_name(sig_ret, "FileStat"):
+                    set has_fs to true
                 if not u_bytes and type_mentions_name(sig_ret, "Bytes"):
                     set u_bytes to true
                 if not u_fbuf and type_mentions_name(sig_ret, "FloatBuffer"):
                     set u_fbuf to true
     else if nkind == "define":
-        if not has_pr or not has_ts or not u_bytes or not u_fbuf:
+        if not has_pr or not has_ts or not has_fs or not u_bytes or not u_fbuf:
             define cpos: Int as index of ": " in node.value
             if cpos != -1:
                 define ann_t: String as slice node.value from cpos + 2 to length of string node.value
@@ -3843,6 +3878,8 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
                     set has_pr to true
                 if not has_ts and type_mentions_name(ann_t, "TerminalSize"):
                     set has_ts to true
+                if not has_fs and type_mentions_name(ann_t, "FileStat"):
+                    set has_fs to true
                 if not u_bytes and type_mentions_name(ann_t, "Bytes"):
                     set u_bytes to true
                 if not u_fbuf and type_mentions_name(ann_t, "FloatBuffer"):
@@ -3852,11 +3889,15 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
             set has_pr to true
         else if node.value == "TerminalSize":
             set has_ts to true
+        else if node.value == "FileStat":
+            set has_fs to true
     else if nkind == "empty_collection":
         if not has_pr and type_mentions_name(node.value, "ProcessResult"):
             set has_pr to true
         if not has_ts and type_mentions_name(node.value, "TerminalSize"):
             set has_ts to true
+        if not has_fs and type_mentions_name(node.value, "FileStat"):
+            set has_fs to true
         if not u_bytes and type_mentions_name(node.value, "Bytes"):
             set u_bytes to true
         if not u_fbuf and type_mentions_name(node.value, "FloatBuffer"):
@@ -3874,6 +3915,13 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
         else if node.value == "terminal_size":
             set has_ts to true
             set u_ts to true
+        else if node.value == "file_stat":
+            set has_fs to true
+            set u_fs to true
+        else if node.value == "realpath":
+            set u_rp to true
+        else if node.value == "monotonic_ms":
+            set u_mms to true
         else if node.value == "read_key":
             set u_rk to true
         else if node.value == "secure_random_hex" or node.value == "secure_random_int" or node.value == "random_uuid":
@@ -3926,6 +3974,11 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
             set has_pr to true
         else if node.value == "read_json_record: TerminalSize" or node.value == "read_json_records: TerminalSize":
             set has_ts to true
+        else if node.value == "read_json_record: FileStat" or node.value == "read_json_records: FileStat":
+            set has_fs to true
+    else if nkind == "binary_op" and node.value == "is within":
+        set u_rp to true
+        set u_pw to true
     else if nkind == "write_bytes":
         set u_bytes to true
         set u_wfb to true
@@ -3941,7 +3994,7 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
         set u_slp to true
     else if nkind == "call" and is_math_builtin_name(node.value):
         set u_math to true
-    define cur: ProcessUsage as ProcessUsage(has_process_result=has_pr, uses_run_cmd=u_cmd, uses_run_inter=u_inter, uses_cur_dir=u_cur, uses_chg_dir=u_chg, uses_set_env=u_env, uses_rl_opt=u_rl, uses_input=u_inp, has_terminal_size=has_ts, uses_raw_mode=u_raw, uses_terminal_size=u_ts, uses_read_key=u_rk, uses_sleep_ms=u_slp, uses_math_helpers=u_math, uses_csprng_helpers=u_csprng, uses_bytes=u_bytes, uses_base64=u_b64, uses_sha256_file=u_sha_f, uses_bytes_from_list=u_bfl, uses_string_from_bytes=u_sfb, uses_base64_decode=u_b64d, uses_read_file_bytes=u_rfb, uses_read_file_bytes_chunk=u_rfbc, uses_write_file_bytes=u_wfb, uses_fbuf=u_fbuf, uses_fbuf_from_list=u_fbl, uses_list_from_fbuf=u_lfb, uses_bytes_from_fbuf=u_bfb, uses_fbuf_from_bytes=u_fbby)
+    define cur: ProcessUsage as ProcessUsage(has_process_result=has_pr, uses_run_cmd=u_cmd, uses_run_inter=u_inter, uses_cur_dir=u_cur, uses_chg_dir=u_chg, uses_set_env=u_env, uses_rl_opt=u_rl, uses_input=u_inp, has_terminal_size=has_ts, uses_raw_mode=u_raw, uses_terminal_size=u_ts, uses_read_key=u_rk, uses_sleep_ms=u_slp, uses_math_helpers=u_math, uses_csprng_helpers=u_csprng, uses_bytes=u_bytes, uses_base64=u_b64, uses_sha256_file=u_sha_f, uses_bytes_from_list=u_bfl, uses_string_from_bytes=u_sfb, uses_base64_decode=u_b64d, uses_read_file_bytes=u_rfb, uses_read_file_bytes_chunk=u_rfbc, uses_write_file_bytes=u_wfb, uses_fbuf=u_fbuf, uses_fbuf_from_list=u_fbl, uses_list_from_fbuf=u_lfb, uses_bytes_from_fbuf=u_bfb, uses_fbuf_from_bytes=u_fbby, has_file_stat=has_fs, uses_file_stat=u_fs, uses_realpath=u_rp, uses_path_within=u_pw, uses_monotonic_ms=u_mms)
     if node.child is not nothing:
         set cur to scan_node_process_usage(value of node.child, cur)
     for each ch in node.children:
@@ -3999,19 +4052,23 @@ function transpile_file_to_result(path: String) -> TranspileResult:
 
     define parsed_roots: List<Node> as full_col.roots
 
-    define p_usage: ProcessUsage as ProcessUsage(has_process_result=false, uses_run_cmd=false, uses_run_inter=false, uses_cur_dir=false, uses_chg_dir=false, uses_set_env=false, uses_rl_opt=false, uses_input=false, has_terminal_size=false, uses_raw_mode=false, uses_terminal_size=false, uses_read_key=false, uses_sleep_ms=false, uses_math_helpers=false, uses_csprng_helpers=false, uses_bytes=false, uses_base64=false, uses_sha256_file=false, uses_bytes_from_list=false, uses_string_from_bytes=false, uses_base64_decode=false, uses_read_file_bytes=false, uses_read_file_bytes_chunk=false, uses_write_file_bytes=false, uses_fbuf=false, uses_fbuf_from_list=false, uses_list_from_fbuf=false, uses_bytes_from_fbuf=false, uses_fbuf_from_bytes=false)
+    define p_usage: ProcessUsage as ProcessUsage(has_process_result=false, uses_run_cmd=false, uses_run_inter=false, uses_cur_dir=false, uses_chg_dir=false, uses_set_env=false, uses_rl_opt=false, uses_input=false, has_terminal_size=false, uses_raw_mode=false, uses_terminal_size=false, uses_read_key=false, uses_sleep_ms=false, uses_math_helpers=false, uses_csprng_helpers=false, uses_bytes=false, uses_base64=false, uses_sha256_file=false, uses_bytes_from_list=false, uses_string_from_bytes=false, uses_base64_decode=false, uses_read_file_bytes=false, uses_read_file_bytes_chunk=false, uses_write_file_bytes=false, uses_fbuf=false, uses_fbuf_from_list=false, uses_list_from_fbuf=false, uses_bytes_from_fbuf=false, uses_fbuf_from_bytes=false, has_file_stat=false, uses_file_stat=false, uses_realpath=false, uses_path_within=false, uses_monotonic_ms=false)
     for each m_root in parsed_roots:
         set p_usage to scan_node_process_usage(m_root, p_usage)
-    if p_usage.has_process_result or p_usage.has_terminal_size:
+    if p_usage.has_process_result or p_usage.has_terminal_size or p_usage.has_file_stat:
         for each br in builtin_record_defs():
             if br.name == "ProcessResult" and p_usage.has_process_result:
                 append br to records
             else if br.name == "TerminalSize" and p_usage.has_terminal_size:
                 append br to records
+            else if br.name == "FileStat" and p_usage.has_file_stat:
+                append br to records
         if p_usage.has_process_result:
             set all_types to add_type_recursive(all_types, "ProcessResult")
         if p_usage.has_terminal_size:
             set all_types to add_type_recursive(all_types, "TerminalSize")
+        if p_usage.has_file_stat:
+            set all_types to add_type_recursive(all_types, "FileStat")
 
     for each m_root in parsed_roots:
         for each ms in m_root.children:
@@ -4239,6 +4296,10 @@ function transpile_file_to_result(path: String) -> TranspileResult:
 
     # Wave S2 terminal control, key input, and timing helpers (after record & optional types)
     for each l in get_c_terminal_helpers(p_usage.uses_raw_mode, p_usage.uses_terminal_size, p_usage.uses_read_key, p_usage.uses_sleep_ms):
+        append l to out_lines
+
+    # Wave S3D filesystem metadata, realpath, containment, and monotonic clock helpers
+    for each l in get_c_fs_clock_helpers(p_usage.uses_file_stat, p_usage.uses_realpath, p_usage.uses_path_within, p_usage.uses_monotonic_ms):
         append l to out_lines
 
     if p_usage.uses_math_helpers:

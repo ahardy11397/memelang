@@ -41,6 +41,7 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FileStatExpr,
     FillFloatBufferStmt,
     FilterCollectionStmt,
     FloatBufferDotExpr,
@@ -83,6 +84,7 @@ from memelang.ir.schema import (
     MathFuncExpr,
     MapSetStmt,
     MoveFileStmt,
+    MonotonicMsExpr,
     NumberOfExpr,
     OptionalIsNothingExpr,
     OptionalNoneExpr,
@@ -91,6 +93,7 @@ from memelang.ir.schema import (
     OptionalWrapExpr,
     ParseIntExpr,
     ParseIntOrDefaultExpr,
+    PathWithinExpr,
     PrintErrorStmt,
     PrintRawStmt,
     PrintStmt,
@@ -112,6 +115,7 @@ from memelang.ir.schema import (
     ReadJsonRecordsExpr,
     ReadKeyExpr,
     ReadLineOptExpr,
+    RealpathExpr,
     RenameFileStmt,
     RecordDefStmt,
     RecordFieldExpr,
@@ -278,6 +282,21 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
     if isinstance(expr, FileExistsExpr):
         res = f"file exists {format_expr(expr.filepath, 6)}"
         return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, FileStatExpr):
+        res = f"file stat {format_expr(expr.filepath, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, RealpathExpr):
+        res = f"realpath of {format_expr(expr.filepath, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, PathWithinExpr):
+        res = f"{format_expr(expr.filepath, 3)} is within {format_expr(expr.root, 4)}"
+        return f"({res})" if parent_prec > 3 else res
+
+    if isinstance(expr, MonotonicMsExpr):
+        return "monotonic ms"
 
     if isinstance(expr, ReadFileStringExpr):
         if expr.default_val is not None:

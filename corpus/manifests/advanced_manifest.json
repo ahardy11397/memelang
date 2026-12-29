@@ -1,6 +1,6 @@
 {
   "corpus_version": 1,
-  "total_scripts": 44,
+  "total_scripts": 45,
   "scripts": [
     {
       "id": 501,
@@ -744,6 +744,23 @@
       "stdin": "",
       "expected_status": "ok",
       "expected_stdout_contains": "fbuf_ok",
+      "feature_tags": [],
+      "extensibility_gaps": {
+        "examples": [],
+        "language": []
+      }
+    },
+    {
+      "id": 545,
+      "slug": "549_file_stat_and_monotonic_clock",
+      "path": "corpus/advanced/549_file_stat_and_monotonic_clock.meme",
+      "course": "advanced",
+      "topic": "filesystem_metadata_and_clock",
+      "title": "FileStat Metadata, Realpath, Symlink Containment, and Monotonic Clock",
+      "style": "clean",
+      "stdin": "",
+      "expected_status": "ok",
+      "expected_stdout_contains": "stat_clock_ok",
       "feature_tags": [],
       "extensibility_gaps": {
         "examples": [],
