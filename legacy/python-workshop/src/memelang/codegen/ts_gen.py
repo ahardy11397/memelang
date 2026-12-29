@@ -39,6 +39,7 @@ from memelang.ir.schema import (
     BinaryOpExpr,
     BreakStmt,
     BytesFromListExpr,
+    BytesFromFloatBufferExpr,
     BytesFromStringExpr,
     BytesLengthExpr,
     BytesOfSizeExpr,
@@ -57,13 +58,22 @@ from memelang.ir.schema import (
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptyBytesExpr,
+    EmptyFloatBufferExpr,
     EnterRawModeStmt,
     EnvVarExpr,
     ExitRawModeStmt,
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FillFloatBufferStmt,
     FilterCollectionStmt,
+    FloatBufferDotExpr,
+    FloatBufferFromBytesExpr,
+    FloatBufferFromListExpr,
+    FloatBufferLengthExpr,
+    FloatBufferOfSizeExpr,
+    FloatBufferSliceExpr,
+    FloatBufferSumExpr,
     ForEachStmt,
     FormatIntExpr,
     FormatFloatExpr,
@@ -85,6 +95,7 @@ from memelang.ir.schema import (
     IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
+    ListFromFloatBufferExpr,
     ListIndexExpr,
     ListInsertStmt,
     ListLengthExpr,
@@ -236,6 +247,8 @@ def _ts_type(t: str) -> str:
         return "string"
     if t == "Bytes":
         return "Uint8Array"
+    if t == "FloatBuffer":
+        return "Float64Array"
     if t == "Bool":
         return "boolean"
     if t == "Void":
@@ -303,9 +316,13 @@ class _TSGen(BaseGen):
     ) -> str:
         code = self.gen_expr(expr, scope, expected_type)
         if (expected_type == "Bytes" or self.infer_type(expr, scope) == "Bytes") and not isinstance(
-            expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)
+            expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)
         ):
             return f"new Uint8Array({code})"
+        if (expected_type == "FloatBuffer" or self.infer_type(expr, scope) == "FloatBuffer") and not isinstance(
+            expr, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)
+        ):
+            return f"new Float64Array({code})"
         return code
 
     def gen_expr(self, expr: IRExpr, scope: dict[str, MemeType], expected_type: str | None = None) -> str:
@@ -390,6 +407,8 @@ class _TSGen(BaseGen):
             tgt = self.gen_expr(expr.target, scope)
             if tgt_t == "Bytes":
                 return f"_meme_bytes_get({tgt}, {idx})"
+            if tgt_t == "FloatBuffer":
+                return f"_meme_fbuf_get({tgt}, {idx})"
             if tgt_t.startswith("Map<"):
                 return f"_meme_map_get({tgt}, {idx})"
             return f"_meme_list_get({tgt}, {idx})"
@@ -781,6 +800,36 @@ class _TSGen(BaseGen):
         if isinstance(expr, Base64DecodeExpr):
             return f"_meme_base64_decode({self.gen_expr(expr.target, scope)})"
 
+        if isinstance(expr, EmptyFloatBufferExpr):
+            return "new Float64Array(0)"
+
+        if isinstance(expr, FloatBufferOfSizeExpr):
+            return f"_meme_fbuf_of_size({self.gen_expr(expr.size, scope)})"
+
+        if isinstance(expr, FloatBufferFromListExpr):
+            return f"new Float64Array({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, ListFromFloatBufferExpr):
+            return f"Array.from({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, BytesFromFloatBufferExpr):
+            return f"_meme_bytes_from_fbuf({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, FloatBufferFromBytesExpr):
+            return f"_meme_fbuf_from_bytes({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, FloatBufferLengthExpr):
+            return f"({self.gen_expr(expr.target, scope)}).length"
+
+        if isinstance(expr, FloatBufferSliceExpr):
+            return f"_meme_fbuf_slice({self.gen_expr(expr.target, scope)}, {self.gen_expr(expr.start, scope)}, {self.gen_expr(expr.end, scope)})"
+
+        if isinstance(expr, FloatBufferDotExpr):
+            return f"_meme_fbuf_dot({self.gen_expr(expr.left, scope)}, {self.gen_expr(expr.right, scope)})"
+
+        if isinstance(expr, FloatBufferSumExpr):
+            return f"_meme_fbuf_sum({self.gen_expr(expr.target, scope)})"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -799,8 +848,10 @@ class _TSGen(BaseGen):
             val = self.gen_expr(stmt.value, scope, stmt.var_type)
             if isinstance(stmt.value, VarRefExpr) and stmt.var_type.startswith("List<"):
                 val = f"{val}.slice()"
-            elif stmt.var_type == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+            elif stmt.var_type == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)):
                 val = f"new Uint8Array({val})"
+            elif stmt.var_type == "FloatBuffer" and not isinstance(stmt.value, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)):
+                val = f"new Float64Array({val})"
             return [f"{pad}let {name}: {t} = {val};"]
 
         if isinstance(stmt, AssignStmt):
@@ -809,8 +860,10 @@ class _TSGen(BaseGen):
             val = self.gen_expr(stmt.value, scope, tgt_t)
             if isinstance(stmt.value, VarRefExpr) and tgt_t.startswith("List<"):
                 val = f"{val}.slice()"
-            elif tgt_t == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+            elif tgt_t == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)):
                 val = f"new Uint8Array({val})"
+            elif tgt_t == "FloatBuffer" and not isinstance(stmt.value, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)):
+                val = f"new Float64Array({val})"
             return [f"{pad}{name} = {val};"]
 
         if isinstance(stmt, CompoundAssignStmt):
@@ -931,14 +984,21 @@ class _TSGen(BaseGen):
                 iter_expr = f"{col_ident}.slice()"
 
             item_v = _ts_ident(stmt.item_var)
+            elem_t = b_scope[stmt.item_var]
             if stmt.index_var is not None:
                 idx_v = _ts_ident(stmt.index_var)
                 b_scope[stmt.index_var] = "Int"
+                if map_t is None and set_t is None and elem_t == "FloatBuffer":
+                    item_decl = f"let {item_v} = new Float64Array(_iter[{idx_v}]);"
+                elif map_t is None and set_t is None and elem_t == "Bytes":
+                    item_decl = f"let {item_v} = new Uint8Array(_iter[{idx_v}]);"
+                else:
+                    item_decl = f"const {item_v} = _iter[{idx_v}];"
                 lines = [
                     f"{pad}{{",
                     f"{pad}    const _iter = {iter_expr};",
                     f"{pad}    for (let {idx_v} = 0; {idx_v} < _iter.length; {idx_v}++) {{",
-                    f"{pad}        const {item_v} = _iter[{idx_v}];",
+                    f"{pad}        {item_decl}",
                 ]
                 for ch in stmt.body:
                     lines.extend(self.gen_stmt(ch, b_scope, indent + 2))
@@ -946,7 +1006,18 @@ class _TSGen(BaseGen):
                 lines.append(f"{pad}}}")
                 return lines
             else:
-                lines = [f"{pad}for (const {item_v} of {iter_expr}) {{"]
+                if map_t is None and set_t is None and elem_t == "FloatBuffer":
+                    lines = [
+                        f"{pad}for (const _meme_it of {iter_expr}) {{",
+                        f"{pad}    let {item_v} = new Float64Array(_meme_it);",
+                    ]
+                elif map_t is None and set_t is None and elem_t == "Bytes":
+                    lines = [
+                        f"{pad}for (const _meme_it of {iter_expr}) {{",
+                        f"{pad}    let {item_v} = new Uint8Array(_meme_it);",
+                    ]
+                else:
+                    lines = [f"{pad}for (const {item_v} of {iter_expr}) {{"]
                 for ch in stmt.body:
                     lines.extend(self.gen_stmt(ch, b_scope, indent + 1))
                 lines.append(f"{pad}}}")
@@ -1035,6 +1106,9 @@ class _TSGen(BaseGen):
             if col_t == "Bytes":
                 val = self.gen_expr(stmt.value, scope, "Int")
                 return [f"{pad}_meme_bytes_set({tgt}, {idx}, {val});"]
+            if col_t == "FloatBuffer":
+                val = self.gen_expr(stmt.value, scope, "Float")
+                return [f"{pad}_meme_fbuf_set({tgt}, {idx}, {val});"]
             if col_t.startswith("Map<"):
                 v_t = col_t.split(",", 1)[1].strip()[:-1] if "," in col_t else None
                 val = self._copy_bytes_expr(stmt.value, scope, v_t)
@@ -1120,6 +1194,9 @@ class _TSGen(BaseGen):
             d = self.gen_expr(stmt.data, scope)
             return [f"{pad}_meme_write_file_bytes({p}, {d});"]
 
+        if isinstance(stmt, FillFloatBufferStmt):
+            return [f"{pad}_meme_fbuf_fill({_ts_ident(stmt.target)}, {self.gen_expr(stmt.value, scope)});"]
+
         if isinstance(stmt, WriteJsonStmt):
             self.uses_file_io = True
             self.uses_json_write = True
@@ -1203,6 +1280,8 @@ class _TSGen(BaseGen):
                 lines.append(f"    {p_id} = new Map({p_id});")
             elif p.param_type == "Bytes":
                 lines.append(f"    {p_id} = new Uint8Array({p_id});")
+            elif p.param_type == "FloatBuffer":
+                lines.append(f"    {p_id} = new Float64Array({p_id});")
         for ch in fn.body:
             lines.extend(self.gen_stmt(ch, fn_scope, indent=1))
         if fn.return_type != "Void" and not (fn.body and isinstance(fn.body[-1], ReturnStmt)):
@@ -1477,6 +1556,68 @@ def generate_ts(ir: ProgramIR) -> str:
         "function _meme_sha256_bytes(b: Uint8Array): string {",
         "    return _crypto.createHash(\"sha256\").update(b).digest(\"hex\");",
         "}",
+        "function _meme_fbuf_of_size(n: number): Float64Array {",
+        "    const ni = Math.trunc(n);",
+        "    if (!Number.isFinite(n) || ni < 0 || ni > 33554432) {",
+        "        process.stderr.write(\"Error: float buffer size out of range (0..33554432)\\n\");",
+        "        process.exit(1);",
+        "    }",
+        "    return new Float64Array(ni);",
+        "}",
+        "function _meme_fbuf_get(fb: Float64Array, idx: number): number {",
+        "    const i = Math.trunc(idx);",
+        "    if (!Number.isFinite(idx) || i < 0 || i >= fb.length) {",
+        "        process.stderr.write(\"Error: float buffer index out of range\\n\");",
+        "        process.exit(1);",
+        "    }",
+        "    return fb[i];",
+        "}",
+        "function _meme_fbuf_set(fb: Float64Array, idx: number, val: number): void {",
+        "    const i = Math.trunc(idx);",
+        "    if (!Number.isFinite(idx) || i < 0 || i >= fb.length) {",
+        "        process.stderr.write(\"Error: float buffer index out of range\\n\");",
+        "        process.exit(1);",
+        "    }",
+        "    fb[i] = val;",
+        "}",
+        "function _meme_fbuf_slice(fb: Float64Array, start: number, end: number): Float64Array {",
+        "    const n = fb.length;",
+        "    const s = Math.max(0, Math.min(n, Math.trunc(start)));",
+        "    const e = Math.max(0, Math.min(n, Math.trunc(end)));",
+        "    if (e <= s) return new Float64Array(0);",
+        "    return new Float64Array(fb.subarray(s, e));",
+        "}",
+        "function _meme_fbuf_fill(fb: Float64Array, val: number): void {",
+        "    fb.fill(val);",
+        "}",
+        "function _meme_fbuf_dot(a: Float64Array, b: Float64Array): number {",
+        "    if (a.length !== b.length) {",
+        "        process.stderr.write(\"Error: float buffer length mismatch\\n\");",
+        "        process.exit(1);",
+        "    }",
+        "    let acc = 0.0;",
+        "    for (let i = 0; i < a.length; i++) acc += a[i] * b[i];",
+        "    return acc;",
+        "}",
+        "function _meme_fbuf_sum(fb: Float64Array): number {",
+        "    let acc = 0.0;",
+        "    for (let i = 0; i < fb.length; i++) acc += fb[i];",
+        "    return acc;",
+        "}",
+        "function _meme_bytes_from_fbuf(fb: Float64Array): Uint8Array {",
+        "    const out = new Uint8Array(fb.length * 8);",
+        "    const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);",
+        "    for (let i = 0; i < fb.length; i++) dv.setFloat64(i * 8, fb[i], true);",
+        "    return out;",
+        "}",
+        "function _meme_fbuf_from_bytes(b: Uint8Array): Float64Array | null {",
+        "    if (b.length % 8 !== 0) return null;",
+        "    const n = b.length / 8;",
+        "    const out = new Float64Array(n);",
+        "    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);",
+        "    for (let i = 0; i < n; i++) out[i] = dv.getFloat64(i * 8, true);",
+        "    return out;",
+        "}",
         "function _meme_bytes_of_size(n: number): Uint8Array {",
         "    const ni = Math.trunc(n);",
         "    if (!Number.isFinite(n) || ni < 0 || ni > 268435456) {",
@@ -1689,6 +1830,9 @@ def generate_ts(ir: ProgramIR) -> str:
         "    if (val instanceof Uint8Array) {",
         "        return `Bytes(${val.length})`;",
         "    }",
+        "    if (val instanceof Float64Array) {",
+        "        return `FloatBuffer(${val.length})`;",
+        "    }",
         "    if (Array.isArray(val)) {",
         "        return \"[\" + val.map((x) => _meme_fmt(x)).join(\", \") + \"]\";",
         "    }",
@@ -1707,6 +1851,13 @@ def generate_ts(ir: ProgramIR) -> str:
         "}",
         "",
         "function _meme_eq(a: any, b: any): boolean {",
+        "    if (a instanceof Float64Array && b instanceof Float64Array) {",
+        "        if (a.length !== b.length) return false;",
+        "        for (let i = 0; i < a.length; i++) {",
+        "            if (a[i] !== b[i]) return false;",
+        "        }",
+        "        return true;",
+        "    }",
         "    if (a === b) return true;",
         "    if (a === null || a === undefined || b === null || b === undefined) return a === b;",
         "    if (typeof a !== \"object\" || typeof b !== \"object\") return false;",

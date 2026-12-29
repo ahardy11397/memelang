@@ -566,6 +566,14 @@ function parse_statements_depth(lines: List<Line>, start_idx: Int, end_idx: Int,
             append stmt_node to statements
             set idx to idx + 1
 
+        # 18b. fill float buffer <ident> with <expr>
+        else if tok.value == "fill" and num_toks >= 6 and l_tokens[1].kind != "string" and l_tokens[1].value == "float" and l_tokens[2].kind != "string" and l_tokens[2].value == "buffer" and l_tokens[3].kind == "identifier" and l_tokens[4].kind != "string" and l_tokens[4].value == "with":
+            set is_handled to true
+            define fv_res: ParseExprResult as parse_expr(l_tokens, 5, num_toks)
+            define stmt_node: Node as make_wrapper("fill_fbuf", l_tokens[3].value, stmt_line, fv_res.node)
+            append stmt_node to statements
+            set idx to idx + 1
+
         # 19. write bytes <data> to file <path> / write <expr> as json to file <path> / write file <path> with <expr>
         else if tok.value == "write":
             if num_toks > 4 and l_tokens[1].kind != "string" and l_tokens[1].value == "bytes":

@@ -2892,3 +2892,142 @@ function get_c_bytes_late_helpers(uses_sha256_file: Bool, uses_bytes_from_list: 
     if length of lines > 0:
         append "" to lines
     return lines
+
+function get_c_fbuf_core_helpers() -> List<String>:
+    define lines: List<String> as empty List<String>
+    append "typedef struct { double* data; int64_t len; int64_t cap; int64_t* rc; } meme_float_buffer;" to lines
+    append "static inline meme_float_buffer _meme_fbuf_new(void) {" to lines
+    append "    meme_float_buffer fb; fb.data = NULL; fb.len = 0; fb.cap = 0; fb.rc = NULL; return fb;" to lines
+    append "}" to lines
+    append "static inline meme_float_buffer _meme_fbuf_copy(meme_float_buffer fb) {" to lines
+    append "    if (fb.rc) { (*fb.rc)++; }" to lines
+    append "    return fb;" to lines
+    append "}" to lines
+    append "static inline void _meme_fbuf_detach(meme_float_buffer* fb) {" to lines
+    append "    if (fb->rc && *fb->rc > 1) {" to lines
+    append "        (*fb->rc)--;" to lines
+    append "        int64_t ncap = fb->len > 0 ? fb->len : 4;" to lines
+    append "        double* nd = (double*)malloc((size_t)ncap * sizeof(double));" to lines
+    append "        int64_t* nrc = (int64_t*)malloc(sizeof(int64_t));" to lines
+    append "        if (!nd || !nrc) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+    append "        *nrc = 1;" to lines
+    append "        if (fb->len > 0 && fb->data) memcpy(nd, fb->data, (size_t)fb->len * sizeof(double));" to lines
+    append "        fb->data = nd; fb->cap = ncap; fb->rc = nrc;" to lines
+    append "    }" to lines
+    append "}" to lines
+    append "static inline bool _meme_fbuf_eq(meme_float_buffer a, meme_float_buffer b) {" to lines
+    append "    if (a.len != b.len) return false;" to lines
+    append "    for (int64_t i = 0; i < a.len; ++i) { if (a.data[i] != b.data[i]) return false; }" to lines
+    append "    return true;" to lines
+    append "}" to lines
+    append "static inline meme_float_buffer _meme_fbuf_of_size(int64_t n) {" to lines
+    append "    if (n < 0 || n > 33554432LL) {" to lines
+    append "        fprintf(stderr, \"Error: float buffer size out of range (0..33554432)\\n\");" to lines
+    append "        exit(1);" to lines
+    append "    }" to lines
+    append "    if (n == 0) return _meme_fbuf_new();" to lines
+    append "    meme_float_buffer fb;" to lines
+    append "    fb.data = (double*)calloc((size_t)n, sizeof(double));" to lines
+    append "    fb.rc = (int64_t*)malloc(sizeof(int64_t));" to lines
+    append "    if (!fb.data || !fb.rc) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+    append "    *fb.rc = 1; fb.len = n; fb.cap = n;" to lines
+    append "    return fb;" to lines
+    append "}" to lines
+    append "static inline meme_float_buffer _meme_fbuf_from_raw(const double* src, int64_t n) {" to lines
+    append "    if (n <= 0) return _meme_fbuf_new();" to lines
+    append "    meme_float_buffer fb;" to lines
+    append "    fb.data = (double*)malloc((size_t)n * sizeof(double));" to lines
+    append "    fb.rc = (int64_t*)malloc(sizeof(int64_t));" to lines
+    append "    if (!fb.data || !fb.rc) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+    append "    memcpy(fb.data, src, (size_t)n * sizeof(double));" to lines
+    append "    *fb.rc = 1; fb.len = n; fb.cap = n;" to lines
+    append "    return fb;" to lines
+    append "}" to lines
+    append "static inline double _meme_fbuf_get(meme_float_buffer fb, int64_t idx) {" to lines
+    append "    if (idx < 0 || idx >= fb.len) {" to lines
+    append "        fprintf(stderr, \"Error: float buffer index out of range\\n\");" to lines
+    append "        exit(1);" to lines
+    append "    }" to lines
+    append "    return fb.data[idx];" to lines
+    append "}" to lines
+    append "static inline void _meme_fbuf_set(meme_float_buffer* fb, int64_t idx, double val) {" to lines
+    append "    if (idx < 0 || idx >= fb->len) {" to lines
+    append "        fprintf(stderr, \"Error: float buffer index out of range\\n\");" to lines
+    append "        exit(1);" to lines
+    append "    }" to lines
+    append "    _meme_fbuf_detach(fb);" to lines
+    append "    fb->data[idx] = val;" to lines
+    append "}" to lines
+    append "static inline meme_float_buffer _meme_fbuf_slice(meme_float_buffer fb, int64_t start, int64_t end) {" to lines
+    append "    int64_t s = start < 0 ? 0 : (start > fb.len ? fb.len : start);" to lines
+    append "    int64_t e = end < 0 ? 0 : (end > fb.len ? fb.len : end);" to lines
+    append "    if (e <= s) return _meme_fbuf_new();" to lines
+    append "    return _meme_fbuf_from_raw(fb.data + s, e - s);" to lines
+    append "}" to lines
+    append "static inline void _meme_fbuf_fill(meme_float_buffer* fb, double val) {" to lines
+    append "    if (fb->len == 0) return;" to lines
+    append "    _meme_fbuf_detach(fb);" to lines
+    append "    for (int64_t i = 0; i < fb->len; ++i) fb->data[i] = val;" to lines
+    append "}" to lines
+    append "static inline double _meme_fbuf_dot(meme_float_buffer a, meme_float_buffer b) {" to lines
+    append "    if (a.len != b.len) {" to lines
+    append "        fprintf(stderr, \"Error: float buffer length mismatch\\n\");" to lines
+    append "        exit(1);" to lines
+    append "    }" to lines
+    append "    double acc = 0.0;" to lines
+    append "    for (int64_t i = 0; i < a.len; ++i) acc += a.data[i] * b.data[i];" to lines
+    append "    return acc;" to lines
+    append "}" to lines
+    append "static inline double _meme_fbuf_sum(meme_float_buffer fb) {" to lines
+    append "    double acc = 0.0;" to lines
+    append "    for (int64_t i = 0; i < fb.len; ++i) acc += fb.data[i];" to lines
+    append "    return acc;" to lines
+    append "}" to lines
+    append "static inline const char* _meme_fmt_float_buffer(meme_float_buffer fb) {" to lines
+    append "    char* buf = (char*)malloc(48);" to lines
+    append "    if (!buf) { printf(\"Error: out of memory\\n\"); exit(1); }" to lines
+    append "    snprintf(buf, 48, \"FloatBuffer(%lld)\", (long long)fb.len);" to lines
+    append "    return buf;" to lines
+    append "}" to lines
+    append "" to lines
+    return lines
+
+function get_c_fbuf_late_helpers(uses_fbuf_from_list: Bool, uses_list_from_fbuf: Bool, uses_bytes_from_fbuf: Bool, uses_fbuf_from_bytes: Bool) -> List<String>:
+    define lines: List<String> as empty List<String>
+    if uses_fbuf_from_list:
+        append "static inline meme_float_buffer _meme_fbuf_from_list(meme_list_Float xs) {" to lines
+        append "    return _meme_fbuf_from_raw(xs.data, xs.len);" to lines
+        append "}" to lines
+    if uses_list_from_fbuf:
+        append "static inline meme_list_Float _meme_list_from_fbuf(meme_float_buffer fb) {" to lines
+        append "    meme_list_Float out = _meme_list_Float_new();" to lines
+        append "    for (int64_t i = 0; i < fb.len; ++i) _meme_list_Float_append(&out, fb.data[i]);" to lines
+        append "    return out;" to lines
+        append "}" to lines
+    if uses_bytes_from_fbuf:
+        append "static inline meme_bytes _meme_bytes_from_fbuf(meme_float_buffer fb) {" to lines
+        append "    if (fb.len == 0) return _meme_bytes_new();" to lines
+        append "    meme_bytes out = _meme_bytes_of_size(fb.len * 8);" to lines
+        append "    for (int64_t i = 0; i < fb.len; ++i) {" to lines
+        append "        uint64_t bits = 0; memcpy(&bits, &fb.data[i], 8);" to lines
+        append "        for (int b = 0; b < 8; ++b) out.data[i * 8 + b] = (uint8_t)((bits >> (b * 8)) & 0xFFULL);" to lines
+        append "    }" to lines
+        append "    return out;" to lines
+        append "}" to lines
+    if uses_fbuf_from_bytes:
+        append "static inline meme_opt_FloatBuffer _meme_fbuf_from_bytes(meme_bytes b) {" to lines
+        append "    if (b.len % 8 != 0) return (meme_opt_FloatBuffer){0};" to lines
+        append "    int64_t n = b.len / 8;" to lines
+        append "    if (n == 0) return (meme_opt_FloatBuffer){ .present = true, .value = _meme_fbuf_new() };" to lines
+        append "    meme_float_buffer fb = _meme_fbuf_of_size(n);" to lines
+        append "    for (int64_t i = 0; i < n; ++i) {" to lines
+        append "        uint64_t bits = 0;" to lines
+        append "        for (int j = 0; j < 8; ++j) bits |= ((uint64_t)b.data[i * 8 + j]) << (j * 8);" to lines
+        append "        double v = 0.0; memcpy(&v, &bits, 8);" to lines
+        append "        fb.data[i] = v;" to lines
+        append "    }" to lines
+        append "    return (meme_opt_FloatBuffer){ .present = true, .value = fb };" to lines
+        append "}" to lines
+    if length of lines > 0:
+        append "" to lines
+    return lines

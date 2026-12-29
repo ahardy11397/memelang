@@ -31,6 +31,7 @@ from memelang.ir.schema import (
     BinaryOpExpr,
     BreakStmt,
     BytesFromListExpr,
+    BytesFromFloatBufferExpr,
     BytesFromStringExpr,
     BytesLengthExpr,
     BytesOfSizeExpr,
@@ -49,6 +50,7 @@ from memelang.ir.schema import (
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptyBytesExpr,
+    EmptyFloatBufferExpr,
     EmptySetExpr,
     EnterRawModeStmt,
     EnvVarExpr,
@@ -56,7 +58,15 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FillFloatBufferStmt,
     FilterCollectionStmt,
+    FloatBufferDotExpr,
+    FloatBufferFromBytesExpr,
+    FloatBufferFromListExpr,
+    FloatBufferLengthExpr,
+    FloatBufferOfSizeExpr,
+    FloatBufferSliceExpr,
+    FloatBufferSumExpr,
     ForEachStmt,
     FormatIntExpr,
     FormatFloatExpr,
@@ -77,6 +87,7 @@ from memelang.ir.schema import (
     IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
+    ListFromFloatBufferExpr,
     ListIndexExpr,
     ListInsertStmt,
     ListLengthExpr,
@@ -196,6 +207,7 @@ def _go_type(meme_type: str) -> str:
         "Bool": "bool",
         "String": "string",
         "Bytes": "[]byte",
+        "FloatBuffer": "_MemeFloatBuffer",
         "Void": "",
     }
     if meme_type in mapping:
@@ -264,6 +276,9 @@ class _GoGen(BaseGen):
         self.uses_sleep_ms = False
         self.uses_math_helpers = False
         self.uses_bytes_helpers = False
+        self.uses_fbuf = False
+        self.uses_fbuf_bytes = False
+        self.uses_binary = False
         self.uses_string_from_bytes = False
         self.uses_base64 = False
         self.uses_sha256_file = False
@@ -307,9 +322,14 @@ class _GoGen(BaseGen):
     ) -> str:
         code = self.gen_expr(expr, scope)
         if (expected_type == "Bytes" or self.infer_type(expr, scope) == "Bytes") and not isinstance(
-            expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)
+            expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)
         ):
             return f"append([]byte(nil), {code}...)"
+        if (expected_type == "FloatBuffer" or self.infer_type(expr, scope) == "FloatBuffer") and not isinstance(
+            expr, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)
+        ):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_copy({code})"
         return code
 
     def gen_expr(self, expr: IRExpr, scope: dict[str, MemeType]) -> str:
@@ -320,6 +340,9 @@ class _GoGen(BaseGen):
                 return f"int64({expr.value})"
             if expr.data_type == "Float":
                 s = repr(float(expr.value))  # type: ignore[arg-type]
+                if s == "-0.0":
+                    self.uses_math = True
+                    return "_meme_math.Copysign(0, -1)"
                 if "." not in s and "e" not in s and "E" not in s:
                     s += ".0"
                 return f"float64({s})"
@@ -376,6 +399,11 @@ class _GoGen(BaseGen):
                     if expr.op == "==":
                         return f"bytes.Equal({left}, {right})"
                     return f"(!bytes.Equal({left}, {right}))"
+                if left_t == "FloatBuffer" and right_t == "FloatBuffer":
+                    self.uses_fbuf = True
+                    if expr.op == "==":
+                        return f"_meme_fbuf_eq({left}, {right})"
+                    return f"(!_meme_fbuf_eq({left}, {right}))"
                 has_none = isinstance(expr.left, OptionalNoneExpr) or isinstance(expr.right, OptionalNoneExpr)
                 if (
                     left_t.startswith("List<")
@@ -403,6 +431,11 @@ class _GoGen(BaseGen):
                 self.uses_fmt = True
                 self.uses_os = True
                 return f"_meme_bytes_get({tgt}, {idx})"
+            if self.infer_type(expr.target, scope) == "FloatBuffer":
+                self.uses_fbuf = True
+                self.uses_fmt = True
+                self.uses_os = True
+                return f"_meme_fbuf_get({tgt}, {idx})"
             return f"{tgt}[{idx}]"
 
         if isinstance(expr, CallExpr):
@@ -898,6 +931,54 @@ class _GoGen(BaseGen):
             self.uses_strings = True
             return f"_meme_base64_decode({self.gen_expr(expr.target, scope)})"
 
+        if isinstance(expr, EmptyFloatBufferExpr):
+            self.uses_fbuf = True
+            return "_MemeFloatBuffer{}"
+
+        if isinstance(expr, FloatBufferOfSizeExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_of_size({self.gen_expr(expr.size, scope)})"
+
+        if isinstance(expr, FloatBufferFromListExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_from_list({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, ListFromFloatBufferExpr):
+            self.uses_fbuf = True
+            return f"_meme_list_from_fbuf({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, BytesFromFloatBufferExpr):
+            self.uses_fbuf = True
+            self.uses_fbuf_bytes = True
+            self.uses_bytes_helpers = True
+            self.uses_math = True
+            self.uses_binary = True
+            return f"_meme_bytes_from_fbuf({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, FloatBufferFromBytesExpr):
+            self.uses_fbuf = True
+            self.uses_fbuf_bytes = True
+            self.uses_bytes_helpers = True
+            self.uses_math = True
+            self.uses_binary = True
+            return f"_meme_fbuf_from_bytes({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, FloatBufferLengthExpr):
+            self.uses_fbuf = True
+            return f"int64(len({self.gen_expr(expr.target, scope)}))"
+
+        if isinstance(expr, FloatBufferSliceExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_slice({self.gen_expr(expr.target, scope)}, {self.gen_expr(expr.start, scope)}, {self.gen_expr(expr.end, scope)})"
+
+        if isinstance(expr, FloatBufferDotExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_dot({self.gen_expr(expr.left, scope)}, {self.gen_expr(expr.right, scope)})"
+
+        if isinstance(expr, FloatBufferSumExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_sum({self.gen_expr(expr.target, scope)})"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -916,8 +997,11 @@ class _GoGen(BaseGen):
             if isinstance(stmt.value, VarRefExpr) and stmt.var_type.startswith("List<"):
                 go_t = _go_type(stmt.var_type)
                 val_code = f"append({go_t}{{}}, {val_code}...)"
-            elif stmt.var_type == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+            elif stmt.var_type == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)):
                 val_code = f"append([]byte(nil), {val_code}...)"
+            elif stmt.var_type == "FloatBuffer" and not isinstance(stmt.value, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)):
+                self.uses_fbuf = True
+                val_code = f"_meme_fbuf_copy({val_code})"
             scope[stmt.name] = stmt.var_type
             ident = _go_ident(stmt.name)
             go_t = _go_type(stmt.var_type)
@@ -932,8 +1016,11 @@ class _GoGen(BaseGen):
             if isinstance(stmt.value, VarRefExpr) and tgt_t.startswith("List<"):
                 go_t = _go_type(tgt_t)
                 val_code = f"append({go_t}{{}}, {val_code}...)"
-            elif tgt_t == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+            elif tgt_t == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)):
                 val_code = f"append([]byte(nil), {val_code}...)"
+            elif tgt_t == "FloatBuffer" and not isinstance(stmt.value, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)):
+                self.uses_fbuf = True
+                val_code = f"_meme_fbuf_copy({val_code})"
             return [f"{pad}{_go_ident(stmt.name)} = {val_code}"]
 
         if isinstance(stmt, CompoundAssignStmt):
@@ -1019,6 +1106,12 @@ class _GoGen(BaseGen):
                 self.uses_fmt = True
                 self.uses_os = True
                 return [f"{pad}_meme_bytes_set({tgt}, {idx}, {val})"]
+            if tgt_t == "FloatBuffer":
+                val = self.gen_expr(stmt.value, scope)
+                self.uses_fbuf = True
+                self.uses_fmt = True
+                self.uses_os = True
+                return [f"{pad}_meme_fbuf_set({tgt}, {idx}, {val})"]
             el_t = tgt_t[5:-1] if tgt_t.startswith("List<") else None
             val = self._copy_bytes_expr(stmt.value, scope, el_t)
             if stmt.nested_index is not None:
@@ -1247,6 +1340,11 @@ class _GoGen(BaseGen):
                             f"{pad}for _, {item_ident} := range {col_ident} {{",
                             f"{pad}    _ = {item_ident}",
                         ]
+                    if elem_t == "FloatBuffer":
+                        self.uses_fbuf = True
+                        lines.append(f"{pad}    {item_ident} = _meme_fbuf_copy({item_ident})")
+                    elif elem_t == "Bytes":
+                        lines.append(f"{pad}    {item_ident} = append([]byte(nil), {item_ident}...)")
                     for ch in stmt.body:
                         lines.extend(self.gen_stmt(ch, sub, indent + 1))
                     lines.append(f"{pad}}}")
@@ -1268,6 +1366,11 @@ class _GoGen(BaseGen):
                     else:
                         lines.append(f"{pad}    for _, {item_ident} := range _meme_col {{")
                         lines.append(f"{pad}        _ = {item_ident}")
+                    if elem_t == "FloatBuffer":
+                        self.uses_fbuf = True
+                        lines.append(f"{pad}        {item_ident} = _meme_fbuf_copy({item_ident})")
+                    elif elem_t == "Bytes":
+                        lines.append(f"{pad}        {item_ident} = append([]byte(nil), {item_ident}...)")
                     for ch in stmt.body:
                         lines.extend(self.gen_stmt(ch, sub, indent + 2))
                     lines.append(f"{pad}    }}")
@@ -1353,6 +1456,12 @@ class _GoGen(BaseGen):
             self.uses_syscall = True
             return [
                 f"{pad}_meme_write_file_bytes({self.gen_expr(stmt.filepath, scope)}, {self.gen_expr(stmt.data, scope)})"
+            ]
+
+        if isinstance(stmt, FillFloatBufferStmt):
+            self.uses_fbuf = True
+            return [
+                f"{pad}_meme_fbuf_fill({_go_ident(stmt.target)}, {self.gen_expr(stmt.value, scope)})"
             ]
 
         if isinstance(stmt, WriteJsonStmt):
@@ -1450,6 +1559,9 @@ class _GoGen(BaseGen):
                 lines.append(f"    {p_id} = _meme_copy_map({p_id})")
             elif p.param_type == "Bytes":
                 lines.append(f"    {p_id} = append([]byte(nil), {p_id}...)")
+            elif p.param_type == "FloatBuffer":
+                self.uses_fbuf = True
+                lines.append(f"    {p_id} = _meme_fbuf_copy({p_id})")
         for ch in fn.body:
             lines.extend(self.gen_stmt(ch, fn_scope, indent=1))
         if fn.return_type != "Void" and not (fn.body and isinstance(fn.body[-1], ReturnStmt)):
@@ -1825,7 +1937,7 @@ def generate_go(ir: ProgramIR) -> str:
         main_lines.extend(gen.gen_stmt(stmt, main_scope, indent=1))
 
     # Determine imports and helpers
-    helpers: list[str] = []
+    helpers: list[str] = ["type _MemeFloatBuffer []float64"]
 
     if gen.uses_meme_fmt:
         gen.uses_fmt = True
@@ -1875,6 +1987,8 @@ def generate_go(ir: ProgramIR) -> str:
                 "        return v",
                 "    case []byte:",
                 '        return "Bytes(" + strconv.Itoa(len(v)) + ")"',
+                "    case _MemeFloatBuffer:",
+                '        return "FloatBuffer(" + strconv.Itoa(len(v)) + ")"',
                 "    case interface{ memeFmt() string }:",
                 "        return v.memeFmt()",
                 "    }",
@@ -3237,6 +3351,113 @@ def generate_go(ir: ProgramIR) -> str:
             ]
         )
 
+    if gen.uses_fbuf:
+        gen.uses_fmt = True
+        gen.uses_os = True
+        helpers.extend(
+            [
+                "func _meme_fbuf_copy(fb _MemeFloatBuffer) _MemeFloatBuffer {",
+                "    if len(fb) == 0 { return _MemeFloatBuffer{} }",
+                "    out := make(_MemeFloatBuffer, len(fb))",
+                "    copy(out, fb)",
+                "    return out",
+                "}",
+                "func _meme_fbuf_eq(a _MemeFloatBuffer, b _MemeFloatBuffer) bool {",
+                "    if len(a) != len(b) { return false }",
+                "    for i := range a {",
+                "        if a[i] != b[i] { return false }",
+                "    }",
+                "    return true",
+                "}",
+                "func _meme_fbuf_of_size(n int64) _MemeFloatBuffer {",
+                "    if n < 0 || n > 33554432 {",
+                '        fmt.Fprintln(os.Stderr, "Error: float buffer size out of range (0..33554432)")',
+                "        os.Exit(1)",
+                "    }",
+                "    return make(_MemeFloatBuffer, n)",
+                "}",
+                "func _meme_fbuf_from_list(xs []float64) _MemeFloatBuffer {",
+                "    out := make(_MemeFloatBuffer, len(xs))",
+                "    copy(out, xs)",
+                "    return out",
+                "}",
+                "func _meme_list_from_fbuf(fb _MemeFloatBuffer) []float64 {",
+                "    out := make([]float64, len(fb))",
+                "    copy(out, fb)",
+                "    return out",
+                "}",
+                "func _meme_fbuf_get(fb _MemeFloatBuffer, idx int64) float64 {",
+                "    if idx < 0 || idx >= int64(len(fb)) {",
+                '        fmt.Fprintln(os.Stderr, "Error: float buffer index out of range")',
+                "        os.Exit(1)",
+                "    }",
+                "    return fb[idx]",
+                "}",
+                "func _meme_fbuf_set(fb _MemeFloatBuffer, idx int64, val float64) {",
+                "    if idx < 0 || idx >= int64(len(fb)) {",
+                '        fmt.Fprintln(os.Stderr, "Error: float buffer index out of range")',
+                "        os.Exit(1)",
+                "    }",
+                "    fb[idx] = val",
+                "}",
+                "func _meme_fbuf_slice(fb _MemeFloatBuffer, start int64, end int64) _MemeFloatBuffer {",
+                "    n := int64(len(fb))",
+                "    s := start",
+                "    if s < 0 { s = 0 }",
+                "    if s > n { s = n }",
+                "    e := end",
+                "    if e < 0 { e = 0 }",
+                "    if e > n { e = n }",
+                "    if e <= s { return _MemeFloatBuffer{} }",
+                "    out := make(_MemeFloatBuffer, e-s)",
+                "    copy(out, fb[s:e])",
+                "    return out",
+                "}",
+                "func _meme_fbuf_fill(fb _MemeFloatBuffer, val float64) {",
+                "    for i := range fb { fb[i] = val }",
+                "}",
+                "func _meme_fbuf_dot(a _MemeFloatBuffer, b _MemeFloatBuffer) float64 {",
+                "    if len(a) != len(b) {",
+                '        fmt.Fprintln(os.Stderr, "Error: float buffer length mismatch")',
+                "        os.Exit(1)",
+                "    }",
+                "    acc := 0.0",
+                "    for i := range a { acc += a[i] * b[i] }",
+                "    return acc",
+                "}",
+                "func _meme_fbuf_sum(fb _MemeFloatBuffer) float64 {",
+                "    acc := 0.0",
+                "    for _, v := range fb { acc += v }",
+                "    return acc",
+                "}",
+                "",
+            ]
+        )
+    if gen.uses_fbuf_bytes:
+        gen.uses_math = True
+        gen.uses_binary = True
+        helpers.extend(
+            [
+                "func _meme_bytes_from_fbuf(fb _MemeFloatBuffer) []byte {",
+                "    out := make([]byte, len(fb)*8)",
+                "    for i, v := range fb {",
+                "        binary.LittleEndian.PutUint64(out[i*8:], _meme_math.Float64bits(v))",
+                "    }",
+                "    return out",
+                "}",
+                "func _meme_fbuf_from_bytes(b []byte) *_MemeFloatBuffer {",
+                "    if len(b)%8 != 0 { return nil }",
+                "    n := len(b) / 8",
+                "    out := make(_MemeFloatBuffer, n)",
+                "    for i := 0; i < n; i++ {",
+                "        out[i] = _meme_math.Float64frombits(binary.LittleEndian.Uint64(b[i*8:]))",
+                "    }",
+                "    return &out",
+                "}",
+                "",
+            ]
+        )
+
     if gen.uses_bytes_helpers:
         gen.uses_fmt = True
         gen.uses_os = True
@@ -4119,6 +4340,8 @@ def generate_go(ir: ProgramIR) -> str:
         imports.append('"encoding/hex"')
     if gen.uses_base64:
         imports.append('"encoding/base64"')
+    if gen.uses_binary:
+        imports.append('"encoding/binary"')
     if gen.uses_json:
         imports.append('"encoding/json"')
     if gen.uses_errors:

@@ -1096,7 +1096,7 @@ function eval_assign_index(target_str: String, bracket_pos: Int, rhs_val: Value,
         define mv_t: String as map_val_type_of(ent.var_type)
         define coerced_v: Value as coerce_value_for_type(rhs_val, mv_t)
         define pair: MapPair as map_set_sorted(ent.val.map_keys, ent.val.map_vals, idx_val, coerced_v)
-        define new_map: Value as Value(kind="Map", type_name=ent.val.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=pair.keys, map_vals=pair.vals, rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
+        define new_map: Value as Value(kind="Map", type_name=ent.val.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=empty_val_list(), map_keys=pair.keys, map_vals=pair.vals, rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes, fbuf_val=empty FloatBuffer)
         define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], base_name, new_map)
         if up_opt is nothing:
             return inner_err("assignment to undeclared variable " + base_name, line)
@@ -1114,6 +1114,20 @@ function eval_assign_index(target_str: String, bracket_pos: Int, rhs_val: Value,
         define bbuf: Bytes as ent.val.bytes_val
         set bbuf[bidx] to rhs_val.int_val
         define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], base_name, make_bytes(bbuf))
+        if up_opt is nothing:
+            return inner_err("assignment to undeclared variable " + base_name, line)
+        return inner_stmt_ok(value of up_opt)
+    if ent.val.kind == "FloatBuffer":
+        if idx_val.kind != "Int":
+            return inner_err("float buffer index must be Int, got " + idx_val.kind, line)
+        define fidx: Int as idx_val.int_val
+        if fidx < 0 or fidx >= length of float buffer ent.val.fbuf_val:
+            return inner_err("Error: float buffer index out of range", line)
+        if rhs_val.kind != "Float":
+            return inner_err("float buffer value must be Float, got " + rhs_val.kind, line)
+        define fbuf: FloatBuffer as ent.val.fbuf_val
+        set fbuf[fidx] to rhs_val.float_val
+        define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], base_name, make_fbuf(fbuf))
         if up_opt is nothing:
             return inner_err("assignment to undeclared variable " + base_name, line)
         return inner_stmt_ok(value of up_opt)
@@ -1426,7 +1440,7 @@ function eval_stmt_filter(stmt: Node, sess_box: List<Session>, depth: Int) -> Ev
             return inner_err("filter predicate must evaluate to Bool, got " + pv.kind, stmt.line)
         if pv.bool_val:
             append deep_copy_value(el) to kept
-    define new_list: Value as Value(kind="List", type_name=ent_val.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=kept, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes)
+    define new_list: Value as Value(kind="List", type_name=ent_val.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=kept, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes, fbuf_val=empty FloatBuffer)
     define up_opt: Optional<Session> as session_assign_owned_var(cur_sess, tgt, new_list)
     if up_opt is nothing:
         return inner_err("cannot filter undeclared variable " + tgt, stmt.line)
@@ -1592,6 +1606,28 @@ function eval_stmt_write_bytes(stmt: Node, sess_box: List<Session>, depth: Int) 
     if w_err != "":
         return inner_err(w_err, stmt.line)
     return inner_ok_void()
+
+function eval_stmt_fill_fbuf(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_err("construct 'fill_fbuf' missing value", stmt.line)
+    define ent_opt: Optional<ScopeEntry> as lookup_var_in_frames(sess_box[0].frames, stmt.value)
+    if ent_opt is nothing:
+        return inner_err("cannot fill undeclared variable " + stmt.value, stmt.line)
+    define ent: ScopeEntry as value of ent_opt
+    if ent.val.kind != "FloatBuffer":
+        return inner_err("fill float buffer requires FloatBuffer variable, got " + ent.val.kind, stmt.line)
+    define vr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not vr.ok:
+        return vr
+    define vv: Value as inner_val(vr)
+    if vv.kind != "Float":
+        return inner_err("fill float buffer value must be Float, got " + vv.kind, stmt.line)
+    define fbuf: FloatBuffer as ent.val.fbuf_val
+    fill float buffer fbuf with vv.float_val
+    define up_opt: Optional<Session> as session_assign_owned_var(sess_box[0], stmt.value, make_fbuf(fbuf))
+    if up_opt is nothing:
+        return inner_err("cannot fill undeclared variable " + stmt.value, stmt.line)
+    return inner_stmt_ok(value of up_opt)
 
 function eval_stmt_fs_env(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
     define skind: String as stmt.kind
@@ -1762,6 +1798,8 @@ function eval_stmt_in(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalIn
         return eval_stmt_assert(stmt, sess_box, depth)
     if skind == "seed_random":
         return eval_stmt_seed_random(stmt, sess_box, depth)
+    if skind == "fill_fbuf":
+        return eval_stmt_fill_fbuf(stmt, sess_box, depth)
     if skind == "break":
         return inner_sig("break", stmt.line)
     if skind == "continue":
@@ -1811,6 +1849,8 @@ function eval_stmt_top(stmt: Node, sess_box: List<Session>) -> EvalInnerResult:
         return eval_stmt_assert(stmt, sess_box, 0)
     if skind == "seed_random":
         return eval_stmt_seed_random(stmt, sess_box, 0)
+    if skind == "fill_fbuf":
+        return eval_stmt_fill_fbuf(stmt, sess_box, 0)
     if skind == "return" or skind == "break" or skind == "continue":
         return inner_err(skind + " statement outside valid context", stmt.line)
     if skind == "opaque":

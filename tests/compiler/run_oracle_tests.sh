@@ -1300,6 +1300,153 @@ else
 fi
 
 echo ""
+echo "=== Wave S3C-2: First-Class FloatBuffer ==="
+run_oracle_case "548_float_buffer" "$ROOT_DIR/corpus/advanced/548_float_buffer.meme"
+
+if [ -x "$ROOT_DIR/build/bin/meme-tools" ]; then
+    echo -n "Running Wave S3C-2 emit roundtrip: 548_float_buffer ... "
+    "$ROOT_DIR/build/bin/meme-tools" emit "$ROOT_DIR/corpus/advanced/548_float_buffer.meme" > "$TMP_DIR/s3c2_emit_548.meme"
+    if "$TRANSPILER_BIN" check "$TMP_DIR/s3c2_emit_548.meme" > "$TMP_DIR/s3c2_emit_chk.log" 2>&1 && \
+       (cd "$TMP_DIR" && "$DRIVER_BIN" run "$ROOT_DIR/corpus/advanced/548_float_buffer.meme") > "$TMP_DIR/s3c2_orig_548.out" && \
+       (cd "$TMP_DIR" && "$DRIVER_BIN" run "$TMP_DIR/s3c2_emit_548.meme") > "$TMP_DIR/s3c2_emit_548.out" && \
+       diff -u "$TMP_DIR/s3c2_orig_548.out" "$TMP_DIR/s3c2_emit_548.out" > "$TMP_DIR/s3c2_emit_diff.log"; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAILED"
+        cat "$TMP_DIR/s3c2_emit_chk.log" "$TMP_DIR/s3c2_emit_diff.log"
+        failed=$((failed + 1))
+    fi
+fi
+
+cat > "$TMP_DIR/s3c2_neg_size.meme" <<'EOF'
+define f: FloatBuffer as float buffer of size -1
+EOF
+run_negative_check_case "wave_s3c2_neg_size" "$TMP_DIR/s3c2_neg_size.meme"
+
+cat > "$TMP_DIR/s3c2_neg_idx.meme" <<'EOF'
+define f: FloatBuffer as float buffer of size 2
+print f[-1]
+EOF
+run_negative_check_case "wave_s3c2_neg_idx" "$TMP_DIR/s3c2_neg_idx.meme"
+
+cat > "$TMP_DIR/s3c2_set_fbuf.meme" <<'EOF'
+define s: Set<FloatBuffer> as empty Set<FloatBuffer>
+EOF
+run_negative_check_case "wave_s3c2_set_fbuf" "$TMP_DIR/s3c2_set_fbuf.meme"
+
+cat > "$TMP_DIR/s3c2_map_key_fbuf.meme" <<'EOF'
+define m: Map<FloatBuffer, Int> as empty Map<FloatBuffer, Int>
+EOF
+run_negative_check_case "wave_s3c2_map_key_fbuf" "$TMP_DIR/s3c2_map_key_fbuf.meme"
+
+cat > "$TMP_DIR/s3c2_order_fbuf.meme" <<'EOF'
+define a: FloatBuffer as empty FloatBuffer
+define b: FloatBuffer as empty FloatBuffer
+print a < b
+EOF
+run_negative_check_case "wave_s3c2_order_fbuf" "$TMP_DIR/s3c2_order_fbuf.meme"
+
+cat > "$TMP_DIR/s3c2_int_assign.meme" <<'EOF'
+define f: FloatBuffer as float buffer of size 2
+set f[0] to 1
+EOF
+run_negative_check_case "wave_s3c2_int_assign" "$TMP_DIR/s3c2_int_assign.meme"
+
+cat > "$TMP_DIR/s3c2_set_rec_tr.meme" <<'EOF'
+record Inner:
+    fb: FloatBuffer
+record Outer:
+    inner: Inner
+define s: Set<Outer> as empty Set<Outer>
+EOF
+run_negative_check_case "wave_s3c2_set_rec_transitive" "$TMP_DIR/s3c2_set_rec_tr.meme"
+
+cat > "$TMP_DIR/s3c2_empty_list_unannot.meme" <<'EOF'
+define xs as empty List<FloatBuffer>
+print length of xs
+EOF
+echo -n "Running Wave S3C-2 unannotated empty List<FloatBuffer> ... "
+"$TRANSPILER_BIN" transpile "$TMP_DIR/s3c2_empty_list_unannot.meme" -o "$TMP_DIR/s3c2_empty_list_unannot.c"
+gcc -std=c11 -O2 "$TMP_DIR/s3c2_empty_list_unannot.c" -lm -o "$TMP_DIR/s3c2_empty_list_unannot_bin"
+set +e
+ul_out="$("$TMP_DIR/s3c2_empty_list_unannot_bin" 2>&1)"
+ul_rc=$?
+set -e
+if [ "$ul_rc" -eq 0 ] && [ "$ul_out" = "0" ]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAILED (rc=$ul_rc out='$ul_out')"
+    failed=$((failed + 1))
+fi
+
+cat > "$TMP_DIR/s3c2_nested_cow.meme" <<'EOF'
+define sum: Int as 4
+define dot: Int as 2
+define a: FloatBuffer as float buffer from list [1.0, 2.0]
+define xs: List<FloatBuffer> as [a]
+for each fb in xs:
+    set fb[0] to 99.0
+define sl: FloatBuffer as slice float buffer of size 3 from 0 to 1
+print sum, dot, length of float buffer of size 3, length of sl, xs[0][0], a[0]
+EOF
+echo -n "Running Wave S3C-2 nested ctor, pre-declared shadow & foreach CoW ... "
+"$TRANSPILER_BIN" transpile "$TMP_DIR/s3c2_nested_cow.meme" -o "$TMP_DIR/s3c2_nested_cow.c"
+gcc -std=c11 -O2 "$TMP_DIR/s3c2_nested_cow.c" -lm -o "$TMP_DIR/s3c2_nested_cow_bin"
+set +e
+nc_out="$("$TMP_DIR/s3c2_nested_cow_bin" 2>&1)"
+nc_rc=$?
+set -e
+if [ "$nc_rc" -eq 0 ] && [ "$nc_out" = "4 2 3 1 1 1" ]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAILED (rc=$nc_rc out='$nc_out')"
+    failed=$((failed + 1))
+fi
+
+if [ -x "$ROOT_DIR/build/bin/memesh" ]; then
+    echo -n "Running Wave S3C-2 memesh smoke: 548_float_buffer ... "
+    mkdir -p "$TMP_DIR/s3c2_memesh"
+    set +e
+    ms_out="$(cd "$TMP_DIR/s3c2_memesh" && "$ROOT_DIR/build/bin/memesh" "$ROOT_DIR/corpus/advanced/548_float_buffer.meme" 2>&1)"
+    ms_rc=$?
+    set -e
+    if [ "$ms_rc" -eq 0 ] && echo "$ms_out" | grep -qF "fbuf_ok"; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAILED (rc=$ms_rc out='$ms_out')"
+        failed=$((failed + 1))
+    fi
+fi
+
+for case_spec in \
+    "size_neg_rt|define n: Int as -1\nprint float buffer of size n|Error: float buffer size out of range (0..33554432)" \
+    "oob_get|define f: FloatBuffer as float buffer of size 2\nprint f[2]|Error: float buffer index out of range" \
+    "oob_set|define f: FloatBuffer as float buffer of size 2\nset f[2] to 1.0|Error: float buffer index out of range" \
+    "dot_len|define a: FloatBuffer as float buffer of size 2\ndefine b: FloatBuffer as float buffer of size 3\nprint dot product of a and b|Error: float buffer length mismatch"
+do
+    IFS='|' read -r cname csrc cmsg <<< "$case_spec"
+    echo -n "Running native fbuf error: wave_s3c2_${cname} ... "
+    printf '%b\n' "$csrc" > "$TMP_DIR/s3c2_${cname}.meme"
+    "$TRANSPILER_BIN" transpile "$TMP_DIR/s3c2_${cname}.meme" -o "$TMP_DIR/s3c2_${cname}.c"
+    gcc -std=c11 -O2 "$TMP_DIR/s3c2_${cname}.c" -lm -o "$TMP_DIR/s3c2_${cname}_bin"
+    set +e
+    err_out="$("$TMP_DIR/s3c2_${cname}_bin" 2>&1)"
+    err_rc=$?
+    set -e
+    if [ "$err_rc" -eq 1 ] && echo "$err_out" | grep -qF "$cmsg"; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAILED (rc=$err_rc out='$err_out')"
+        failed=$((failed + 1))
+    fi
+done
+
+echo ""
 echo "=== Summary ==="
 echo "Total passed: $passed"
 echo "Total failed: $failed"

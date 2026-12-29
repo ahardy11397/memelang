@@ -14,6 +14,7 @@ from memelang.ir.schema import (
     BinaryOpExpr,
     BreakStmt,
     BytesFromListExpr,
+    BytesFromFloatBufferExpr,
     BytesFromStringExpr,
     BytesLengthExpr,
     BytesOfSizeExpr,
@@ -32,6 +33,7 @@ from memelang.ir.schema import (
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptyBytesExpr,
+    EmptyFloatBufferExpr,
     EmptySetExpr,
     EnvVarExpr,
     EnterRawModeStmt,
@@ -39,7 +41,15 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FillFloatBufferStmt,
     FilterCollectionStmt,
+    FloatBufferDotExpr,
+    FloatBufferFromBytesExpr,
+    FloatBufferFromListExpr,
+    FloatBufferLengthExpr,
+    FloatBufferOfSizeExpr,
+    FloatBufferSliceExpr,
+    FloatBufferSumExpr,
     FloatOfExpr,
     ForEachStmt,
     FormatIntExpr,
@@ -58,6 +68,7 @@ from memelang.ir.schema import (
     IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
+    ListFromFloatBufferExpr,
     ListIndexExpr,
     ListInsertStmt,
     ListLengthExpr,
@@ -441,6 +452,48 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
         res = f"base64 decode {format_expr(expr.target, 6)}"
         return f"({res})" if parent_prec > 5 else res
 
+    if isinstance(expr, EmptyFloatBufferExpr):
+        return "empty FloatBuffer"
+
+    if isinstance(expr, FloatBufferOfSizeExpr):
+        res = f"float buffer of size {format_expr(expr.size, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, FloatBufferFromListExpr):
+        res = f"float buffer from list {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, ListFromFloatBufferExpr):
+        res = f"list from float buffer {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, BytesFromFloatBufferExpr):
+        res = f"bytes from float buffer {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, FloatBufferFromBytesExpr):
+        res = f"float buffer from bytes {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, FloatBufferLengthExpr):
+        res = f"length of float buffer {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, FloatBufferSliceExpr):
+        res = (
+            f"slice float buffer {format_expr(expr.target, 6)} "
+            f"from {format_expr(expr.start, 4)} to {format_expr(expr.end, 4)}"
+        )
+        return f"({res})" if parent_prec > 5 else res
+
+    if isinstance(expr, FloatBufferDotExpr):
+        res = f"dot product of {format_expr(expr.left, 4)} and {format_expr(expr.right, 4)}"
+        return f"({res})" if parent_prec > 3 else res
+
+    if isinstance(expr, FloatBufferSumExpr):
+        res = f"sum of float buffer {format_expr(expr.target, 6)}"
+        return f"({res})" if parent_prec > 5 else res
+
     if isinstance(expr, CurrentEpochExpr):
         return "current epoch seconds"
 
@@ -737,6 +790,9 @@ def _format_stmt(stmt: IRStatement, indent: int = 0) -> list[str]:
 
     if isinstance(stmt, WriteFileBytesStmt):
         return [f"{pad}write bytes {format_expr(stmt.data)} to file {format_expr(stmt.filepath)}"]
+
+    if isinstance(stmt, FillFloatBufferStmt):
+        return [f"{pad}fill float buffer {stmt.target} with {format_expr(stmt.value)}"]
 
     if isinstance(stmt, WriteJsonStmt):
         return [f"{pad}write {format_expr(stmt.target)} as json to file {format_expr(stmt.filepath)}"]

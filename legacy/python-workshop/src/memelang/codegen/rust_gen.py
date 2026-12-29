@@ -29,6 +29,7 @@ from memelang.ir.schema import (
     BinaryOpExpr,
     BreakStmt,
     BytesFromListExpr,
+    BytesFromFloatBufferExpr,
     BytesFromStringExpr,
     BytesLengthExpr,
     BytesOfSizeExpr,
@@ -47,6 +48,7 @@ from memelang.ir.schema import (
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptyBytesExpr,
+    EmptyFloatBufferExpr,
     EmptySetExpr,
     EnterRawModeStmt,
     EnvVarExpr,
@@ -54,7 +56,15 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FillFloatBufferStmt,
     FilterCollectionStmt,
+    FloatBufferDotExpr,
+    FloatBufferFromBytesExpr,
+    FloatBufferFromListExpr,
+    FloatBufferLengthExpr,
+    FloatBufferOfSizeExpr,
+    FloatBufferSliceExpr,
+    FloatBufferSumExpr,
     ForEachStmt,
     FormatIntExpr,
     FormatFloatExpr,
@@ -75,6 +85,7 @@ from memelang.ir.schema import (
     IsUpperExpr,
     ListAppendStmt,
     ListFilesExpr,
+    ListFromFloatBufferExpr,
     ListIndexExpr,
     ListInsertStmt,
     ListLengthExpr,
@@ -210,6 +221,7 @@ def _rust_type(meme_type: MemeType | str, records: set[str] | None = None) -> st
         "Bool": "bool",
         "String": "String",
         "Bytes": "_MemeBytes",
+        "FloatBuffer": "_MemeFloatBuffer",
         "Void": "()",
     }
     if meme_type in mapping:
@@ -240,6 +252,8 @@ class _RustGen(BaseGen):
         self.uses_sha256 = False
         self.uses_bytes = False
         self.uses_base64 = False
+        self.uses_fbuf = False
+        self.uses_fbuf_bytes = False
         self.uses_sha256_file = False
         self.uses_json_list_opt = False
         self.uses_optional_helpers = False
@@ -288,7 +302,7 @@ class _RustGen(BaseGen):
         if isinstance(expr, VarRefExpr):
             ident = _rust_ident(expr.name)
             t = scope.get(expr.name, "Int")
-            if t == "String" or t == "Bytes" or t.startswith("List<") or t.startswith("Map<") or t.startswith("Set<") or t.startswith("Optional<") or t in self.records:
+            if t == "String" or t == "Bytes" or t == "FloatBuffer" or t.startswith("List<") or t.startswith("Map<") or t.startswith("Set<") or t.startswith("Optional<") or t in self.records:
                 return f"{ident}.clone()"
             return ident
 
@@ -325,13 +339,16 @@ class _RustGen(BaseGen):
             if tgt_t == "Bytes":
                 self.uses_bytes = True
                 return f"_meme_bytes_get(&({self.gen_expr(expr.target, scope)}), {self.gen_expr(expr.index, scope)})"
+            if tgt_t == "FloatBuffer":
+                self.uses_fbuf = True
+                return f"_meme_fbuf_get(&({self.gen_expr(expr.target, scope)}), {self.gen_expr(expr.index, scope)})"
             if tgt_t.startswith("Map<"):
                 tgt = self.gen_expr(expr.target, scope)
                 k = self.gen_expr(expr.index, scope)
                 return f"{tgt}.get(&({k})).unwrap().clone()"
             t = self.infer_type(expr, scope)
             base = f"({self.gen_expr(expr.target, scope)})[({self.gen_expr(expr.index, scope)}) as usize]"
-            if t == "String" or t == "Bytes" or t.startswith("List<") or t in self.records or t.startswith("Map<") or t.startswith("Set<") or t.startswith("Optional<"):
+            if t == "String" or t == "Bytes" or t == "FloatBuffer" or t.startswith("List<") or t in self.records or t.startswith("Map<") or t.startswith("Set<") or t.startswith("Optional<"):
                 return f"{base}.clone()"
             return base
 
@@ -789,6 +806,50 @@ class _RustGen(BaseGen):
             self.uses_base64 = True
             return f"_meme_base64_decode(&({self.gen_expr(expr.target, scope)}))"
 
+        if isinstance(expr, EmptyFloatBufferExpr):
+            self.uses_fbuf = True
+            return "_MemeFloatBuffer(std::rc::Rc::new(Vec::new()))"
+
+        if isinstance(expr, FloatBufferOfSizeExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_of_size({self.gen_expr(expr.size, scope)})"
+
+        if isinstance(expr, FloatBufferFromListExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_from_list(&({self.gen_expr(expr.target, scope)}))"
+
+        if isinstance(expr, ListFromFloatBufferExpr):
+            self.uses_fbuf = True
+            return f"std::rc::Rc::new(({self.gen_expr(expr.target, scope)}).0.as_ref().clone())"
+
+        if isinstance(expr, BytesFromFloatBufferExpr):
+            self.uses_bytes = True
+            self.uses_fbuf = True
+            self.uses_fbuf_bytes = True
+            return f"_meme_bytes_from_fbuf(&({self.gen_expr(expr.target, scope)}))"
+
+        if isinstance(expr, FloatBufferFromBytesExpr):
+            self.uses_bytes = True
+            self.uses_fbuf = True
+            self.uses_fbuf_bytes = True
+            return f"_meme_fbuf_from_bytes(&({self.gen_expr(expr.target, scope)}))"
+
+        if isinstance(expr, FloatBufferLengthExpr):
+            self.uses_fbuf = True
+            return f"(({self.gen_expr(expr.target, scope)}).0.len() as i64)"
+
+        if isinstance(expr, FloatBufferSliceExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_slice(&({self.gen_expr(expr.target, scope)}), {self.gen_expr(expr.start, scope)}, {self.gen_expr(expr.end, scope)})"
+
+        if isinstance(expr, FloatBufferDotExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_dot(&({self.gen_expr(expr.left, scope)}), &({self.gen_expr(expr.right, scope)}))"
+
+        if isinstance(expr, FloatBufferSumExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_sum(&({self.gen_expr(expr.target, scope)}))"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -872,6 +933,9 @@ class _RustGen(BaseGen):
             if scope.get(stmt.target) == "Bytes":
                 self.uses_bytes = True
                 return [f"{pad}_meme_bytes_set(&mut {tgt}, {idx}, {val});"]
+            if scope.get(stmt.target) == "FloatBuffer":
+                self.uses_fbuf = True
+                return [f"{pad}_meme_fbuf_set(&mut {tgt}, {idx}, {val});"]
             if stmt.nested_index is not None:
                 nidx = self.gen_expr(stmt.nested_index, scope)
                 return [f"{pad}std::rc::Rc::make_mut(&mut std::rc::Rc::make_mut(&mut {tgt})[({idx}) as usize])[({nidx}) as usize] = {val};"]
@@ -1133,6 +1197,12 @@ class _RustGen(BaseGen):
             self.uses_bytes = True
             return [
                 f"{pad}_meme_write_file_bytes(&({self.gen_expr(stmt.filepath, scope)}), &({self.gen_expr(stmt.data, scope)}));"
+            ]
+
+        if isinstance(stmt, FillFloatBufferStmt):
+            self.uses_fbuf = True
+            return [
+                f"{pad}_meme_fbuf_fill(&mut {_rust_ident(stmt.target)}, {self.gen_expr(stmt.value, scope)});"
             ]
 
         if isinstance(stmt, WriteJsonStmt):
@@ -1665,6 +1735,10 @@ def generate_rust(ir: ProgramIR) -> str:
         "struct _MemeBytes(std::rc::Rc<Vec<u8>>);",
         "impl _MemeFmt for _MemeBytes { fn meme_fmt(&self) -> String { format!(\"Bytes({})\", self.0.len()) } }",
         "impl _MemeOrd for _MemeBytes { fn meme_cmp(&self, other: &Self) -> std::cmp::Ordering { self.0.cmp(&other.0) } }",
+        "#[derive(Clone, Debug, PartialEq)]",
+        "struct _MemeFloatBuffer(std::rc::Rc<Vec<f64>>);",
+        "impl _MemeFmt for _MemeFloatBuffer { fn meme_fmt(&self) -> String { format!(\"FloatBuffer({})\", self.0.len()) } }",
+        "impl _MemeOrd for _MemeFloatBuffer { fn meme_cmp(&self, other: &Self) -> std::cmp::Ordering { for (a, b) in self.0.iter().zip(other.0.iter()) { let c = a.total_cmp(b); if c != std::cmp::Ordering::Equal { return c; } } self.0.len().cmp(&other.0.len()) } }",
         "impl _MemeFmt for i64 { fn meme_fmt(&self) -> String { format!(\"{}\", self) } }",
         "impl _MemeFmt for f64 {",
         "    fn meme_fmt(&self) -> String {",
@@ -2182,6 +2256,82 @@ def generate_rust(ir: ProgramIR) -> str:
                 "    let mut ctx = _MemeSha256Ctx::new();",
                 "    ctx.update(&b.0);",
                 "    ctx.finalize()",
+                "}",
+                "",
+            ]
+        )
+
+    if gen.uses_fbuf:
+        preamble.extend(
+            [
+                "fn _meme_fbuf_of_size(n: i64) -> _MemeFloatBuffer {",
+                "    if n < 0 || n > 33554432 {",
+                "        eprintln!(\"Error: float buffer size out of range (0..33554432)\");",
+                "        std::process::exit(1);",
+                "    }",
+                "    _MemeFloatBuffer(std::rc::Rc::new(vec![0.0_f64; n as usize]))",
+                "}",
+                "fn _meme_fbuf_from_list(xs: &std::rc::Rc<Vec<f64>>) -> _MemeFloatBuffer {",
+                "    _MemeFloatBuffer(std::rc::Rc::new(xs.as_ref().clone()))",
+                "}",
+                "fn _meme_fbuf_get(fb: &_MemeFloatBuffer, idx: i64) -> f64 {",
+                "    if idx < 0 || (idx as usize) >= fb.0.len() {",
+                "        eprintln!(\"Error: float buffer index out of range\");",
+                "        std::process::exit(1);",
+                "    }",
+                "    fb.0[idx as usize]",
+                "}",
+                "fn _meme_fbuf_set(fb: &mut _MemeFloatBuffer, idx: i64, val: f64) {",
+                "    if idx < 0 || (idx as usize) >= fb.0.len() {",
+                "        eprintln!(\"Error: float buffer index out of range\");",
+                "        std::process::exit(1);",
+                "    }",
+                "    std::rc::Rc::make_mut(&mut fb.0)[idx as usize] = val;",
+                "}",
+                "fn _meme_fbuf_slice(fb: &_MemeFloatBuffer, start: i64, end: i64) -> _MemeFloatBuffer {",
+                "    let n = fb.0.len() as i64;",
+                "    let s = start.clamp(0, n) as usize;",
+                "    let e = end.clamp(0, n) as usize;",
+                "    if e <= s { return _MemeFloatBuffer(std::rc::Rc::new(Vec::new())); }",
+                "    _MemeFloatBuffer(std::rc::Rc::new(fb.0[s..e].to_vec()))",
+                "}",
+                "fn _meme_fbuf_fill(fb: &mut _MemeFloatBuffer, val: f64) {",
+                "    for x in std::rc::Rc::make_mut(&mut fb.0).iter_mut() { *x = val; }",
+                "}",
+                "fn _meme_fbuf_dot(a: &_MemeFloatBuffer, b: &_MemeFloatBuffer) -> f64 {",
+                "    if a.0.len() != b.0.len() {",
+                "        eprintln!(\"Error: float buffer length mismatch\");",
+                "        std::process::exit(1);",
+                "    }",
+                "    let mut acc = 0.0_f64;",
+                "    for i in 0..a.0.len() { acc += a.0[i] * b.0[i]; }",
+                "    acc",
+                "}",
+                "fn _meme_fbuf_sum(fb: &_MemeFloatBuffer) -> f64 {",
+                "    let mut acc = 0.0_f64;",
+                "    for &v in fb.0.iter() { acc += v; }",
+                "    acc",
+                "}",
+                "",
+            ]
+        )
+    if gen.uses_fbuf_bytes:
+        preamble.extend(
+            [
+                "fn _meme_bytes_from_fbuf(fb: &_MemeFloatBuffer) -> _MemeBytes {",
+                "    let mut out = Vec::with_capacity(fb.0.len() * 8);",
+                "    for &v in fb.0.iter() { out.extend_from_slice(&v.to_le_bytes()); }",
+                "    _MemeBytes(std::rc::Rc::new(out))",
+                "}",
+                "fn _meme_fbuf_from_bytes(b: &_MemeBytes) -> Option<_MemeFloatBuffer> {",
+                "    if b.0.len() % 8 != 0 { return None; }",
+                "    let mut out = Vec::with_capacity(b.0.len() / 8);",
+                "    for chunk in b.0.chunks_exact(8) {",
+                "        let mut arr = [0u8; 8];",
+                "        arr.copy_from_slice(chunk);",
+                "        out.push(f64::from_le_bytes(arr));",
+                "    }",
+                "    Some(_MemeFloatBuffer(std::rc::Rc::new(out)))",
                 "}",
                 "",
             ]

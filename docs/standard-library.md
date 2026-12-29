@@ -425,3 +425,42 @@ print "ok", buf, b64
   writes atomically via temp file + `rename` and exits `1` on error.
 - The words `bytes`, `base64`, `encode`, `decode`, `offset`, `hex`, and `size`
   are contextual and remain valid variable names.
+
+---
+
+## 11. FloatBuffer Contiguous Numeric Buffers (Wave S3C-2)
+
+```meme
+define a: FloatBuffer as float buffer from list [1.5, -2.0, 3.25]
+define b: FloatBuffer as float buffer from list [2.0, 4.0, -1.0]
+define d: Float as dot product of a and b
+define raw: Bytes as bytes from float buffer a
+define rt: Optional<FloatBuffer> as float buffer from bytes raw
+
+assert length of float buffer a == 3
+assert (sum of float buffer a) == 2.75
+assert rt is not nothing
+assert (value of rt) == a
+print "ok", a, format d with 2 decimals
+```
+
+- **`FloatBuffer`** is a contiguous refcounted copy-on-write IEEE 754 `f64`
+  buffer valid in variables, parameters, returns, `Optional<FloatBuffer>`,
+  `List<FloatBuffer>`, `Map<K, FloatBuffer>`, and record fields. It cannot be a
+  `Map` key, `Set` element, `match` target, or JSON record field. `==`/`!=`
+  compare elementwise using IEEE 754 equality (`-0.0 == 0.0` is `true`,
+  `NaN == NaN` is `false`); ordering (`<`, `<=`, `>`, `>=`) is rejected
+  statically. Printing formats as `FloatBuffer(<len>)`.
+- **Construction & conversion:** `empty FloatBuffer`, `float buffer of size <n>`
+  (zero-filled, `0..33554432`), `float buffer from list <xs>` (`List<Float>`),
+  `list from float buffer <fb>` (`List<Float>`), `bytes from float buffer <fb>`
+  (little-endian IEEE 754 `f64`), `float buffer from bytes <b>`
+  (`Optional<FloatBuffer>`, returns `nothing` when `len % 8 != 0`).
+- **Access, mutation & reductions:** `length of float buffer <fb>` (or
+  `length of <fb>`), `fb[i]`, `set fb[i] to <v>` (CoW detach, strictly `Float`),
+  `fill float buffer <name> with <v>` (CoW detach, strictly `Float`),
+  `slice float buffer <fb> from <start> to <end>` (clamped to `[0, len]`),
+  `dot product of <a> and <b>` (deterministic left-to-right, exits `1` on length
+  mismatch), and `sum of float buffer <fb>`.
+- The words `buffer`, `dot`, `product`, `sum`, and `fill` are contextual and
+  remain valid variable names.

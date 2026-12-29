@@ -515,6 +515,8 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
             set el_t to element_type_of(tr.expr_type)
         else if tr.expr_type == "Bytes":
             set el_t to "Int"
+        else if tr.expr_type == "FloatBuffer":
+            set el_t to "Float"
         define j: String as "{\n" + p1 + "\"expr_type\": \"list_index\",\n" + p1 + "\"target\": " + tr.json + ",\n" + p1 + "\"index\": " + ir.json + "\n" + p0 + "}"
         return ok_expr(j, tr.canon + "[" + ir.canon + "]", 7, el_t)
 
@@ -921,6 +923,47 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
             if not tr.ok:
                 return tr
             return ok_expr("{\n" + p1 + "\"expr_type\": \"base64_decode\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("base64 decode " + tr.canon, 5, parent_prec), 5, "Optional<Bytes>")
+        if bv == "empty_fbuf":
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"empty_float_buffer\"\n" + p0 + "}", "empty FloatBuffer", 7, "FloatBuffer")
+        if bv == "fbuf_of_size" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"float_buffer_of_size\",\n" + p1 + "\"size\": " + tr.json + "\n" + p0 + "}", canon_wrap("float buffer of size " + tr.canon, 5, parent_prec), 5, "FloatBuffer")
+        if bv == "fbuf_from_list" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"float_buffer_from_list\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("float buffer from list " + tr.canon, 5, parent_prec), 5, "FloatBuffer")
+        if bv == "list_from_fbuf" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"list_from_float_buffer\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("list from float buffer " + tr.canon, 5, parent_prec), 5, "List<Float>")
+        if bv == "bytes_from_fbuf" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"bytes_from_float_buffer\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("bytes from float buffer " + tr.canon, 5, parent_prec), 5, "Bytes")
+        if bv == "fbuf_from_bytes" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"float_buffer_from_bytes\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("float buffer from bytes " + tr.canon, 5, parent_prec), 5, "Optional<FloatBuffer>")
+        if bv == "fbuf_dot" and length of node.children >= 2:
+            define lr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 4)
+            if not lr.ok:
+                return lr
+            define rr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 4)
+            if not rr.ok:
+                return rr
+            define j: String as "{\n" + p1 + "\"expr_type\": \"float_buffer_dot\",\n" + p1 + "\"left\": " + lr.json + ",\n" + p1 + "\"right\": " + rr.json + "\n" + p0 + "}"
+            return ok_expr(j, canon_wrap("dot product of " + lr.canon + " and " + rr.canon, 3, parent_prec), 3, "Float")
+        if bv == "fbuf_sum" and node.child is not nothing:
+            define tr: ExprLowerResult as lower_expr(value of node.child, sub_env, indent + 1, 6)
+            if not tr.ok:
+                return tr
+            return ok_expr("{\n" + p1 + "\"expr_type\": \"float_buffer_sum\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", canon_wrap("sum of float buffer " + tr.canon, 5, parent_prec), 5, "Float")
         if bv == "length" and node.child is not nothing:
             define ch: Node as value of node.child
             define tr: ExprLowerResult as lower_expr(ch, sub_env, indent + 1, 0)
@@ -930,6 +973,8 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
                 return ok_expr("{\n" + p1 + "\"expr_type\": \"string_length\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", "length of string " + tr.canon, 7, "Int")
             if tr.expr_type == "Bytes":
                 return ok_expr("{\n" + p1 + "\"expr_type\": \"bytes_length\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", "length of bytes " + canon_wrap(tr.canon, tr.prec, 6), 7, "Int")
+            if tr.expr_type == "FloatBuffer":
+                return ok_expr("{\n" + p1 + "\"expr_type\": \"float_buffer_length\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", "length of float buffer " + canon_wrap(tr.canon, tr.prec, 6), 7, "Int")
             if tr.expr_type starts with "Set<":
                 return ok_expr("{\n" + p1 + "\"expr_type\": \"set_length\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", "length of set " + canon_wrap(tr.canon, tr.prec, 6), 7, "Int")
             return ok_expr("{\n" + p1 + "\"expr_type\": \"list_length\",\n" + p1 + "\"target\": " + tr.json + "\n" + p0 + "}", "length of " + tr.canon, 7, "Int")
@@ -1026,7 +1071,7 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
                 return sr
             define j: String as "{\n" + p1 + "\"expr_type\": \"string_index_of\",\n" + p1 + "\"target\": " + sr.json + ",\n" + p1 + "\"substring\": " + subr.json + "\n" + p0 + "}"
             return ok_expr(j, canon_wrap("index of " + subr.canon + " in " + sr.canon, 5, parent_prec), 5, "Int")
-        if (bv == "slice" or bv == "bytes_slice") and length of node.children >= 3:
+        if (bv == "slice" or bv == "bytes_slice" or bv == "fbuf_slice") and length of node.children >= 3:
             define sr: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 0)
             if not sr.ok:
                 return sr
@@ -1036,6 +1081,9 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
             define br: ExprLowerResult as lower_expr(node.children[2], sub_env, indent + 1, 0)
             if not br.ok:
                 return br
+            if bv == "fbuf_slice" or sr.expr_type == "FloatBuffer":
+                define j: String as "{\n" + p1 + "\"expr_type\": \"float_buffer_slice\",\n" + p1 + "\"target\": " + sr.json + ",\n" + p1 + "\"start\": " + ar.json + ",\n" + p1 + "\"end\": " + br.json + "\n" + p0 + "}"
+                return ok_expr(j, canon_wrap("slice float buffer " + canon_wrap(sr.canon, sr.prec, 6) + " from " + canon_wrap(ar.canon, ar.prec, 4) + " to " + canon_wrap(br.canon, br.prec, 4), 5, parent_prec), 5, "FloatBuffer")
             if bv == "bytes_slice" or sr.expr_type == "Bytes":
                 define j: String as "{\n" + p1 + "\"expr_type\": \"bytes_slice\",\n" + p1 + "\"target\": " + sr.json + ",\n" + p1 + "\"start\": " + ar.json + ",\n" + p1 + "\"end\": " + br.json + "\n" + p0 + "}"
                 return ok_expr(j, canon_wrap("slice bytes " + canon_wrap(sr.canon, sr.prec, 6) + " from " + canon_wrap(ar.canon, ar.prec, 4) + " to " + canon_wrap(br.canon, br.prec, 4), 5, parent_prec), 5, "Bytes")
@@ -1624,6 +1672,16 @@ function lower_stmt(node: Node, env: LowerEnv, indent: Int, canon_level: Int) ->
             return err_stmt(pr.error, env.symbols)
         define j: String as "{\n" + p1 + "\"op\": \"write_file_bytes\",\n" + p1 + "\"data\": " + dr.json + ",\n" + p1 + "\"filepath\": " + pr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
         append pad + "write bytes " + dr.canon + " to file " + pr.canon to clines
+        return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
+
+    if sk == "fill_fbuf":
+        if node.child is nothing:
+            return err_stmt(refuse_lower(env.file_path, "fill_fbuf", node.line), env.symbols)
+        define vr: ExprLowerResult as lower_expr(value of node.child, env, indent + 1, 0)
+        if not vr.ok:
+            return err_stmt(vr.error, env.symbols)
+        define j: String as "{\n" + p1 + "\"op\": \"fill_float_buffer\",\n" + p1 + "\"target\": " + json_str(node.value) + ",\n" + p1 + "\"value\": " + vr.json + ",\n" + p1 + "\"source_line\": " + text of node.line + "\n" + p0 + "}"
+        append pad + "fill float buffer " + node.value + " with " + vr.canon to clines
         return StmtLowerResult(ok=true, error="", json=j, canon_lines=clines, symbols=env.symbols)
 
     if sk == "append-file":

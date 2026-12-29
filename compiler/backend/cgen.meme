@@ -69,6 +69,11 @@ record ProcessUsage:
     uses_read_file_bytes: Bool
     uses_read_file_bytes_chunk: Bool
     uses_write_file_bytes: Bool
+    uses_fbuf: Bool
+    uses_fbuf_from_list: Bool
+    uses_list_from_fbuf: Bool
+    uses_bytes_from_fbuf: Bool
+    uses_fbuf_from_bytes: Bool
 
 function collect_modules_step(mod_path: String, pre_root: Optional<Node>, col: ModuleCollector, depth: Int) -> ModuleCollector:
     if length of string col.error > 0:
@@ -199,6 +204,8 @@ function c_type(t: String) -> String:
         return "const char*"
     if t == "Bytes":
         return "meme_bytes"
+    if t == "FloatBuffer":
+        return "meme_float_buffer"
     if t == "Void":
         return "void"
     return c_ident(t)
@@ -214,6 +221,8 @@ function fmt_function_name(t: String) -> String:
         return "_meme_fmt_string"
     if t == "Bytes":
         return "_meme_fmt_bytes"
+    if t == "FloatBuffer":
+        return "_meme_fmt_float_buffer"
     if t starts with "List<" and t ends with ">":
         define inner: String as element_type_of(t)
         return "_meme_fmt_list_" + mangle_type(inner)
@@ -247,6 +256,8 @@ function c_copy_expr(val: String, t: String, records: List<RecordDef>) -> String
         return "_meme_opt_" + mangle_type(inner) + "_copy(" + val + ")"
     if t == "Bytes":
         return "_meme_bytes_copy(" + val + ")"
+    if t == "FloatBuffer":
+        return "_meme_fbuf_copy(" + val + ")"
     return val
 
 function get_indent(level: Int) -> String:
@@ -447,6 +458,8 @@ function emit_list_body(el_t: String, records: List<RecordDef>) -> List<String>:
         set elem_eq to "(strcmp(a.data[i] ? a.data[i] : \"\", b.data[i] ? b.data[i] : \"\") == 0)"
     else if el_t == "Bytes":
         set elem_eq to "_meme_bytes_eq(a.data[i], b.data[i])"
+    else if el_t == "FloatBuffer":
+        set elem_eq to "_meme_fbuf_eq(a.data[i], b.data[i])"
     else if has_record(records, el_t):
         set elem_eq to c_ident(el_t) + "_eq(a.data[i], b.data[i])"
     else if el_t starts with "List<" and el_t ends with ">":
@@ -686,6 +699,8 @@ function emit_set_body(el_t: String, records: List<RecordDef>) -> List<String>:
         set elem_eq to "(strcmp(a.data[i] ? a.data[i] : \"\", b.data[i] ? b.data[i] : \"\") == 0)"
     else if el_t == "Bytes":
         set elem_eq to "_meme_bytes_eq(a.data[i], b.data[i])"
+    else if el_t == "FloatBuffer":
+        set elem_eq to "_meme_fbuf_eq(a.data[i], b.data[i])"
     else if has_record(records, el_t):
         set elem_eq to c_ident(el_t) + "_eq(a.data[i], b.data[i])"
     else:
@@ -814,6 +829,8 @@ function emit_map_body(k_t: String, v_t: String, records: List<RecordDef>) -> Li
         set val_eq to "(strcmp(a.data[i].value ? a.data[i].value : \"\", b.data[i].value ? b.data[i].value : \"\") == 0)"
     else if v_t == "Bytes":
         set val_eq to "_meme_bytes_eq(a.data[i].value, b.data[i].value)"
+    else if v_t == "FloatBuffer":
+        set val_eq to "_meme_fbuf_eq(a.data[i].value, b.data[i].value)"
     else if has_record(records, v_t):
         set val_eq to c_ident(v_t) + "_eq(a.data[i].value, b.data[i].value)"
     else if v_t starts with "List<" and v_t ends with ">":
@@ -1002,6 +1019,8 @@ function emit_opt_body(inner: String, records: List<RecordDef>) -> List<String>:
             set val_eq to "(strcmp(a.value ? a.value : \"\", b.value ? b.value : \"\") == 0)"
         else if inner == "Bytes":
             set val_eq to "_meme_bytes_eq(a.value, b.value)"
+        else if inner == "FloatBuffer":
+            set val_eq to "_meme_fbuf_eq(a.value, b.value)"
         else if inner starts with "List<" and inner ends with ">":
             define sub_m: String as mangle_type(element_type_of(inner))
             set val_eq to "_meme_list_" + sub_m + "_eq(a.value, b.value)"
@@ -1078,6 +1097,8 @@ function emit_record_body(r: RecordDef, records: List<RecordDef>) -> List<String
                 append "(strcmp(a." + f_id + " ? a." + f_id + " : \"\", b." + f_id + " ? b." + f_id + " : \"\") == 0)" to conds
             else if ft == "Bytes":
                 append "_meme_bytes_eq(a." + f_id + ", b." + f_id + ")" to conds
+            else if ft == "FloatBuffer":
+                append "_meme_fbuf_eq(a." + f_id + ", b." + f_id + ")" to conds
             else if has_record(records, ft):
                 append c_ident(ft) + "_eq(a." + f_id + ", b." + f_id + ")" to conds
             else if ft starts with "List<" and ft ends with ">":
@@ -1733,6 +1754,8 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
             return ExprResult(code="_meme_char_at(" + tgt_res.code + ", " + idx_res.code + ")", inferred_type="String", error="", error_line=0)
         if tt == "Bytes":
             return ExprResult(code="_meme_bytes_get(" + tgt_res.code + ", " + idx_res.code + ")", inferred_type="Int", error="", error_line=0)
+        if tt == "FloatBuffer":
+            return ExprResult(code="_meme_fbuf_get(" + tgt_res.code + ", " + idx_res.code + ")", inferred_type="Float", error="", error_line=0)
         return ExprResult(code=tgt_res.code + ".data[" + idx_res.code + "]", inferred_type="unknown", error="", error_line=0)
 
     if ekind == "call":
@@ -1980,6 +2003,10 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
                 if op == "==":
                     return ExprResult(code="_meme_bytes_eq(" + l_res.code + ", " + r_res.code + ")", inferred_type="Bool", error="", error_line=0)
                 return ExprResult(code="(!_meme_bytes_eq(" + l_res.code + ", " + r_res.code + "))", inferred_type="Bool", error="", error_line=0)
+            if lt == "FloatBuffer" or rt == "FloatBuffer":
+                if op == "==":
+                    return ExprResult(code="_meme_fbuf_eq(" + l_res.code + ", " + r_res.code + ")", inferred_type="Bool", error="", error_line=0)
+                return ExprResult(code="(!_meme_fbuf_eq(" + l_res.code + ", " + r_res.code + "))", inferred_type="Bool", error="", error_line=0)
             if has_record(records, lt):
                 if op == "==":
                     return ExprResult(code=c_ident(lt) + "_eq(" + l_res.code + ", " + r_res.code + ")", inferred_type="Bool", error="", error_line=0)
@@ -2124,6 +2151,60 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
             if length of string s_res.error > 0:
                 return s_res
             return ExprResult(code="_meme_base64_decode(" + s_res.code + ")", inferred_type="Optional<Bytes>", error="", error_line=0)
+        if bname == "empty_fbuf":
+            return ExprResult(code="_meme_fbuf_new()", inferred_type="FloatBuffer", error="", error_line=0)
+        if bname == "fbuf_of_size":
+            if expr.child is nothing:
+                return ExprResult(code="_meme_fbuf_new()", inferred_type="FloatBuffer", error="", error_line=0)
+            define sz_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string sz_res.error > 0:
+                return sz_res
+            return ExprResult(code="_meme_fbuf_of_size(" + sz_res.code + ")", inferred_type="FloatBuffer", error="", error_line=0)
+        if bname == "fbuf_from_list":
+            if expr.child is nothing:
+                return ExprResult(code="_meme_fbuf_new()", inferred_type="FloatBuffer", error="", error_line=0)
+            define l_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string l_res.error > 0:
+                return l_res
+            return ExprResult(code="_meme_fbuf_from_list(" + l_res.code + ")", inferred_type="FloatBuffer", error="", error_line=0)
+        if bname == "list_from_fbuf":
+            if expr.child is nothing:
+                return ExprResult(code="_meme_list_Float_new()", inferred_type="List<Float>", error="", error_line=0)
+            define fb_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string fb_res.error > 0:
+                return fb_res
+            return ExprResult(code="_meme_list_from_fbuf(" + fb_res.code + ")", inferred_type="List<Float>", error="", error_line=0)
+        if bname == "bytes_from_fbuf":
+            if expr.child is nothing:
+                return ExprResult(code="_meme_bytes_new()", inferred_type="Bytes", error="", error_line=0)
+            define fb_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string fb_res.error > 0:
+                return fb_res
+            return ExprResult(code="_meme_bytes_from_fbuf(" + fb_res.code + ")", inferred_type="Bytes", error="", error_line=0)
+        if bname == "fbuf_from_bytes":
+            if expr.child is nothing:
+                return ExprResult(code="(meme_opt_FloatBuffer){0}", inferred_type="Optional<FloatBuffer>", error="", error_line=0)
+            define b_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string b_res.error > 0:
+                return b_res
+            return ExprResult(code="_meme_fbuf_from_bytes(" + b_res.code + ")", inferred_type="Optional<FloatBuffer>", error="", error_line=0)
+        if bname == "fbuf_dot":
+            if length of expr.children < 2:
+                return ExprResult(code="0.0", inferred_type="Float", error="", error_line=0)
+            define lr: ExprResult as transpile_expr(expr.children[0], symbols, records, functions)
+            if length of string lr.error > 0:
+                return lr
+            define rr: ExprResult as transpile_expr(expr.children[1], symbols, records, functions)
+            if length of string rr.error > 0:
+                return rr
+            return ExprResult(code="_meme_fbuf_dot(" + lr.code + ", " + rr.code + ")", inferred_type="Float", error="", error_line=0)
+        if bname == "fbuf_sum":
+            if expr.child is nothing:
+                return ExprResult(code="0.0", inferred_type="Float", error="", error_line=0)
+            define fb_res: ExprResult as transpile_expr(value of expr.child, symbols, records, functions)
+            if length of string fb_res.error > 0:
+                return fb_res
+            return ExprResult(code="_meme_fbuf_sum(" + fb_res.code + ")", inferred_type="Float", error="", error_line=0)
         if bname == "char_at":
             if length of expr.children < 2:
                 return ExprResult(code="\"\"", inferred_type="String", error="", error_line=0)
@@ -2134,8 +2215,10 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
             if length of string s_res.error > 0:
                 return s_res
             return ExprResult(code="_meme_char_at(" + s_res.code + ", " + i_res.code + ")", inferred_type="String", error="", error_line=0)
-        if bname == "slice" or bname == "bytes_slice":
+        if bname == "slice" or bname == "bytes_slice" or bname == "fbuf_slice":
             if length of expr.children < 3:
+                if bname == "fbuf_slice":
+                    return ExprResult(code="_meme_fbuf_new()", inferred_type="FloatBuffer", error="", error_line=0)
                 if bname == "bytes_slice":
                     return ExprResult(code="_meme_bytes_new()", inferred_type="Bytes", error="", error_line=0)
                 return ExprResult(code="\"\"", inferred_type="String", error="", error_line=0)
@@ -2148,6 +2231,8 @@ function transpile_expr(expr: Node, symbols: List<VarSymbol>, records: List<Reco
             define t_res: ExprResult as transpile_expr(expr.children[2], symbols, records, functions)
             if length of string t_res.error > 0:
                 return t_res
+            if bname == "fbuf_slice" or s_res.inferred_type == "FloatBuffer":
+                return ExprResult(code="_meme_fbuf_slice(" + s_res.code + ", " + f_res.code + ", " + t_res.code + ")", inferred_type="FloatBuffer", error="", error_line=0)
             if bname == "bytes_slice" or s_res.inferred_type == "Bytes":
                 return ExprResult(code="_meme_bytes_slice(" + s_res.code + ", " + f_res.code + ", " + t_res.code + ")", inferred_type="Bytes", error="", error_line=0)
             return ExprResult(code="_meme_str_slice(" + s_res.code + ", " + f_res.code + ", " + t_res.code + ")", inferred_type="String", error="", error_line=0)
@@ -2739,6 +2824,8 @@ function transpile_stmt(stmt: Node, symbols: List<VarSymbol>, records: List<Reco
                 append pad + "_meme_list_" + m_el + "_set(&" + c_ident(base_name) + ", " + idx_trans_res.code + ", " + val_code + ");" to out_lines
             else if base_t == "Bytes":
                 append pad + "_meme_bytes_set(&" + c_ident(base_name) + ", " + idx_trans_res.code + ", " + val_code + ");" to out_lines
+            else if base_t == "FloatBuffer":
+                append pad + "_meme_fbuf_set(&" + c_ident(base_name) + ", " + idx_trans_res.code + ", " + val_code + ");" to out_lines
             else if base_t starts with "Map<":
                 define vt: String as map_val_type_of(base_t)
                 define m_k: String as mangle_type(map_key_type_of(base_t))
@@ -3136,6 +3223,15 @@ function transpile_stmt(stmt: Node, symbols: List<VarSymbol>, records: List<Reco
         append pad + "_meme_write_file_bytes(" + p_res.code + ", " + d_res.code + ");" to out_lines
         return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error="", error_line=0)
 
+    if skind == "fill_fbuf":
+        if stmt.child is nothing:
+            return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error="missing value in fill_fbuf", error_line=stmt.line)
+        define v_res: ExprResult as transpile_expr(value of stmt.child, symbols, records, functions)
+        if length of string v_res.error > 0:
+            return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error=v_res.error, error_line=v_res.error_line)
+        append pad + "_meme_fbuf_fill(&" + c_ident(stmt.value) + ", " + v_res.code + ");" to out_lines
+        return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error="", error_line=0)
+
     if skind == "write":
         if stmt.child is nothing or length of stmt.children == 0:
             return StmtResult(lines=out_lines, new_symbols=out_syms, new_records=out_recs, new_functions=out_fns, used_modules=out_mods, error="missing args in write", error_line=stmt.line)
@@ -3357,6 +3453,10 @@ function collect_types_from_expr_typed(expr: Node, symbols: List<VarSymbol>, rec
             set out to add_type_recursive(out, "Optional<Bytes>")
         else if bname == "bytes_from_list":
             set out to add_type_recursive(out, "List<Int>")
+        else if bname == "fbuf_from_list" or bname == "list_from_fbuf":
+            set out to add_type_recursive(out, "List<Float>")
+        else if bname == "fbuf_from_bytes":
+            set out to add_type_recursive(out, "Optional<FloatBuffer>")
         else if bname == "terminal_size":
             set out to add_type_recursive(out, "TerminalSize")
             set out to add_type_recursive(out, "Optional<TerminalSize>")
@@ -3537,6 +3637,11 @@ function collect_all_from_stmt(stmt: Node, symbols: List<VarSymbol>, records: Li
             set out_types to collect_types_from_expr_typed(stmt.children[0], symbols, records, functions, out_types)
         return TypeCollectResult(types=out_types, symbols=out_syms, json_recs=out_j)
 
+    if skind == "fill_fbuf":
+        if stmt.child is not nothing:
+            set out_types to collect_types_from_expr_typed(value of stmt.child, symbols, records, functions, out_types)
+        return TypeCollectResult(types=out_types, symbols=out_syms, json_recs=out_j)
+
     if skind == "write":
         if stmt.value != "file" and stmt.child is not nothing:
             define e_inf: InferResult as infer_expr(value of stmt.child, symbols, records, functions)
@@ -3701,6 +3806,11 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
     define u_rfb: Bool as u.uses_read_file_bytes
     define u_rfbc: Bool as u.uses_read_file_bytes_chunk
     define u_wfb: Bool as u.uses_write_file_bytes
+    define u_fbuf: Bool as u.uses_fbuf
+    define u_fbl: Bool as u.uses_fbuf_from_list
+    define u_lfb: Bool as u.uses_list_from_fbuf
+    define u_bfb: Bool as u.uses_bytes_from_fbuf
+    define u_fbby: Bool as u.uses_fbuf_from_bytes
     define nkind: String as node.kind
     if nkind == "type":
         if not has_pr and type_mentions_name(node.value, "ProcessResult"):
@@ -3709,6 +3819,8 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
             set has_ts to true
         if not u_bytes and type_mentions_name(node.value, "Bytes"):
             set u_bytes to true
+        if not u_fbuf and type_mentions_name(node.value, "FloatBuffer"):
+            set u_fbuf to true
     else if nkind == "signature":
         if node.value starts with "-> ":
             define sig_len: Int as length of string node.value
@@ -3720,8 +3832,10 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
                     set has_ts to true
                 if not u_bytes and type_mentions_name(sig_ret, "Bytes"):
                     set u_bytes to true
+                if not u_fbuf and type_mentions_name(sig_ret, "FloatBuffer"):
+                    set u_fbuf to true
     else if nkind == "define":
-        if not has_pr or not has_ts or not u_bytes:
+        if not has_pr or not has_ts or not u_bytes or not u_fbuf:
             define cpos: Int as index of ": " in node.value
             if cpos != -1:
                 define ann_t: String as slice node.value from cpos + 2 to length of string node.value
@@ -3731,6 +3845,8 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
                     set has_ts to true
                 if not u_bytes and type_mentions_name(ann_t, "Bytes"):
                     set u_bytes to true
+                if not u_fbuf and type_mentions_name(ann_t, "FloatBuffer"):
+                    set u_fbuf to true
     else if nkind == "record_init":
         if node.value == "ProcessResult":
             set has_pr to true
@@ -3741,6 +3857,10 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
             set has_pr to true
         if not has_ts and type_mentions_name(node.value, "TerminalSize"):
             set has_ts to true
+        if not u_bytes and type_mentions_name(node.value, "Bytes"):
+            set u_bytes to true
+        if not u_fbuf and type_mentions_name(node.value, "FloatBuffer"):
+            set u_fbuf to true
     else if nkind == "builtin":
         if node.value == "run_command":
             set has_pr to true
@@ -3780,6 +3900,22 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
         else if node.value == "base64_decode":
             set u_bytes to true
             set u_b64d to true
+        else if node.value == "empty_fbuf" or node.value == "fbuf_of_size" or node.value == "fbuf_slice" or node.value == "fbuf_dot" or node.value == "fbuf_sum":
+            set u_fbuf to true
+        else if node.value == "fbuf_from_list":
+            set u_fbuf to true
+            set u_fbl to true
+        else if node.value == "list_from_fbuf":
+            set u_fbuf to true
+            set u_lfb to true
+        else if node.value == "bytes_from_fbuf":
+            set u_fbuf to true
+            set u_bytes to true
+            set u_bfb to true
+        else if node.value == "fbuf_from_bytes":
+            set u_fbuf to true
+            set u_bytes to true
+            set u_fbby to true
         else if node.value == "int_of":
             set u_math to true
         else if node.value == "read_line_opt":
@@ -3793,6 +3929,8 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
     else if nkind == "write_bytes":
         set u_bytes to true
         set u_wfb to true
+    else if nkind == "fill_fbuf":
+        set u_fbuf to true
     else if nkind == "change_dir":
         set u_chg to true
     else if nkind == "set_env_var":
@@ -3803,7 +3941,7 @@ function scan_node_process_usage(node: Node, u: ProcessUsage) -> ProcessUsage:
         set u_slp to true
     else if nkind == "call" and is_math_builtin_name(node.value):
         set u_math to true
-    define cur: ProcessUsage as ProcessUsage(has_process_result=has_pr, uses_run_cmd=u_cmd, uses_run_inter=u_inter, uses_cur_dir=u_cur, uses_chg_dir=u_chg, uses_set_env=u_env, uses_rl_opt=u_rl, uses_input=u_inp, has_terminal_size=has_ts, uses_raw_mode=u_raw, uses_terminal_size=u_ts, uses_read_key=u_rk, uses_sleep_ms=u_slp, uses_math_helpers=u_math, uses_csprng_helpers=u_csprng, uses_bytes=u_bytes, uses_base64=u_b64, uses_sha256_file=u_sha_f, uses_bytes_from_list=u_bfl, uses_string_from_bytes=u_sfb, uses_base64_decode=u_b64d, uses_read_file_bytes=u_rfb, uses_read_file_bytes_chunk=u_rfbc, uses_write_file_bytes=u_wfb)
+    define cur: ProcessUsage as ProcessUsage(has_process_result=has_pr, uses_run_cmd=u_cmd, uses_run_inter=u_inter, uses_cur_dir=u_cur, uses_chg_dir=u_chg, uses_set_env=u_env, uses_rl_opt=u_rl, uses_input=u_inp, has_terminal_size=has_ts, uses_raw_mode=u_raw, uses_terminal_size=u_ts, uses_read_key=u_rk, uses_sleep_ms=u_slp, uses_math_helpers=u_math, uses_csprng_helpers=u_csprng, uses_bytes=u_bytes, uses_base64=u_b64, uses_sha256_file=u_sha_f, uses_bytes_from_list=u_bfl, uses_string_from_bytes=u_sfb, uses_base64_decode=u_b64d, uses_read_file_bytes=u_rfb, uses_read_file_bytes_chunk=u_rfbc, uses_write_file_bytes=u_wfb, uses_fbuf=u_fbuf, uses_fbuf_from_list=u_fbl, uses_list_from_fbuf=u_lfb, uses_bytes_from_fbuf=u_bfb, uses_fbuf_from_bytes=u_fbby)
     if node.child is not nothing:
         set cur to scan_node_process_usage(value of node.child, cur)
     for each ch in node.children:
@@ -3861,7 +3999,7 @@ function transpile_file_to_result(path: String) -> TranspileResult:
 
     define parsed_roots: List<Node> as full_col.roots
 
-    define p_usage: ProcessUsage as ProcessUsage(has_process_result=false, uses_run_cmd=false, uses_run_inter=false, uses_cur_dir=false, uses_chg_dir=false, uses_set_env=false, uses_rl_opt=false, uses_input=false, has_terminal_size=false, uses_raw_mode=false, uses_terminal_size=false, uses_read_key=false, uses_sleep_ms=false, uses_math_helpers=false, uses_csprng_helpers=false, uses_bytes=false, uses_base64=false, uses_sha256_file=false, uses_bytes_from_list=false, uses_string_from_bytes=false, uses_base64_decode=false, uses_read_file_bytes=false, uses_read_file_bytes_chunk=false, uses_write_file_bytes=false)
+    define p_usage: ProcessUsage as ProcessUsage(has_process_result=false, uses_run_cmd=false, uses_run_inter=false, uses_cur_dir=false, uses_chg_dir=false, uses_set_env=false, uses_rl_opt=false, uses_input=false, has_terminal_size=false, uses_raw_mode=false, uses_terminal_size=false, uses_read_key=false, uses_sleep_ms=false, uses_math_helpers=false, uses_csprng_helpers=false, uses_bytes=false, uses_base64=false, uses_sha256_file=false, uses_bytes_from_list=false, uses_string_from_bytes=false, uses_base64_decode=false, uses_read_file_bytes=false, uses_read_file_bytes_chunk=false, uses_write_file_bytes=false, uses_fbuf=false, uses_fbuf_from_list=false, uses_list_from_fbuf=false, uses_bytes_from_fbuf=false, uses_fbuf_from_bytes=false)
     for each m_root in parsed_roots:
         set p_usage to scan_node_process_usage(m_root, p_usage)
     if p_usage.has_process_result or p_usage.has_terminal_size:
@@ -3950,6 +4088,9 @@ function transpile_file_to_result(path: String) -> TranspileResult:
         append l to out_lines
     if p_usage.uses_bytes:
         for each l in get_c_bytes_core_helpers(p_usage.uses_base64):
+            append l to out_lines
+    if p_usage.uses_fbuf:
+        for each l in get_c_fbuf_core_helpers():
             append l to out_lines
 
     # Forward declare all records
@@ -4105,6 +4246,9 @@ function transpile_file_to_result(path: String) -> TranspileResult:
             append l to out_lines
 
     for each l in get_c_bytes_late_helpers(p_usage.uses_sha256_file, p_usage.uses_bytes_from_list, p_usage.uses_string_from_bytes, p_usage.uses_base64_decode, p_usage.uses_read_file_bytes, p_usage.uses_read_file_bytes_chunk, p_usage.uses_write_file_bytes):
+        append l to out_lines
+
+    for each l in get_c_fbuf_late_helpers(p_usage.uses_fbuf_from_list, p_usage.uses_list_from_fbuf, p_usage.uses_bytes_from_fbuf, p_usage.uses_fbuf_from_bytes):
         append l to out_lines
 
     # Function prototypes

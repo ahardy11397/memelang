@@ -1,0 +1,87 @@
+# First-class FloatBuffer contiguous IEEE 754 f64 buffer (Wave S3C-2)
+
+record Weights:
+    data: FloatBuffer
+
+define e: FloatBuffer as empty FloatBuffer
+assert length of float buffer e == 0
+assert length of bytes (bytes from float buffer e) == 0
+define e_rt: Optional<FloatBuffer> as float buffer from bytes (empty Bytes)
+assert e_rt is not nothing
+assert length of float buffer (value of e_rt) == 0
+print "empty:", e
+
+define z: FloatBuffer as float buffer of size 3
+assert length of float buffer z == 3
+assert z[0] == 0.0 and z[2] == 0.0
+print "zeros:", z
+
+define a: FloatBuffer as float buffer from list [1.5, -2.0, 3.25]
+define b: FloatBuffer as float buffer from list [2.0, 4.0, -1.0]
+assert length of a == 3
+assert a[0] == 1.5 and a[1] == -2.0 and a[2] == 3.25
+print "a:", a
+
+# Copy-on-write isolation for set and fill
+define c: FloatBuffer as a
+set c[1] to 9.5
+assert a[1] == -2.0 and c[1] == 9.5
+assert a != c
+fill float buffer c with 0.5
+assert a[0] == 1.5
+assert c[0] == 0.5 and c[1] == 0.5 and c[2] == 0.5
+assert (sum of float buffer c) == 1.5
+
+# Deterministic dot product and sum
+define d: Float as dot product of a and b
+print "dot:", format d with 4 decimals
+print "sum:", format (sum of float buffer a) with 4 decimals
+
+# Slicing with clamping and empty range
+define sl: FloatBuffer as slice float buffer a from 1 to 99
+assert length of float buffer sl == 2
+assert sl[0] == -2.0 and sl[1] == 3.25
+define sl2: FloatBuffer as slice a from 2 to 1
+assert length of float buffer sl2 == 0
+
+# Convert back to List<Float>
+define xs: List<Float> as list from float buffer a
+assert length of xs == 3
+assert xs[0] == 1.5 and xs[2] == 3.25
+
+# IEEE 754 little-endian Bytes and binary file roundtrip
+define specials: FloatBuffer as float buffer from list [-0.0, 0.5, 3.141592653589793, 1024.25]
+define raw: Bytes as bytes from float buffer specials
+assert length of bytes raw == 32
+assert hex of bytes (slice bytes raw from 0 to 8) == "0000000000000080"
+assert hex of bytes (slice bytes raw from 8 to 16) == "000000000000e03f"
+print "le_half:", hex of bytes (slice bytes raw from 8 to 16)
+
+define wpath: String as "_s3c2_weights.bin"
+write bytes raw to file wpath
+define loaded_b: Optional<Bytes> as read bytes from file wpath
+assert loaded_b is not nothing
+define loaded_fb: Optional<FloatBuffer> as float buffer from bytes (value of loaded_b)
+assert loaded_fb is not nothing
+assert (value of loaded_fb) == specials
+assert (float buffer from bytes (bytes from list [1, 2, 3])) is nothing
+delete file wpath
+
+# Equality inside record, list, and optional
+define w1: Weights as Weights(data=a)
+define w2: Weights as Weights(data=float buffer from list [1.5, -2.0, 3.25])
+assert w1 == w2
+define wlist: List<FloatBuffer> as [a, b]
+assert wlist[0] == a
+define wopt: Optional<FloatBuffer> as optional a
+assert wopt is not nothing
+assert (value of wopt) == a
+
+# Contextual words remain valid variable identifiers
+define buffer: Int as 1
+define dot: Int as 2
+define product: Int as 3
+define sum: Int as 4
+define fill: Int as 5
+print "shadow:", buffer + dot + product + sum + fill
+print "fbuf_ok"

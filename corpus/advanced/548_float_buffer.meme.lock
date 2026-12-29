@@ -1,0 +1,3037 @@
+{
+  "lockfile_version": 1,
+  "entries": {
+    "corpus/advanced/548_float_buffer.meme": {
+      "source_sha256": "6b67496dcbd1d4e1d5c50fe5b7732e65da04a393a6d555be08b79214cc64ee41",
+      "provider": "heuristic",
+      "resolutions": {},
+      "pending_ambiguities": [],
+      "draft_items": [
+        {
+          "op": "record_def",
+          "name": "Weights",
+          "fields": [
+            {
+              "name": "data",
+              "field_type": "FloatBuffer"
+            }
+          ],
+          "source_line": 3
+        },
+        {
+          "op": "var_decl",
+          "name": "e",
+          "var_type": "FloatBuffer",
+          "value": {
+            "expr_type": "empty_float_buffer"
+          },
+          "source_line": 6
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "float_buffer_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "e"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 7,
+          "source_text": "length of float buffer e == 0"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_length",
+              "target": {
+                "expr_type": "bytes_from_float_buffer",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "e"
+                }
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 8,
+          "source_text": "length of bytes (bytes from float buffer e) == 0"
+        },
+        {
+          "op": "var_decl",
+          "name": "e_rt",
+          "var_type": "Optional<FloatBuffer>",
+          "value": {
+            "expr_type": "float_buffer_from_bytes",
+            "target": {
+              "expr_type": "empty_bytes"
+            }
+          },
+          "source_line": 9
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "e_rt"
+            },
+            "negated": true
+          },
+          "source_line": 10,
+          "source_text": "e_rt is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "float_buffer_length",
+              "target": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "e_rt"
+                }
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 11,
+          "source_text": "length of float buffer (value of e_rt) == 0"
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "empty:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "e"
+            }
+          ],
+          "source_line": 12
+        },
+        {
+          "op": "var_decl",
+          "name": "z",
+          "var_type": "FloatBuffer",
+          "value": {
+            "expr_type": "float_buffer_of_size",
+            "size": {
+              "expr_type": "literal",
+              "value": 3,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 14
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "float_buffer_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "z"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 3,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 15,
+          "source_text": "length of float buffer z == 3"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "and",
+            "left": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "z"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0.0,
+                "data_type": "Float"
+              }
+            },
+            "right": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "z"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 2,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0.0,
+                "data_type": "Float"
+              }
+            }
+          },
+          "source_line": 16,
+          "source_text": "z[0] == 0.0 and z[2] == 0.0"
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "zeros:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "z"
+            }
+          ],
+          "source_line": 17
+        },
+        {
+          "op": "var_decl",
+          "name": "a",
+          "var_type": "FloatBuffer",
+          "value": {
+            "expr_type": "float_buffer_from_list",
+            "target": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": 1.5,
+                  "data_type": "Float"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": -2.0,
+                  "data_type": "Float"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 3.25,
+                  "data_type": "Float"
+                }
+              ],
+              "element_type": "Float"
+            }
+          },
+          "source_line": 19
+        },
+        {
+          "op": "var_decl",
+          "name": "b",
+          "var_type": "FloatBuffer",
+          "value": {
+            "expr_type": "float_buffer_from_list",
+            "target": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": 2.0,
+                  "data_type": "Float"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 4.0,
+                  "data_type": "Float"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": -1.0,
+                  "data_type": "Float"
+                }
+              ],
+              "element_type": "Float"
+            }
+          },
+          "source_line": 20
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "float_buffer_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "a"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 3,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 21,
+          "source_text": "length of a == 3"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "and",
+            "left": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "a"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 1.5,
+                  "data_type": "Float"
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "a"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 1,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": -2.0,
+                  "data_type": "Float"
+                }
+              }
+            },
+            "right": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "a"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 2,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 3.25,
+                "data_type": "Float"
+              }
+            }
+          },
+          "source_line": 22,
+          "source_text": "a[0] == 1.5 and a[1] == -2.0 and a[2] == 3.25"
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "a:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "var_ref",
+              "name": "a"
+            }
+          ],
+          "source_line": 23
+        },
+        {
+          "op": "var_decl",
+          "name": "c",
+          "var_type": "FloatBuffer",
+          "value": {
+            "expr_type": "var_ref",
+            "name": "a"
+          },
+          "source_line": 26
+        },
+        {
+          "op": "list_set_index",
+          "target": "c",
+          "index": {
+            "expr_type": "literal",
+            "value": 1,
+            "data_type": "Int"
+          },
+          "nested_index": null,
+          "value": {
+            "expr_type": "literal",
+            "value": 9.5,
+            "data_type": "Float"
+          },
+          "source_line": 27
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "and",
+            "left": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "a"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 1,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": -2.0,
+                "data_type": "Float"
+              }
+            },
+            "right": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "c"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 1,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 9.5,
+                "data_type": "Float"
+              }
+            }
+          },
+          "source_line": 28,
+          "source_text": "a[1] == -2.0 and c[1] == 9.5"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "!=",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "a"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "c"
+            }
+          },
+          "source_line": 29,
+          "source_text": "a != c"
+        },
+        {
+          "op": "fill_float_buffer",
+          "target": "c",
+          "value": {
+            "expr_type": "literal",
+            "value": 0.5,
+            "data_type": "Float"
+          },
+          "source_line": 30
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "list_index",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "a"
+              },
+              "index": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 1.5,
+              "data_type": "Float"
+            }
+          },
+          "source_line": 31,
+          "source_text": "a[0] == 1.5"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "and",
+            "left": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "c"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 0.5,
+                  "data_type": "Float"
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "c"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 1,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 0.5,
+                  "data_type": "Float"
+                }
+              }
+            },
+            "right": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "c"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 2,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0.5,
+                "data_type": "Float"
+              }
+            }
+          },
+          "source_line": 32,
+          "source_text": "c[0] == 0.5 and c[1] == 0.5 and c[2] == 0.5"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "float_buffer_sum",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "c"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 1.5,
+              "data_type": "Float"
+            }
+          },
+          "source_line": 33,
+          "source_text": "(sum of float buffer c) == 1.5"
+        },
+        {
+          "op": "var_decl",
+          "name": "d",
+          "var_type": "Float",
+          "value": {
+            "expr_type": "float_buffer_dot",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "a"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "b"
+            }
+          },
+          "source_line": 36
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "dot:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "d"
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 4,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 37
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "sum:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "format_float",
+              "target": {
+                "expr_type": "float_buffer_sum",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "a"
+                }
+              },
+              "decimals": {
+                "expr_type": "literal",
+                "value": 4,
+                "data_type": "Int"
+              }
+            }
+          ],
+          "source_line": 38
+        },
+        {
+          "op": "var_decl",
+          "name": "sl",
+          "var_type": "FloatBuffer",
+          "value": {
+            "expr_type": "float_buffer_slice",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "a"
+            },
+            "start": {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            },
+            "end": {
+              "expr_type": "literal",
+              "value": 99,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 41
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "float_buffer_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "sl"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 2,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 42,
+          "source_text": "length of float buffer sl == 2"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "and",
+            "left": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "sl"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": -2.0,
+                "data_type": "Float"
+              }
+            },
+            "right": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "sl"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 1,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 3.25,
+                "data_type": "Float"
+              }
+            }
+          },
+          "source_line": 43,
+          "source_text": "sl[0] == -2.0 and sl[1] == 3.25"
+        },
+        {
+          "op": "var_decl",
+          "name": "sl2",
+          "var_type": "FloatBuffer",
+          "value": {
+            "expr_type": "float_buffer_slice",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "a"
+            },
+            "start": {
+              "expr_type": "literal",
+              "value": 2,
+              "data_type": "Int"
+            },
+            "end": {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 44
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "float_buffer_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "sl2"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 0,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 45,
+          "source_text": "length of float buffer sl2 == 0"
+        },
+        {
+          "op": "var_decl",
+          "name": "xs",
+          "var_type": "List<Float>",
+          "value": {
+            "expr_type": "list_from_float_buffer",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "a"
+            }
+          },
+          "source_line": 48
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "list_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "xs"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 3,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 49,
+          "source_text": "length of xs == 3"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "and",
+            "left": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "xs"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 1.5,
+                "data_type": "Float"
+              }
+            },
+            "right": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "xs"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 2,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 3.25,
+                "data_type": "Float"
+              }
+            }
+          },
+          "source_line": 50,
+          "source_text": "xs[0] == 1.5 and xs[2] == 3.25"
+        },
+        {
+          "op": "var_decl",
+          "name": "specials",
+          "var_type": "FloatBuffer",
+          "value": {
+            "expr_type": "float_buffer_from_list",
+            "target": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "literal",
+                  "value": -0.0,
+                  "data_type": "Float"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 0.5,
+                  "data_type": "Float"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 3.141592653589793,
+                  "data_type": "Float"
+                },
+                {
+                  "expr_type": "literal",
+                  "value": 1024.25,
+                  "data_type": "Float"
+                }
+              ],
+              "element_type": "Float"
+            }
+          },
+          "source_line": 53
+        },
+        {
+          "op": "var_decl",
+          "name": "raw",
+          "var_type": "Bytes",
+          "value": {
+            "expr_type": "bytes_from_float_buffer",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "specials"
+            }
+          },
+          "source_line": 54
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_length",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "raw"
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": 32,
+              "data_type": "Int"
+            }
+          },
+          "source_line": 55,
+          "source_text": "length of bytes raw == 32"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_to_hex",
+              "target": {
+                "expr_type": "bytes_slice",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "raw"
+                },
+                "start": {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                },
+                "end": {
+                  "expr_type": "literal",
+                  "value": 8,
+                  "data_type": "Int"
+                }
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "0000000000000080",
+              "data_type": "String"
+            }
+          },
+          "source_line": 56,
+          "source_text": "hex of bytes (slice bytes raw from 0 to 8) == \"0000000000000080\""
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "bytes_to_hex",
+              "target": {
+                "expr_type": "bytes_slice",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "raw"
+                },
+                "start": {
+                  "expr_type": "literal",
+                  "value": 8,
+                  "data_type": "Int"
+                },
+                "end": {
+                  "expr_type": "literal",
+                  "value": 16,
+                  "data_type": "Int"
+                }
+              }
+            },
+            "right": {
+              "expr_type": "literal",
+              "value": "000000000000e03f",
+              "data_type": "String"
+            }
+          },
+          "source_line": 57,
+          "source_text": "hex of bytes (slice bytes raw from 8 to 16) == \"000000000000e03f\""
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "le_half:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "bytes_to_hex",
+              "target": {
+                "expr_type": "bytes_slice",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "raw"
+                },
+                "start": {
+                  "expr_type": "literal",
+                  "value": 8,
+                  "data_type": "Int"
+                },
+                "end": {
+                  "expr_type": "literal",
+                  "value": 16,
+                  "data_type": "Int"
+                }
+              }
+            }
+          ],
+          "source_line": 58
+        },
+        {
+          "op": "var_decl",
+          "name": "wpath",
+          "var_type": "String",
+          "value": {
+            "expr_type": "literal",
+            "value": "_s3c2_weights.bin",
+            "data_type": "String"
+          },
+          "source_line": 60
+        },
+        {
+          "op": "write_file_bytes",
+          "data": {
+            "expr_type": "var_ref",
+            "name": "raw"
+          },
+          "filepath": {
+            "expr_type": "var_ref",
+            "name": "wpath"
+          },
+          "source_line": 61
+        },
+        {
+          "op": "var_decl",
+          "name": "loaded_b",
+          "var_type": "Optional<Bytes>",
+          "value": {
+            "expr_type": "read_file_bytes",
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "wpath"
+            }
+          },
+          "source_line": 62
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "loaded_b"
+            },
+            "negated": true
+          },
+          "source_line": 63,
+          "source_text": "loaded_b is not nothing"
+        },
+        {
+          "op": "var_decl",
+          "name": "loaded_fb",
+          "var_type": "Optional<FloatBuffer>",
+          "value": {
+            "expr_type": "float_buffer_from_bytes",
+            "target": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "loaded_b"
+              }
+            }
+          },
+          "source_line": 64
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "loaded_fb"
+            },
+            "negated": true
+          },
+          "source_line": 65,
+          "source_text": "loaded_fb is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "loaded_fb"
+              }
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "specials"
+            }
+          },
+          "source_line": 66,
+          "source_text": "(value of loaded_fb) == specials"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "float_buffer_from_bytes",
+              "target": {
+                "expr_type": "bytes_from_list",
+                "target": {
+                  "expr_type": "list_literal",
+                  "elements": [
+                    {
+                      "expr_type": "literal",
+                      "value": 1,
+                      "data_type": "Int"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 2,
+                      "data_type": "Int"
+                    },
+                    {
+                      "expr_type": "literal",
+                      "value": 3,
+                      "data_type": "Int"
+                    }
+                  ],
+                  "element_type": "Int"
+                }
+              }
+            },
+            "negated": false
+          },
+          "source_line": 67,
+          "source_text": "(float buffer from bytes (bytes from list [1, 2, 3])) is nothing"
+        },
+        {
+          "op": "delete_file",
+          "path": {
+            "expr_type": "var_ref",
+            "name": "wpath"
+          },
+          "source_line": 68
+        },
+        {
+          "op": "var_decl",
+          "name": "w1",
+          "var_type": "Weights",
+          "value": {
+            "expr_type": "record_literal",
+            "record_name": "Weights",
+            "fields": [
+              {
+                "name": "data",
+                "value": {
+                  "expr_type": "var_ref",
+                  "name": "a"
+                }
+              }
+            ]
+          },
+          "source_line": 71
+        },
+        {
+          "op": "var_decl",
+          "name": "w2",
+          "var_type": "Weights",
+          "value": {
+            "expr_type": "record_literal",
+            "record_name": "Weights",
+            "fields": [
+              {
+                "name": "data",
+                "value": {
+                  "expr_type": "float_buffer_from_list",
+                  "target": {
+                    "expr_type": "list_literal",
+                    "elements": [
+                      {
+                        "expr_type": "literal",
+                        "value": 1.5,
+                        "data_type": "Float"
+                      },
+                      {
+                        "expr_type": "literal",
+                        "value": -2.0,
+                        "data_type": "Float"
+                      },
+                      {
+                        "expr_type": "literal",
+                        "value": 3.25,
+                        "data_type": "Float"
+                      }
+                    ],
+                    "element_type": "Float"
+                  }
+                }
+              }
+            ]
+          },
+          "source_line": 72
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "var_ref",
+              "name": "w1"
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "w2"
+            }
+          },
+          "source_line": 73,
+          "source_text": "w1 == w2"
+        },
+        {
+          "op": "var_decl",
+          "name": "wlist",
+          "var_type": "List<FloatBuffer>",
+          "value": {
+            "expr_type": "list_literal",
+            "elements": [
+              {
+                "expr_type": "var_ref",
+                "name": "a"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "b"
+              }
+            ],
+            "element_type": "FloatBuffer"
+          },
+          "source_line": 74
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "list_index",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "wlist"
+              },
+              "index": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "a"
+            }
+          },
+          "source_line": 75,
+          "source_text": "wlist[0] == a"
+        },
+        {
+          "op": "var_decl",
+          "name": "wopt",
+          "var_type": "Optional<FloatBuffer>",
+          "value": {
+            "expr_type": "optional_wrap",
+            "value": {
+              "expr_type": "var_ref",
+              "name": "a"
+            }
+          },
+          "source_line": 76
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "optional_is_nothing",
+            "target": {
+              "expr_type": "var_ref",
+              "name": "wopt"
+            },
+            "negated": true
+          },
+          "source_line": 77,
+          "source_text": "wopt is not nothing"
+        },
+        {
+          "op": "assert_stmt",
+          "condition": {
+            "expr_type": "binary_op",
+            "op": "==",
+            "left": {
+              "expr_type": "optional_unwrap",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "wopt"
+              }
+            },
+            "right": {
+              "expr_type": "var_ref",
+              "name": "a"
+            }
+          },
+          "source_line": 78,
+          "source_text": "(value of wopt) == a"
+        },
+        {
+          "op": "var_decl",
+          "name": "buffer",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 1,
+            "data_type": "Int"
+          },
+          "source_line": 81
+        },
+        {
+          "op": "var_decl",
+          "name": "dot",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 2,
+            "data_type": "Int"
+          },
+          "source_line": 82
+        },
+        {
+          "op": "var_decl",
+          "name": "product",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 3,
+            "data_type": "Int"
+          },
+          "source_line": 83
+        },
+        {
+          "op": "var_decl",
+          "name": "sum",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 4,
+            "data_type": "Int"
+          },
+          "source_line": 84
+        },
+        {
+          "op": "var_decl",
+          "name": "fill",
+          "var_type": "Int",
+          "value": {
+            "expr_type": "literal",
+            "value": 5,
+            "data_type": "Int"
+          },
+          "source_line": 85
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "shadow:",
+              "data_type": "String"
+            },
+            {
+              "expr_type": "binary_op",
+              "op": "+",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "+",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "+",
+                  "left": {
+                    "expr_type": "binary_op",
+                    "op": "+",
+                    "left": {
+                      "expr_type": "var_ref",
+                      "name": "buffer"
+                    },
+                    "right": {
+                      "expr_type": "var_ref",
+                      "name": "dot"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "var_ref",
+                    "name": "product"
+                  }
+                },
+                "right": {
+                  "expr_type": "var_ref",
+                  "name": "sum"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "fill"
+              }
+            }
+          ],
+          "source_line": 86
+        },
+        {
+          "op": "print_stmt",
+          "expressions": [
+            {
+              "expr_type": "literal",
+              "value": "fbuf_ok",
+              "data_type": "String"
+            }
+          ],
+          "source_line": 87
+        }
+      ],
+      "canonical_meme": "record Weights:\n    data: FloatBuffer\ndefine e: FloatBuffer as empty FloatBuffer\nassert length of float buffer e == 0\nassert length of bytes (bytes from float buffer e) == 0\ndefine e_rt: Optional<FloatBuffer> as float buffer from bytes empty Bytes\nassert e_rt is not nothing\nassert length of float buffer (value of e_rt) == 0\nprint \"empty:\", e\ndefine z: FloatBuffer as float buffer of size 3\nassert length of float buffer z == 3\nassert z[0] == 0.0 and z[2] == 0.0\nprint \"zeros:\", z\ndefine a: FloatBuffer as float buffer from list [1.5, -2.0, 3.25]\ndefine b: FloatBuffer as float buffer from list [2.0, 4.0, -1.0]\nassert length of float buffer a == 3\nassert a[0] == 1.5 and a[1] == -2.0 and a[2] == 3.25\nprint \"a:\", a\ndefine c: FloatBuffer as a\nset c[1] to 9.5\nassert a[1] == -2.0 and c[1] == 9.5\nassert a != c\nfill float buffer c with 0.5\nassert a[0] == 1.5\nassert c[0] == 0.5 and c[1] == 0.5 and c[2] == 0.5\nassert sum of float buffer c == 1.5\ndefine d: Float as dot product of a and b\nprint \"dot:\", format d with 4 decimals\nprint \"sum:\", format (sum of float buffer a) with 4 decimals\ndefine sl: FloatBuffer as slice float buffer a from 1 to 99\nassert length of float buffer sl == 2\nassert sl[0] == -2.0 and sl[1] == 3.25\ndefine sl2: FloatBuffer as slice float buffer a from 2 to 1\nassert length of float buffer sl2 == 0\ndefine list xs as list from float buffer a\nassert length of xs == 3\nassert xs[0] == 1.5 and xs[2] == 3.25\ndefine specials: FloatBuffer as float buffer from list [-0.0, 0.5, 3.141592653589793, 1024.25]\ndefine raw: Bytes as bytes from float buffer specials\nassert length of bytes raw == 32\nassert hex of bytes (slice bytes raw from 0 to 8) == \"0000000000000080\"\nassert hex of bytes (slice bytes raw from 8 to 16) == \"000000000000e03f\"\nprint \"le_half:\", hex of bytes (slice bytes raw from 8 to 16)\ndefine wpath: String as \"_s3c2_weights.bin\"\nwrite bytes raw to file wpath\ndefine loaded_b: Optional<Bytes> as read bytes from file wpath\nassert loaded_b is not nothing\ndefine loaded_fb: Optional<FloatBuffer> as float buffer from bytes (value of loaded_b)\nassert loaded_fb is not nothing\nassert value of loaded_fb == specials\nassert float buffer from bytes (bytes from list [1, 2, 3]) is nothing\ndelete file wpath\ndefine w1: Weights as Weights(data=a)\ndefine w2: Weights as Weights(data=float buffer from list [1.5, -2.0, 3.25])\nassert w1 == w2\ndefine list wlist as [a, b]\nassert wlist[0] == a\ndefine wopt: Optional<FloatBuffer> as optional a\nassert wopt is not nothing\nassert value of wopt == a\ndefine buffer: Int as 1\ndefine dot: Int as 2\ndefine product: Int as 3\ndefine sum: Int as 4\ndefine fill: Int as 5\nprint \"shadow:\", buffer + dot + product + sum + fill\nprint \"fbuf_ok\"",
+      "ir": {
+        "statements": [
+          {
+            "op": "record_def",
+            "name": "Weights",
+            "fields": [
+              {
+                "name": "data",
+                "field_type": "FloatBuffer"
+              }
+            ],
+            "source_line": 3
+          },
+          {
+            "op": "var_decl",
+            "name": "e",
+            "var_type": "FloatBuffer",
+            "value": {
+              "expr_type": "empty_float_buffer"
+            },
+            "source_line": 6
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "float_buffer_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "e"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 7,
+            "source_text": "length of float buffer e == 0"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_length",
+                "target": {
+                  "expr_type": "bytes_from_float_buffer",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "e"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 8,
+            "source_text": "length of bytes (bytes from float buffer e) == 0"
+          },
+          {
+            "op": "var_decl",
+            "name": "e_rt",
+            "var_type": "Optional<FloatBuffer>",
+            "value": {
+              "expr_type": "float_buffer_from_bytes",
+              "target": {
+                "expr_type": "empty_bytes"
+              }
+            },
+            "source_line": 9
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "e_rt"
+              },
+              "negated": true
+            },
+            "source_line": 10,
+            "source_text": "e_rt is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "float_buffer_length",
+                "target": {
+                  "expr_type": "optional_unwrap",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "e_rt"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 11,
+            "source_text": "length of float buffer (value of e_rt) == 0"
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "empty:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "e"
+              }
+            ],
+            "source_line": 12
+          },
+          {
+            "op": "var_decl",
+            "name": "z",
+            "var_type": "FloatBuffer",
+            "value": {
+              "expr_type": "float_buffer_of_size",
+              "size": {
+                "expr_type": "literal",
+                "value": 3,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 14
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "float_buffer_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "z"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 3,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 15,
+            "source_text": "length of float buffer z == 3"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "z"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 0.0,
+                  "data_type": "Float"
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "z"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 2,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 0.0,
+                  "data_type": "Float"
+                }
+              }
+            },
+            "source_line": 16,
+            "source_text": "z[0] == 0.0 and z[2] == 0.0"
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "zeros:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "z"
+              }
+            ],
+            "source_line": 17
+          },
+          {
+            "op": "var_decl",
+            "name": "a",
+            "var_type": "FloatBuffer",
+            "value": {
+              "expr_type": "float_buffer_from_list",
+              "target": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": 1.5,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": -2.0,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 3.25,
+                    "data_type": "Float"
+                  }
+                ],
+                "element_type": "Float"
+              }
+            },
+            "source_line": 19
+          },
+          {
+            "op": "var_decl",
+            "name": "b",
+            "var_type": "FloatBuffer",
+            "value": {
+              "expr_type": "float_buffer_from_list",
+              "target": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": 2.0,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 4.0,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": -1.0,
+                    "data_type": "Float"
+                  }
+                ],
+                "element_type": "Float"
+              }
+            },
+            "source_line": 20
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "float_buffer_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "a"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 3,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 21,
+            "source_text": "length of a == 3"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "and",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "==",
+                  "left": {
+                    "expr_type": "list_index",
+                    "target": {
+                      "expr_type": "var_ref",
+                      "name": "a"
+                    },
+                    "index": {
+                      "expr_type": "literal",
+                      "value": 0,
+                      "data_type": "Int"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "literal",
+                    "value": 1.5,
+                    "data_type": "Float"
+                  }
+                },
+                "right": {
+                  "expr_type": "binary_op",
+                  "op": "==",
+                  "left": {
+                    "expr_type": "list_index",
+                    "target": {
+                      "expr_type": "var_ref",
+                      "name": "a"
+                    },
+                    "index": {
+                      "expr_type": "literal",
+                      "value": 1,
+                      "data_type": "Int"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "literal",
+                    "value": -2.0,
+                    "data_type": "Float"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "a"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 2,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 3.25,
+                  "data_type": "Float"
+                }
+              }
+            },
+            "source_line": 22,
+            "source_text": "a[0] == 1.5 and a[1] == -2.0 and a[2] == 3.25"
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "a:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "var_ref",
+                "name": "a"
+              }
+            ],
+            "source_line": 23
+          },
+          {
+            "op": "var_decl",
+            "name": "c",
+            "var_type": "FloatBuffer",
+            "value": {
+              "expr_type": "var_ref",
+              "name": "a"
+            },
+            "source_line": 26
+          },
+          {
+            "op": "list_set_index",
+            "target": "c",
+            "index": {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            },
+            "nested_index": null,
+            "value": {
+              "expr_type": "literal",
+              "value": 9.5,
+              "data_type": "Float"
+            },
+            "source_line": 27
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "a"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 1,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": -2.0,
+                  "data_type": "Float"
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "c"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 1,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 9.5,
+                  "data_type": "Float"
+                }
+              }
+            },
+            "source_line": 28,
+            "source_text": "a[1] == -2.0 and c[1] == 9.5"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "!=",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "a"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "c"
+              }
+            },
+            "source_line": 29,
+            "source_text": "a != c"
+          },
+          {
+            "op": "fill_float_buffer",
+            "target": "c",
+            "value": {
+              "expr_type": "literal",
+              "value": 0.5,
+              "data_type": "Float"
+            },
+            "source_line": 30
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "a"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 1.5,
+                "data_type": "Float"
+              }
+            },
+            "source_line": 31,
+            "source_text": "a[0] == 1.5"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "and",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "==",
+                  "left": {
+                    "expr_type": "list_index",
+                    "target": {
+                      "expr_type": "var_ref",
+                      "name": "c"
+                    },
+                    "index": {
+                      "expr_type": "literal",
+                      "value": 0,
+                      "data_type": "Int"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "literal",
+                    "value": 0.5,
+                    "data_type": "Float"
+                  }
+                },
+                "right": {
+                  "expr_type": "binary_op",
+                  "op": "==",
+                  "left": {
+                    "expr_type": "list_index",
+                    "target": {
+                      "expr_type": "var_ref",
+                      "name": "c"
+                    },
+                    "index": {
+                      "expr_type": "literal",
+                      "value": 1,
+                      "data_type": "Int"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "literal",
+                    "value": 0.5,
+                    "data_type": "Float"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "c"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 2,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 0.5,
+                  "data_type": "Float"
+                }
+              }
+            },
+            "source_line": 32,
+            "source_text": "c[0] == 0.5 and c[1] == 0.5 and c[2] == 0.5"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "float_buffer_sum",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "c"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 1.5,
+                "data_type": "Float"
+              }
+            },
+            "source_line": 33,
+            "source_text": "(sum of float buffer c) == 1.5"
+          },
+          {
+            "op": "var_decl",
+            "name": "d",
+            "var_type": "Float",
+            "value": {
+              "expr_type": "float_buffer_dot",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "a"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "b"
+              }
+            },
+            "source_line": 36
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "dot:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "d"
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 4,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 37
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "sum:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "format_float",
+                "target": {
+                  "expr_type": "float_buffer_sum",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "a"
+                  }
+                },
+                "decimals": {
+                  "expr_type": "literal",
+                  "value": 4,
+                  "data_type": "Int"
+                }
+              }
+            ],
+            "source_line": 38
+          },
+          {
+            "op": "var_decl",
+            "name": "sl",
+            "var_type": "FloatBuffer",
+            "value": {
+              "expr_type": "float_buffer_slice",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "a"
+              },
+              "start": {
+                "expr_type": "literal",
+                "value": 1,
+                "data_type": "Int"
+              },
+              "end": {
+                "expr_type": "literal",
+                "value": 99,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 41
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "float_buffer_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "sl"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 2,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 42,
+            "source_text": "length of float buffer sl == 2"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "sl"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": -2.0,
+                  "data_type": "Float"
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "sl"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 1,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 3.25,
+                  "data_type": "Float"
+                }
+              }
+            },
+            "source_line": 43,
+            "source_text": "sl[0] == -2.0 and sl[1] == 3.25"
+          },
+          {
+            "op": "var_decl",
+            "name": "sl2",
+            "var_type": "FloatBuffer",
+            "value": {
+              "expr_type": "float_buffer_slice",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "a"
+              },
+              "start": {
+                "expr_type": "literal",
+                "value": 2,
+                "data_type": "Int"
+              },
+              "end": {
+                "expr_type": "literal",
+                "value": 1,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 44
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "float_buffer_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "sl2"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 0,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 45,
+            "source_text": "length of float buffer sl2 == 0"
+          },
+          {
+            "op": "var_decl",
+            "name": "xs",
+            "var_type": "List<Float>",
+            "value": {
+              "expr_type": "list_from_float_buffer",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "a"
+              }
+            },
+            "source_line": 48
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "xs"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 3,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 49,
+            "source_text": "length of xs == 3"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "and",
+              "left": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "xs"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 1.5,
+                  "data_type": "Float"
+                }
+              },
+              "right": {
+                "expr_type": "binary_op",
+                "op": "==",
+                "left": {
+                  "expr_type": "list_index",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "xs"
+                  },
+                  "index": {
+                    "expr_type": "literal",
+                    "value": 2,
+                    "data_type": "Int"
+                  }
+                },
+                "right": {
+                  "expr_type": "literal",
+                  "value": 3.25,
+                  "data_type": "Float"
+                }
+              }
+            },
+            "source_line": 50,
+            "source_text": "xs[0] == 1.5 and xs[2] == 3.25"
+          },
+          {
+            "op": "var_decl",
+            "name": "specials",
+            "var_type": "FloatBuffer",
+            "value": {
+              "expr_type": "float_buffer_from_list",
+              "target": {
+                "expr_type": "list_literal",
+                "elements": [
+                  {
+                    "expr_type": "literal",
+                    "value": -0.0,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 0.5,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 3.141592653589793,
+                    "data_type": "Float"
+                  },
+                  {
+                    "expr_type": "literal",
+                    "value": 1024.25,
+                    "data_type": "Float"
+                  }
+                ],
+                "element_type": "Float"
+              }
+            },
+            "source_line": 53
+          },
+          {
+            "op": "var_decl",
+            "name": "raw",
+            "var_type": "Bytes",
+            "value": {
+              "expr_type": "bytes_from_float_buffer",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "specials"
+              }
+            },
+            "source_line": 54
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_length",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "raw"
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": 32,
+                "data_type": "Int"
+              }
+            },
+            "source_line": 55,
+            "source_text": "length of bytes raw == 32"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_to_hex",
+                "target": {
+                  "expr_type": "bytes_slice",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "raw"
+                  },
+                  "start": {
+                    "expr_type": "literal",
+                    "value": 0,
+                    "data_type": "Int"
+                  },
+                  "end": {
+                    "expr_type": "literal",
+                    "value": 8,
+                    "data_type": "Int"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "0000000000000080",
+                "data_type": "String"
+              }
+            },
+            "source_line": 56,
+            "source_text": "hex of bytes (slice bytes raw from 0 to 8) == \"0000000000000080\""
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "bytes_to_hex",
+                "target": {
+                  "expr_type": "bytes_slice",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "raw"
+                  },
+                  "start": {
+                    "expr_type": "literal",
+                    "value": 8,
+                    "data_type": "Int"
+                  },
+                  "end": {
+                    "expr_type": "literal",
+                    "value": 16,
+                    "data_type": "Int"
+                  }
+                }
+              },
+              "right": {
+                "expr_type": "literal",
+                "value": "000000000000e03f",
+                "data_type": "String"
+              }
+            },
+            "source_line": 57,
+            "source_text": "hex of bytes (slice bytes raw from 8 to 16) == \"000000000000e03f\""
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "le_half:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "bytes_to_hex",
+                "target": {
+                  "expr_type": "bytes_slice",
+                  "target": {
+                    "expr_type": "var_ref",
+                    "name": "raw"
+                  },
+                  "start": {
+                    "expr_type": "literal",
+                    "value": 8,
+                    "data_type": "Int"
+                  },
+                  "end": {
+                    "expr_type": "literal",
+                    "value": 16,
+                    "data_type": "Int"
+                  }
+                }
+              }
+            ],
+            "source_line": 58
+          },
+          {
+            "op": "var_decl",
+            "name": "wpath",
+            "var_type": "String",
+            "value": {
+              "expr_type": "literal",
+              "value": "_s3c2_weights.bin",
+              "data_type": "String"
+            },
+            "source_line": 60
+          },
+          {
+            "op": "write_file_bytes",
+            "data": {
+              "expr_type": "var_ref",
+              "name": "raw"
+            },
+            "filepath": {
+              "expr_type": "var_ref",
+              "name": "wpath"
+            },
+            "source_line": 61
+          },
+          {
+            "op": "var_decl",
+            "name": "loaded_b",
+            "var_type": "Optional<Bytes>",
+            "value": {
+              "expr_type": "read_file_bytes",
+              "filepath": {
+                "expr_type": "var_ref",
+                "name": "wpath"
+              }
+            },
+            "source_line": 62
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "loaded_b"
+              },
+              "negated": true
+            },
+            "source_line": 63,
+            "source_text": "loaded_b is not nothing"
+          },
+          {
+            "op": "var_decl",
+            "name": "loaded_fb",
+            "var_type": "Optional<FloatBuffer>",
+            "value": {
+              "expr_type": "float_buffer_from_bytes",
+              "target": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "loaded_b"
+                }
+              }
+            },
+            "source_line": 64
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "loaded_fb"
+              },
+              "negated": true
+            },
+            "source_line": 65,
+            "source_text": "loaded_fb is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "loaded_fb"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "specials"
+              }
+            },
+            "source_line": 66,
+            "source_text": "(value of loaded_fb) == specials"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "float_buffer_from_bytes",
+                "target": {
+                  "expr_type": "bytes_from_list",
+                  "target": {
+                    "expr_type": "list_literal",
+                    "elements": [
+                      {
+                        "expr_type": "literal",
+                        "value": 1,
+                        "data_type": "Int"
+                      },
+                      {
+                        "expr_type": "literal",
+                        "value": 2,
+                        "data_type": "Int"
+                      },
+                      {
+                        "expr_type": "literal",
+                        "value": 3,
+                        "data_type": "Int"
+                      }
+                    ],
+                    "element_type": "Int"
+                  }
+                }
+              },
+              "negated": false
+            },
+            "source_line": 67,
+            "source_text": "(float buffer from bytes (bytes from list [1, 2, 3])) is nothing"
+          },
+          {
+            "op": "delete_file",
+            "path": {
+              "expr_type": "var_ref",
+              "name": "wpath"
+            },
+            "source_line": 68
+          },
+          {
+            "op": "var_decl",
+            "name": "w1",
+            "var_type": "Weights",
+            "value": {
+              "expr_type": "record_literal",
+              "record_name": "Weights",
+              "fields": [
+                {
+                  "name": "data",
+                  "value": {
+                    "expr_type": "var_ref",
+                    "name": "a"
+                  }
+                }
+              ]
+            },
+            "source_line": 71
+          },
+          {
+            "op": "var_decl",
+            "name": "w2",
+            "var_type": "Weights",
+            "value": {
+              "expr_type": "record_literal",
+              "record_name": "Weights",
+              "fields": [
+                {
+                  "name": "data",
+                  "value": {
+                    "expr_type": "float_buffer_from_list",
+                    "target": {
+                      "expr_type": "list_literal",
+                      "elements": [
+                        {
+                          "expr_type": "literal",
+                          "value": 1.5,
+                          "data_type": "Float"
+                        },
+                        {
+                          "expr_type": "literal",
+                          "value": -2.0,
+                          "data_type": "Float"
+                        },
+                        {
+                          "expr_type": "literal",
+                          "value": 3.25,
+                          "data_type": "Float"
+                        }
+                      ],
+                      "element_type": "Float"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_line": 72
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "var_ref",
+                "name": "w1"
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "w2"
+              }
+            },
+            "source_line": 73,
+            "source_text": "w1 == w2"
+          },
+          {
+            "op": "var_decl",
+            "name": "wlist",
+            "var_type": "List<FloatBuffer>",
+            "value": {
+              "expr_type": "list_literal",
+              "elements": [
+                {
+                  "expr_type": "var_ref",
+                  "name": "a"
+                },
+                {
+                  "expr_type": "var_ref",
+                  "name": "b"
+                }
+              ],
+              "element_type": "FloatBuffer"
+            },
+            "source_line": 74
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "list_index",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "wlist"
+                },
+                "index": {
+                  "expr_type": "literal",
+                  "value": 0,
+                  "data_type": "Int"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "a"
+              }
+            },
+            "source_line": 75,
+            "source_text": "wlist[0] == a"
+          },
+          {
+            "op": "var_decl",
+            "name": "wopt",
+            "var_type": "Optional<FloatBuffer>",
+            "value": {
+              "expr_type": "optional_wrap",
+              "value": {
+                "expr_type": "var_ref",
+                "name": "a"
+              }
+            },
+            "source_line": 76
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "optional_is_nothing",
+              "target": {
+                "expr_type": "var_ref",
+                "name": "wopt"
+              },
+              "negated": true
+            },
+            "source_line": 77,
+            "source_text": "wopt is not nothing"
+          },
+          {
+            "op": "assert_stmt",
+            "condition": {
+              "expr_type": "binary_op",
+              "op": "==",
+              "left": {
+                "expr_type": "optional_unwrap",
+                "target": {
+                  "expr_type": "var_ref",
+                  "name": "wopt"
+                }
+              },
+              "right": {
+                "expr_type": "var_ref",
+                "name": "a"
+              }
+            },
+            "source_line": 78,
+            "source_text": "(value of wopt) == a"
+          },
+          {
+            "op": "var_decl",
+            "name": "buffer",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 1,
+              "data_type": "Int"
+            },
+            "source_line": 81
+          },
+          {
+            "op": "var_decl",
+            "name": "dot",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 2,
+              "data_type": "Int"
+            },
+            "source_line": 82
+          },
+          {
+            "op": "var_decl",
+            "name": "product",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 3,
+              "data_type": "Int"
+            },
+            "source_line": 83
+          },
+          {
+            "op": "var_decl",
+            "name": "sum",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 4,
+              "data_type": "Int"
+            },
+            "source_line": 84
+          },
+          {
+            "op": "var_decl",
+            "name": "fill",
+            "var_type": "Int",
+            "value": {
+              "expr_type": "literal",
+              "value": 5,
+              "data_type": "Int"
+            },
+            "source_line": 85
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "shadow:",
+                "data_type": "String"
+              },
+              {
+                "expr_type": "binary_op",
+                "op": "+",
+                "left": {
+                  "expr_type": "binary_op",
+                  "op": "+",
+                  "left": {
+                    "expr_type": "binary_op",
+                    "op": "+",
+                    "left": {
+                      "expr_type": "binary_op",
+                      "op": "+",
+                      "left": {
+                        "expr_type": "var_ref",
+                        "name": "buffer"
+                      },
+                      "right": {
+                        "expr_type": "var_ref",
+                        "name": "dot"
+                      }
+                    },
+                    "right": {
+                      "expr_type": "var_ref",
+                      "name": "product"
+                    }
+                  },
+                  "right": {
+                    "expr_type": "var_ref",
+                    "name": "sum"
+                  }
+                },
+                "right": {
+                  "expr_type": "var_ref",
+                  "name": "fill"
+                }
+              }
+            ],
+            "source_line": 86
+          },
+          {
+            "op": "print_stmt",
+            "expressions": [
+              {
+                "expr_type": "literal",
+                "value": "fbuf_ok",
+                "data_type": "String"
+              }
+            ],
+            "source_line": 87
+          }
+        ],
+        "imported_definitions": [],
+        "module_files": {}
+      },
+      "module_files": {}
+    }
+  }
+}

@@ -127,6 +127,8 @@ function router_is_multiword_starter(words: List<String>) -> Bool:
         return false
     if w0 == "seed" and w1 == "random" and length of words >= 3 and words[2] == "with":
         return true
+    if w0 == "fill" and w1 == "float":
+        return true
     return false
 
 function router_is_exit_with_code(words: List<String>) -> Bool:

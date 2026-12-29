@@ -32,9 +32,9 @@ function get_expr_prec(node: Node) -> Int:
     if node.kind == "unary_op" or node.kind == "optional" or node.kind == "value_of" or node.kind == "text_of" or node.kind == "is_digit" or node.kind == "is_letter" or node.kind == "is_upper" or node.kind == "is_lower":
         return 6
     if node.kind == "builtin":
-        if node.value == "argument_count" or node.value == "current_dir" or node.value == "current_epoch" or node.value == "is_terminal" or node.value == "terminal_size" or node.value == "math_pi" or node.value == "random_float" or node.value == "random_uuid" or node.value == "empty_bytes" or starts_with(node.value, "read "):
+        if node.value == "argument_count" or node.value == "current_dir" or node.value == "current_epoch" or node.value == "is_terminal" or node.value == "terminal_size" or node.value == "math_pi" or node.value == "random_float" or node.value == "random_uuid" or node.value == "empty_bytes" or node.value == "empty_fbuf" or starts_with(node.value, "read "):
             return 7
-        if node.value == "join" or node.value == "split" or node.value == "replace" or node.value == "random_float_range" or node.value == "random_int" or node.value == "secure_random_int" or node.value == "bytes_slice" or node.value == "read_file_bytes_chunk":
+        if node.value == "join" or node.value == "split" or node.value == "replace" or node.value == "random_float_range" or node.value == "random_int" or node.value == "secure_random_int" or node.value == "bytes_slice" or node.value == "fbuf_slice" or node.value == "fbuf_dot" or node.value == "read_file_bytes_chunk":
             return 3
         return 6
     return 7
@@ -223,7 +223,9 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
             if get_expr_prec(s_node) < 7:
                 set s_str to "(" + s_str + ")"
             return "char at " + i_str + " of " + s_str
-        if node.value == "slice" or node.value == "bytes_slice":
+        if node.value == "slice" or node.value == "bytes_slice" or node.value == "fbuf_slice":
+            if node.value == "fbuf_slice":
+                return "slice float buffer " + emit_prec_child(node.children[0], 7, depth + 1) + " from " + emit_prec_child(node.children[1], 7, depth + 1) + " to " + emit_prec_child(node.children[2], 7, depth + 1)
             if node.value == "bytes_slice":
                 return "slice bytes " + emit_prec_child(node.children[0], 7, depth + 1) + " from " + emit_prec_child(node.children[1], 7, depth + 1) + " to " + emit_prec_child(node.children[2], 7, depth + 1)
             define s_str: String as emit_expr_depth(node.children[0], depth + 1)
@@ -320,6 +322,22 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
             return "base64 encode " + emit_prec_child(value of node.child, 7, depth + 1)
         if node.value == "base64_decode" and node.child is not nothing:
             return "base64 decode " + emit_prec_child(value of node.child, 7, depth + 1)
+        if node.value == "empty_fbuf":
+            return "empty FloatBuffer"
+        if node.value == "fbuf_of_size" and node.child is not nothing:
+            return "float buffer of size " + emit_prec_child(value of node.child, 7, depth + 1)
+        if node.value == "fbuf_from_list" and node.child is not nothing:
+            return "float buffer from list " + emit_prec_child(value of node.child, 7, depth + 1)
+        if node.value == "list_from_fbuf" and node.child is not nothing:
+            return "list from float buffer " + emit_prec_child(value of node.child, 7, depth + 1)
+        if node.value == "bytes_from_fbuf" and node.child is not nothing:
+            return "bytes from float buffer " + emit_prec_child(value of node.child, 7, depth + 1)
+        if node.value == "fbuf_from_bytes" and node.child is not nothing:
+            return "float buffer from bytes " + emit_prec_child(value of node.child, 7, depth + 1)
+        if node.value == "fbuf_dot" and length of node.children >= 2:
+            return "dot product of " + emit_prec_child(node.children[0], 4, depth + 1) + " and " + emit_prec_child(node.children[1], 4, depth + 1)
+        if node.value == "fbuf_sum" and node.child is not nothing:
+            return "sum of float buffer " + emit_prec_child(value of node.child, 7, depth + 1)
         if node.value == "random_float_range" and length of node.children >= 2:
             return "random float between " + emit_expr_depth(node.children[0], depth + 1) + " and " + emit_expr_depth(node.children[1], depth + 1)
         if node.value == "random_int" and length of node.children >= 2:
@@ -661,6 +679,10 @@ function emit_stmt(node: Node, level: Int) -> List<String>:
     else if node.kind == "write_bytes":
         if node.child is not nothing and length of node.children > 0:
             append ind + "write bytes " + emit_expr(value of node.child) + " to file " + emit_expr(node.children[0]) to lines
+
+    else if node.kind == "fill_fbuf":
+        if node.child is not nothing:
+            append ind + "fill float buffer " + node.value + " with " + emit_expr(value of node.child) to lines
 
     else if node.kind == "seed_random":
         if node.child is not nothing:

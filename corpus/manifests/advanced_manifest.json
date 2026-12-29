@@ -1,6 +1,6 @@
 {
   "corpus_version": 1,
-  "total_scripts": 43,
+  "total_scripts": 44,
   "scripts": [
     {
       "id": 501,
@@ -727,6 +727,23 @@
       "stdin": "",
       "expected_status": "ok",
       "expected_stdout_contains": "bytes_ok",
+      "feature_tags": [],
+      "extensibility_gaps": {
+        "examples": [],
+        "language": []
+      }
+    },
+    {
+      "id": 544,
+      "slug": "548_float_buffer",
+      "path": "corpus/advanced/548_float_buffer.meme",
+      "course": "advanced",
+      "topic": "float_buffer",
+      "title": "First-Class Contiguous FloatBuffer, Dot Product, and Binary Weight I/O",
+      "style": "clean",
+      "stdin": "",
+      "expected_status": "ok",
+      "expected_stdout_contains": "fbuf_ok",
       "feature_tags": [],
       "extensibility_gaps": {
         "examples": [],

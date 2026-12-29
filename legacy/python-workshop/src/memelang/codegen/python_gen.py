@@ -29,6 +29,7 @@ from memelang.ir.schema import (
     BinaryOpExpr,
     BreakStmt,
     BytesFromListExpr,
+    BytesFromFloatBufferExpr,
     BytesFromStringExpr,
     BytesLengthExpr,
     BytesOfSizeExpr,
@@ -47,6 +48,7 @@ from memelang.ir.schema import (
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptyBytesExpr,
+    EmptyFloatBufferExpr,
     EmptySetExpr,
     EnterRawModeStmt,
     EnvVarExpr,
@@ -54,7 +56,15 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FillFloatBufferStmt,
     FilterCollectionStmt,
+    FloatBufferDotExpr,
+    FloatBufferFromBytesExpr,
+    FloatBufferFromListExpr,
+    FloatBufferLengthExpr,
+    FloatBufferOfSizeExpr,
+    FloatBufferSliceExpr,
+    FloatBufferSumExpr,
     ForEachStmt,
     FormatIntExpr,
     FormatFloatExpr,
@@ -75,6 +85,7 @@ from memelang.ir.schema import (
     IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
+    ListFromFloatBufferExpr,
     ListIndexExpr,
     ListInsertStmt,
     ListLengthExpr,
@@ -175,6 +186,8 @@ class _PyGen(BaseGen):
         self.uses_csprng = False
         self.uses_bytes = False
         self.uses_base64 = False
+        self.uses_fbuf = False
+        self.uses_fbuf_bytes = False
         self.uses_sha256_file = False
         self.uses_math = False
         self.uses_json_io = False
@@ -236,9 +249,14 @@ class _PyGen(BaseGen):
     ) -> str:
         code = self.gen_expr(expr, scope)
         if (expected_type == "Bytes" or self.infer_type(expr, scope) == "Bytes") and not isinstance(
-            expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)
+            expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)
         ):
             return f"_meme_builtins.bytearray({code})"
+        if (expected_type == "FloatBuffer" or self.infer_type(expr, scope) == "FloatBuffer") and not isinstance(
+            expr, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)
+        ):
+            self.uses_fbuf = True
+            return f"_meme_array.array('d', {code})"
         return code
 
     def gen_expr(self, expr: IRExpr, scope: dict[str, MemeType]) -> str:
@@ -292,6 +310,9 @@ class _PyGen(BaseGen):
             if self.infer_type(expr.target, scope) == "Bytes":
                 self.uses_bytes = True
                 return f"_meme_bytes_get({self.gen_expr(expr.target, scope)}, {self.gen_expr(expr.index, scope)})"
+            if self.infer_type(expr.target, scope) == "FloatBuffer":
+                self.uses_fbuf = True
+                return f"_meme_fbuf_get({self.gen_expr(expr.target, scope)}, {self.gen_expr(expr.index, scope)})"
             return f"{self.gen_expr(expr.target, scope)}[{self.gen_expr(expr.index, scope)}]"
 
         if isinstance(expr, CallExpr):
@@ -701,6 +722,50 @@ class _PyGen(BaseGen):
             self.uses_base64 = True
             return f"_meme_base64_decode({self.gen_expr(expr.target, scope)})"
 
+        if isinstance(expr, EmptyFloatBufferExpr):
+            self.uses_fbuf = True
+            return "_meme_array.array('d')"
+
+        if isinstance(expr, FloatBufferOfSizeExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_of_size({self.gen_expr(expr.size, scope)})"
+
+        if isinstance(expr, FloatBufferFromListExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_from_list({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, ListFromFloatBufferExpr):
+            self.uses_fbuf = True
+            return f"_meme_builtins.list({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, BytesFromFloatBufferExpr):
+            self.uses_bytes = True
+            self.uses_fbuf = True
+            self.uses_fbuf_bytes = True
+            return f"_meme_bytes_from_fbuf({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, FloatBufferFromBytesExpr):
+            self.uses_bytes = True
+            self.uses_fbuf = True
+            self.uses_fbuf_bytes = True
+            return f"_meme_fbuf_from_bytes({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, FloatBufferLengthExpr):
+            self.uses_fbuf = True
+            return f"_meme_builtins.len({self.gen_expr(expr.target, scope)})"
+
+        if isinstance(expr, FloatBufferSliceExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_slice({self.gen_expr(expr.target, scope)}, {self.gen_expr(expr.start, scope)}, {self.gen_expr(expr.end, scope)})"
+
+        if isinstance(expr, FloatBufferDotExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_dot({self.gen_expr(expr.left, scope)}, {self.gen_expr(expr.right, scope)})"
+
+        if isinstance(expr, FloatBufferSumExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_sum({self.gen_expr(expr.target, scope)})"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -718,8 +783,11 @@ class _PyGen(BaseGen):
             val_code = self.gen_expr(stmt.value, scope)
             if isinstance(stmt.value, VarRefExpr) and stmt.var_type.startswith("List<"):
                 val_code = f"_meme_builtins.list({val_code})"
-            elif stmt.var_type == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+            elif stmt.var_type == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)):
                 val_code = f"_meme_builtins.bytearray({val_code})"
+            elif stmt.var_type == "FloatBuffer" and not isinstance(stmt.value, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)):
+                self.uses_fbuf = True
+                val_code = f"_meme_array.array('d', {val_code})"
             scope[stmt.name] = stmt.var_type
             return [f"{pad}{_py_ident(stmt.name)} = {val_code}"]
 
@@ -727,8 +795,11 @@ class _PyGen(BaseGen):
             val_code = self.gen_expr(stmt.value, scope)
             if isinstance(stmt.value, VarRefExpr) and scope.get(stmt.name, "").startswith("List<"):
                 val_code = f"_meme_builtins.list({val_code})"
-            elif scope.get(stmt.name) == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+            elif scope.get(stmt.name) == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)):
                 val_code = f"_meme_builtins.bytearray({val_code})"
+            elif scope.get(stmt.name) == "FloatBuffer" and not isinstance(stmt.value, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)):
+                self.uses_fbuf = True
+                val_code = f"_meme_array.array('d', {val_code})"
             return [f"{pad}{_py_ident(stmt.name)} = {val_code}"]
 
         if isinstance(stmt, CompoundAssignStmt):
@@ -782,6 +853,10 @@ class _PyGen(BaseGen):
                 val = self.gen_expr(stmt.value, scope)
                 self.uses_bytes = True
                 return [f"{pad}_meme_bytes_set({tgt}, {idx}, {val})"]
+            if tgt_t == "FloatBuffer":
+                val = self.gen_expr(stmt.value, scope)
+                self.uses_fbuf = True
+                return [f"{pad}_meme_fbuf_set({tgt}, {idx}, {val})"]
             el_t = tgt_t[5:-1] if tgt_t.startswith("List<") else None
             val = self._copy_bytes_expr(stmt.value, scope, el_t)
             if stmt.nested_index is not None:
@@ -920,10 +995,21 @@ class _PyGen(BaseGen):
                 ]
             else:
                 lines = [f"{pad}for {_py_ident(stmt.item_var)} in {iter_expr}:"]
+            item_t = sub[stmt.item_var]
+            has_copy = False
+            if map_t is None and set_t is None:
+                item_id = _py_ident(stmt.item_var)
+                if item_t == "FloatBuffer":
+                    self.uses_fbuf = True
+                    lines.append(f"{pad}    {item_id} = _meme_array.array('d', {item_id})")
+                    has_copy = True
+                elif item_t == "Bytes":
+                    lines.append(f"{pad}    {item_id} = _meme_builtins.bytearray({item_id})")
+                    has_copy = True
             if stmt.body:
                 for ch in stmt.body:
                     lines.extend(self.gen_stmt(ch, sub, indent + 1))
-            else:
+            elif not has_copy:
                 lines.append(f"{pad}    pass")
             return lines
 
@@ -973,6 +1059,9 @@ class _PyGen(BaseGen):
                     lines.append(f"{pad}    {p_id} = _meme_builtins.dict({p_id})")
                 elif p.param_type == "Bytes":
                     lines.append(f"{pad}    {p_id} = _meme_builtins.bytearray({p_id})")
+                elif p.param_type == "FloatBuffer":
+                    self.uses_fbuf = True
+                    lines.append(f"{pad}    {p_id} = _meme_array.array('d', {p_id})")
             if stmt.body:
                 for ch in stmt.body:
                     lines.extend(self.gen_stmt(ch, fn_scope, indent + 1))
@@ -1032,6 +1121,12 @@ class _PyGen(BaseGen):
             self.uses_bytes = True
             return [
                 f"{pad}_meme_write_file_bytes({self.gen_expr(stmt.filepath, scope)}, {self.gen_expr(stmt.data, scope)})"
+            ]
+
+        if isinstance(stmt, FillFloatBufferStmt):
+            self.uses_fbuf = True
+            return [
+                f"{pad}_meme_fbuf_fill({_py_ident(stmt.target)}, {self.gen_expr(stmt.value, scope)})"
             ]
 
         if isinstance(stmt, WriteJsonStmt):
@@ -1403,8 +1498,10 @@ def generate_python(ir: ProgramIR) -> str:
         header.append("import json as _meme_json")
     if gen.uses_json_io or gen.uses_file_io or gen.uses_input or gen.uses_env or gen.uses_current_dir or gen.uses_change_dir or gen.uses_set_env_var or gen.uses_read_line_opt or gen.uses_run_interactive or gen.uses_raw_mode or gen.uses_is_terminal or gen.uses_terminal_size or gen.uses_read_key:
         header.append("import os as _meme_os")
-    if gen.uses_json_io or gen.uses_file_io or gen.uses_argv or gen.uses_assert or gen.uses_stderr or gen.uses_read_line_opt or gen.uses_input or gen.uses_run_interactive or gen.uses_random or gen.uses_csprng or gen.uses_bytes:
+    if gen.uses_json_io or gen.uses_file_io or gen.uses_argv or gen.uses_assert or gen.uses_stderr or gen.uses_read_line_opt or gen.uses_input or gen.uses_run_interactive or gen.uses_random or gen.uses_csprng or gen.uses_bytes or gen.uses_fbuf:
         header.append("import sys as _meme_sys")
+    if gen.uses_fbuf:
+        header.append("import array as _meme_array")
     if gen.uses_run_command or gen.uses_run_interactive:
         header.append("import subprocess as _meme_subprocess")
     if gen.uses_run_interactive:
@@ -1434,6 +1531,7 @@ def generate_python(ir: ProgramIR) -> str:
         header.append("import errno as _meme_errno")
     if gen.uses_sha256:
         header.append("import hashlib as _meme_hashlib")
+
     if gen.uses_base64:
         header.append("import base64 as _meme_base64")
     header.append("")
@@ -2329,6 +2427,83 @@ def generate_python(ir: ProgramIR) -> str:
             ]
         )
 
+    if gen.uses_fbuf:
+        header.extend(
+            [
+                "_MEME_FBUF_MAX = 33554432",
+                "def _meme_fbuf_of_size(n: int):",
+                "    _n = _meme_builtins.int(n)",
+                "    if _n < 0 or _n > _MEME_FBUF_MAX:",
+                "        _meme_builtins.print('Error: float buffer size out of range (0..33554432)', file=_meme_sys.stderr)",
+                "        _meme_sys.exit(1)",
+                "    return _meme_array.array('d', [0.0]) * _n",
+                "def _meme_fbuf_from_list(xs):",
+                "    return _meme_array.array('d', (_meme_builtins.float(_v) for _v in xs))",
+                "def _meme_fbuf_get(fb, idx: int) -> float:",
+                "    _i = _meme_builtins.int(idx)",
+                "    if _i < 0 or _i >= _meme_builtins.len(fb):",
+                "        _meme_builtins.print('Error: float buffer index out of range', file=_meme_sys.stderr)",
+                "        _meme_sys.exit(1)",
+                "    return _meme_builtins.float(fb[_i])",
+                "def _meme_fbuf_set(fb, idx: int, val: float) -> None:",
+                "    _i = _meme_builtins.int(idx)",
+                "    if _i < 0 or _i >= _meme_builtins.len(fb):",
+                "        _meme_builtins.print('Error: float buffer index out of range', file=_meme_sys.stderr)",
+                "        _meme_sys.exit(1)",
+                "    fb[_i] = _meme_builtins.float(val)",
+                "def _meme_fbuf_slice(fb, start: int, end: int):",
+                "    _n = _meme_builtins.len(fb)",
+                "    _s = _meme_builtins.int(start)",
+                "    _e = _meme_builtins.int(end)",
+                "    if _s < 0: _s = 0",
+                "    if _s > _n: _s = _n",
+                "    if _e < 0: _e = 0",
+                "    if _e > _n: _e = _n",
+                "    if _e <= _s: return _meme_array.array('d')",
+                "    return _meme_array.array('d', fb[_s:_e])",
+                "def _meme_fbuf_fill(fb, val: float) -> None:",
+                "    _v = _meme_builtins.float(val)",
+                "    for _i in _meme_builtins.range(_meme_builtins.len(fb)):",
+                "        fb[_i] = _v",
+                "def _meme_fbuf_dot(a, b) -> float:",
+                "    if _meme_builtins.len(a) != _meme_builtins.len(b):",
+                "        _meme_builtins.print('Error: float buffer length mismatch', file=_meme_sys.stderr)",
+                "        _meme_sys.exit(1)",
+                "    _acc = 0.0",
+                "    for _i in _meme_builtins.range(_meme_builtins.len(a)):",
+                "        _acc += a[_i] * b[_i]",
+                "    return _acc",
+                "def _meme_fbuf_sum(fb) -> float:",
+                "    _acc = 0.0",
+                "    for _v in fb:",
+                "        _acc += _v",
+                "    return _acc",
+                "",
+            ]
+        )
+    if gen.uses_fbuf_bytes:
+        header.extend(
+            [
+                "def _meme_bytes_from_fbuf(fb) -> bytearray:",
+                "    if _meme_builtins.len(fb) == 0:",
+                "        return _meme_builtins.bytearray()",
+                "    _c = _meme_array.array('d', fb)",
+                "    if _meme_sys.byteorder != 'little':",
+                "        _c.byteswap()",
+                "    return _meme_builtins.bytearray(_c.tobytes())",
+                "def _meme_fbuf_from_bytes(b: bytearray):",
+                "    if _meme_builtins.len(b) % 8 != 0:",
+                "        return None",
+                "    _out = _meme_array.array('d')",
+                "    if _meme_builtins.len(b) > 0:",
+                "        _out.frombytes(b)",
+                "        if _meme_sys.byteorder != 'little':",
+                "            _out.byteswap()",
+                "    return _out",
+                "",
+            ]
+        )
+
     if gen.uses_base64:
         header.extend(
             [
@@ -2530,6 +2705,8 @@ def generate_python(ir: ProgramIR) -> str:
             "        return 'true' if val else 'false'",
             "    if _meme_builtins.isinstance(val, _meme_builtins.bytearray):",
             "        return f'Bytes({_meme_builtins.len(val)})'",
+            "    if _meme_builtins.type(val).__name__ == 'array':",
+            "        return f'FloatBuffer({_meme_builtins.len(val)})'",
             "    if _meme_builtins.isinstance(val, _meme_builtins.float) and val.is_integer():",
             "        return _meme_builtins.str(_meme_builtins.int(val))",
             "    if _meme_builtins.isinstance(val, _meme_builtins.list):",

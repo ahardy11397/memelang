@@ -404,6 +404,12 @@ function eval_index_val(target: Value, idx: Value) -> PureEvalResult:
         if idx.int_val < 0 or idx.int_val >= length of bytes target.bytes_val:
             return pure_err("Error: bytes index out of range")
         return pure_ok(make_int(target.bytes_val[idx.int_val]))
+    if target.kind == "FloatBuffer":
+        if idx.kind != "Int":
+            return pure_err("float buffer index must be Int, got " + idx.kind)
+        if idx.int_val < 0 or idx.int_val >= length of float buffer target.fbuf_val:
+            return pure_err("Error: float buffer index out of range")
+        return pure_ok(make_float(target.fbuf_val[idx.int_val]))
     return pure_err("cannot index into type " + target.kind)
 
 function eval_map_get_default_val(target: Value, key: Value, dflt: Value) -> PureEvalResult:
@@ -811,6 +817,8 @@ function eval_builtin_str_math(bname: String, args: List<Value>) -> PureEvalResu
             return pure_ok(make_int(length of string v.str_val))
         if v.kind == "Bytes":
             return pure_ok(make_int(length of bytes v.bytes_val))
+        if v.kind == "FloatBuffer":
+            return pure_ok(make_int(length of float buffer v.fbuf_val))
         if v.kind == "List" or v.kind == "Set":
             return pure_ok(make_int(length of v.list_val))
         if v.kind == "Map":
@@ -832,13 +840,17 @@ function eval_builtin_str_math(bname: String, args: List<Value>) -> PureEvalResu
         if idx < 0 or idx >= length of string s:
             return pure_err("Error: string index " + text of idx + " out of range")
         return pure_ok(make_str(char at idx of s))
-    if bname == "slice" or bname == "bytes_slice":
+    if bname == "slice" or bname == "bytes_slice" or bname == "fbuf_slice":
         if n < 3 or args[1].kind != "Int" or args[2].kind != "Int":
-            return pure_err("slice requires (String|Bytes, Int, Int)")
+            return pure_err("slice requires (String|Bytes|FloatBuffer, Int, Int)")
         if bname == "bytes_slice" or args[0].kind == "Bytes":
             if args[0].kind != "Bytes":
                 return pure_err("bytes slice requires Bytes target")
             return pure_ok(make_bytes(slice bytes args[0].bytes_val from args[1].int_val to args[2].int_val))
+        if bname == "fbuf_slice" or args[0].kind == "FloatBuffer":
+            if args[0].kind != "FloatBuffer":
+                return pure_err("slice float buffer requires FloatBuffer target")
+            return pure_ok(make_fbuf(slice float buffer args[0].fbuf_val from args[1].int_val to args[2].int_val))
         if args[0].kind != "String":
             return pure_err("slice requires (String, Int, Int)")
         return pure_ok(make_str(slice args[0].str_val from args[1].int_val to args[2].int_val))
@@ -1105,10 +1117,57 @@ function eval_builtin_sys_io(bname: String, args: List<Value>) -> PureEvalResult
         if opt_db is nothing:
             return pure_ok(make_opt(nothing, "Optional<Bytes>"))
         return pure_ok(make_opt(optional make_bytes(value of opt_db), "Optional<Bytes>"))
+    if bname == "empty_fbuf":
+        return pure_ok(make_fbuf(empty FloatBuffer))
+    if bname == "fbuf_of_size":
+        if n < 1 or args[0].kind != "Int":
+            return pure_err("float buffer of size requires Int size")
+        define fsz: Int as args[0].int_val
+        if fsz < 0 or fsz > 33554432:
+            return pure_err("Error: float buffer size out of range (0..33554432)")
+        return pure_ok(make_fbuf(float buffer of size fsz))
+    if bname == "fbuf_from_list":
+        if n < 1 or args[0].kind != "List":
+            return pure_err("float buffer from list requires List<Float> operand")
+        define fs: List<Float> as empty List<Float>
+        for each el in args[0].list_val:
+            if el.kind != "Float":
+                return pure_err("float buffer from list requires List<Float> elements")
+            append el.float_val to fs
+        return pure_ok(make_fbuf(float buffer from list fs))
+    if bname == "list_from_fbuf":
+        if n < 1 or args[0].kind != "FloatBuffer":
+            return pure_err("list from float buffer requires FloatBuffer operand")
+        define fls: List<Float> as list from float buffer args[0].fbuf_val
+        define vals_f: List<Value> as empty List<Value>
+        for each fv in fls:
+            append make_float(fv) to vals_f
+        return pure_ok(make_list(vals_f, "List<Float>"))
+    if bname == "bytes_from_fbuf":
+        if n < 1 or args[0].kind != "FloatBuffer":
+            return pure_err("bytes from float buffer requires FloatBuffer operand")
+        return pure_ok(make_bytes(bytes from float buffer args[0].fbuf_val))
+    if bname == "fbuf_from_bytes":
+        if n < 1 or args[0].kind != "Bytes":
+            return pure_err("float buffer from bytes requires Bytes operand")
+        define opt_fb: Optional<FloatBuffer> as float buffer from bytes args[0].bytes_val
+        if opt_fb is nothing:
+            return pure_ok(make_opt(nothing, "Optional<FloatBuffer>"))
+        return pure_ok(make_opt(optional make_fbuf(value of opt_fb), "Optional<FloatBuffer>"))
+    if bname == "fbuf_dot":
+        if n < 2 or args[0].kind != "FloatBuffer" or args[1].kind != "FloatBuffer":
+            return pure_err("dot product requires two FloatBuffer operands")
+        if (length of float buffer args[0].fbuf_val) != (length of float buffer args[1].fbuf_val):
+            return pure_err("Error: float buffer length mismatch")
+        return pure_ok(make_float(dot product of args[0].fbuf_val and args[1].fbuf_val))
+    if bname == "fbuf_sum":
+        if n < 1 or args[0].kind != "FloatBuffer":
+            return pure_err("sum of float buffer requires FloatBuffer operand")
+        return pure_ok(make_float(sum of float buffer args[0].fbuf_val))
     return pure_err("unsupported builtin: " + bname)
 
 function eval_builtin_vals(bname: String, args: List<Value>) -> PureEvalResult:
-    if bname == "length" or bname == "sha256" or bname == "char_at" or bname == "slice" or bname == "bytes_slice" or bname == "index_of" or bname == "trim" or bname == "upper" or bname == "lower" or bname == "replace" or bname == "number_of" or bname == "character_of" or bname == "parse_int" or bname == "float_of" or bname == "split" or bname == "join" or bname == "format_decimals":
+    if bname == "length" or bname == "sha256" or bname == "char_at" or bname == "slice" or bname == "bytes_slice" or bname == "fbuf_slice" or bname == "index_of" or bname == "trim" or bname == "upper" or bname == "lower" or bname == "replace" or bname == "number_of" or bname == "character_of" or bname == "parse_int" or bname == "float_of" or bname == "split" or bname == "join" or bname == "format_decimals":
         return eval_builtin_str_math(bname, args)
     return eval_builtin_sys_io(bname, args)
 
@@ -1127,12 +1186,12 @@ function eval_add_to_target_val(target: Value, val: Value, raw_is_set: Bool) -> 
         for each el in target.list_val:
             append deep_copy_value(el) to xs
         append deep_copy_value(val) to xs
-        return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=xs, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes))
+        return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=xs, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes, fbuf_val=empty FloatBuffer))
     if target.kind == "Set" or raw_is_set:
         if target.kind != "Set":
             return pure_err("Set add requires Set target, got " + target.kind)
         define new_items: List<Value> as set_insert_sorted(target.list_val, val)
-        return pure_ok(Value(kind="Set", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=new_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes))
+        return pure_ok(Value(kind="Set", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=new_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes, fbuf_val=empty FloatBuffer))
     if target.kind == "Int":
         if val.kind != "Int":
             return pure_err("compound add requires Int, got " + val.kind)
@@ -1179,7 +1238,7 @@ function eval_remove_from_target_val(target: Value, arg: Optional<Value>, raw_is
         for each el in target.list_val:
             if not values_equal(el, elem):
                 append deep_copy_value(el) to out_items
-        return pure_ok(Value(kind="Set", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes))
+        return pure_ok(Value(kind="Set", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes, fbuf_val=empty FloatBuffer))
     if target.kind == "List":
         define n: Int as length of target.list_val
         if arg is nothing:
@@ -1190,7 +1249,7 @@ function eval_remove_from_target_val(target: Value, arg: Optional<Value>, raw_is
             while i < n - 1:
                 append deep_copy_value(target.list_val[i]) to out_items
                 set i to i + 1
-            return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes))
+            return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes, fbuf_val=empty FloatBuffer))
         define idx_v: Value as value of arg
         if idx_v.kind != "Int":
             return pure_err("list remove index must be Int, got " + idx_v.kind)
@@ -1202,5 +1261,5 @@ function eval_remove_from_target_val(target: Value, arg: Optional<Value>, raw_is
             if i != idx_v.int_val:
                 append deep_copy_value(target.list_val[i]) to out_items
             set i to i + 1
-        return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes))
+        return pure_ok(Value(kind="List", type_name=target.type_name, int_val=0, float_val=0.0, str_val="", bool_val=false, opt_inner=nothing, list_val=out_items, map_keys=empty_val_list(), map_vals=empty_val_list(), rec_name="", rec_fields=empty_str_list(), rec_vals=empty_val_list(), bytes_val=empty Bytes, fbuf_val=empty FloatBuffer))
     return pure_err("remove requires a List or Set variable, got " + target.kind)

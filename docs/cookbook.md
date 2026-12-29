@@ -352,3 +352,22 @@ assert (value of decoded) == payload
 delete file "payload.bin"
 print "encoded:", encoded
 ```
+
+---
+
+## 20. Contiguous FloatBuffers, Dot Products & Binary Weights (Wave S3C-2)
+
+```meme
+define weights: FloatBuffer as float buffer from list [0.25, -0.5, 1.0, 2.0]
+define input: FloatBuffer as float buffer from list [4.0, 2.0, 3.0, -0.5]
+define score: Float as dot product of weights and input
+
+write bytes (bytes from float buffer weights) to file "weights.bin"
+define raw: Optional<Bytes> as read bytes from file "weights.bin"
+assert raw is not nothing
+define restored: Optional<FloatBuffer> as float buffer from bytes (value of raw)
+assert restored is not nothing
+assert (value of restored) == weights
+delete file "weights.bin"
+print "score:", format score with 2 decimals, "sum:", format (sum of float buffer weights) with 2 decimals
+```

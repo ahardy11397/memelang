@@ -26,6 +26,7 @@ from memelang.ir.schema import (
     BinaryOperator,
     BreakStmt,
     BytesFromListExpr,
+    BytesFromFloatBufferExpr,
     BytesFromStringExpr,
     BytesLengthExpr,
     BytesOfSizeExpr,
@@ -44,6 +45,7 @@ from memelang.ir.schema import (
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptyBytesExpr,
+    EmptyFloatBufferExpr,
     EmptySetExpr,
     EnvVarExpr,
     EnterRawModeStmt,
@@ -51,7 +53,15 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FillFloatBufferStmt,
     FilterCollectionStmt,
+    FloatBufferDotExpr,
+    FloatBufferFromBytesExpr,
+    FloatBufferFromListExpr,
+    FloatBufferLengthExpr,
+    FloatBufferOfSizeExpr,
+    FloatBufferSliceExpr,
+    FloatBufferSumExpr,
     FloatOfExpr,
     ForEachStmt,
     FormatIntExpr,
@@ -71,6 +81,7 @@ from memelang.ir.schema import (
     IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
+    ListFromFloatBufferExpr,
     ListIndexExpr,
     ListInsertStmt,
     ListLengthExpr,
@@ -179,6 +190,7 @@ _VALID_TYPES: set[str] = {
     "Bool",
     "String",
     "Bytes",
+    "FloatBuffer",
     "List<Int>",
     "List<Float>",
     "List<Bool>",
@@ -774,6 +786,15 @@ class _ExprParser:
                     self.consume("IDENT")
                     return EmptyBytesExpr()
 
+                # Check for `empty FloatBuffer`
+                if nxt1.val == "FloatBuffer" and (
+                    self.pos + 2 >= len(self.tokens)
+                    or not (self.tokens[self.pos + 2].kind == "OP" and self.tokens[self.pos + 2].val == "<")
+                ):
+                    self.consume("IDENT", "empty")
+                    self.consume("IDENT")
+                    return EmptyFloatBufferExpr()
+
                 # Check for `empty set of <Type>`
                 if (
                     nxt1.val.lower() == "set"
@@ -1069,6 +1090,85 @@ class _ExprParser:
 
             if (
                 t.val.lower() == "float"
+                and self.pos + 3 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "buffer"
+                and self.tokens[self.pos + 2].kind == "IDENT"
+                and self.tokens[self.pos + 3].kind == "IDENT"
+            ):
+                p2 = self.tokens[self.pos + 2].val.lower()
+                p3 = self.tokens[self.pos + 3].val.lower()
+                if p2 == "of" and p3 == "size":
+                    self.consume("IDENT")
+                    self.consume("IDENT")
+                    self.consume("IDENT")
+                    self.consume("IDENT")
+                    return FloatBufferOfSizeExpr(size=self.parse_unary())
+                if p2 == "from" and p3 == "list":
+                    self.consume("IDENT")
+                    self.consume("IDENT")
+                    self.consume("IDENT")
+                    self.consume("IDENT")
+                    return FloatBufferFromListExpr(target=self.parse_unary())
+                if p2 == "from" and p3 == "bytes":
+                    self.consume("IDENT")
+                    self.consume("IDENT")
+                    self.consume("IDENT")
+                    self.consume("IDENT")
+                    return FloatBufferFromBytesExpr(target=self.parse_unary())
+
+            if (
+                t.val.lower() == "list"
+                and self.pos + 3 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "from"
+                and self.tokens[self.pos + 2].kind == "IDENT"
+                and self.tokens[self.pos + 2].val.lower() == "float"
+                and self.tokens[self.pos + 3].kind == "IDENT"
+                and self.tokens[self.pos + 3].val.lower() == "buffer"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                self.consume("IDENT")
+                self.consume("IDENT")
+                return ListFromFloatBufferExpr(target=self.parse_unary())
+
+            if (
+                t.val.lower() == "dot"
+                and self.pos + 2 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "product"
+                and self.tokens[self.pos + 2].kind == "IDENT"
+                and self.tokens[self.pos + 2].val.lower() == "of"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                self.consume("IDENT")
+                left_e = self.parse_add()
+                and_tok = self.consume("IDENT")
+                if and_tok.val.lower() != "and":
+                    raise LLMProviderError(f"Expected 'and' in dot product expression, got {and_tok.val!r}")
+                right_e = self.parse_add()
+                return FloatBufferDotExpr(left=left_e, right=right_e)
+
+            if (
+                t.val.lower() == "sum"
+                and self.pos + 3 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "of"
+                and self.tokens[self.pos + 2].kind == "IDENT"
+                and self.tokens[self.pos + 2].val.lower() == "float"
+                and self.tokens[self.pos + 3].kind == "IDENT"
+                and self.tokens[self.pos + 3].val.lower() == "buffer"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                self.consume("IDENT")
+                self.consume("IDENT")
+                return FloatBufferSumExpr(target=self.parse_unary())
+
+            if (
+                t.val.lower() == "float"
                 and t.val not in self.symbols
                 and self.pos + 1 < len(self.tokens)
                 and self.tokens[self.pos + 1].kind == "IDENT"
@@ -1143,6 +1243,22 @@ class _ExprParser:
                     return Sha256FileExpr(filepath=fp_e)
                 tgt_e = self.parse_unary()
                 return Sha256Expr(target=tgt_e)
+
+            if (
+                t.val.lower() == "bytes"
+                and self.pos + 3 < len(self.tokens)
+                and self.tokens[self.pos + 1].kind == "IDENT"
+                and self.tokens[self.pos + 1].val.lower() == "from"
+                and self.tokens[self.pos + 2].kind == "IDENT"
+                and self.tokens[self.pos + 2].val.lower() == "float"
+                and self.tokens[self.pos + 3].kind == "IDENT"
+                and self.tokens[self.pos + 3].val.lower() == "buffer"
+            ):
+                self.consume("IDENT")
+                self.consume("IDENT")
+                self.consume("IDENT")
+                self.consume("IDENT")
+                return BytesFromFloatBufferExpr(target=self.parse_unary())
 
             if (
                 t.val.lower() == "bytes"
@@ -1361,6 +1477,22 @@ class _ExprParser:
                 elif (
                     (nxt := self.peek())
                     and nxt.kind == "IDENT"
+                    and nxt.val.lower() == "float"
+                    and self.pos + 2 < len(self.tokens)
+                    and self.tokens[self.pos + 1].kind == "IDENT"
+                    and self.tokens[self.pos + 1].val.lower() == "buffer"
+                    and self.tokens[self.pos + 2].kind in ("IDENT", "STRING", "OP")
+                    and self.tokens[self.pos + 2].val.lower() not in (
+                        "from", "of", "+", "-", "*", "/", "//", "%", "==", "!=", "<", "<=", ">", ">=", ",", ")", "]"
+                    )
+                ):
+                    self.consume()
+                    self.consume()
+                    target = self.parse_unary()
+                    return FloatBufferLengthExpr(target=target)
+                elif (
+                    (nxt := self.peek())
+                    and nxt.kind == "IDENT"
                     and nxt.val == "bytes"
                     and self.pos + 1 < len(self.tokens)
                     and self.tokens[self.pos + 1].kind in ("IDENT", "STRING", "OP")
@@ -1387,11 +1519,19 @@ class _ExprParser:
                 target = self.parse_unary()
                 if is_set:
                     return SetLengthExpr(target=target)
-                if isinstance(target, VarRefExpr) and self.symbols.get(target.name, "").startswith("Set<"):
+                guessed_t = self.symbols.get(target.name, "") if isinstance(target, VarRefExpr) else ""
+                if not guessed_t:
+                    try:
+                        guessed_t = _guess_expr_type(target, self.symbols, self.func_returns, self.records)
+                    except LLMProviderError:
+                        guessed_t = ""
+                if guessed_t.startswith("Set<"):
                     return SetLengthExpr(target=target)
-                if isinstance(target, VarRefExpr) and self.symbols.get(target.name) == "Bytes":
+                if guessed_t == "Bytes":
                     return BytesLengthExpr(target=target)
-                if isinstance(target, VarRefExpr) and self.symbols.get(target.name) == "String":
+                if guessed_t == "FloatBuffer":
+                    return FloatBufferLengthExpr(target=target)
+                if guessed_t == "String":
                     return StringLengthExpr(target=target)
                 return ListLengthExpr(target=target)
 
@@ -1515,7 +1655,23 @@ class _ExprParser:
             ):
                 self.consume("IDENT")
                 explicit_bytes = False
+                explicit_fbuf = False
                 if (
+                    (nxt_fb := self.peek())
+                    and nxt_fb.kind == "IDENT"
+                    and nxt_fb.val.lower() == "float"
+                    and self.pos + 2 < len(self.tokens)
+                    and self.tokens[self.pos + 1].kind == "IDENT"
+                    and self.tokens[self.pos + 1].val.lower() == "buffer"
+                    and not (
+                        self.tokens[self.pos + 2].kind == "IDENT"
+                        and self.tokens[self.pos + 2].val.lower() in ("from", "of")
+                    )
+                ):
+                    self.consume("IDENT")
+                    self.consume("IDENT")
+                    explicit_fbuf = True
+                elif (
                     (nxt_b := self.peek())
                     and nxt_b.kind == "IDENT"
                     and nxt_b.val.lower() == "bytes"
@@ -1536,11 +1692,16 @@ class _ExprParser:
                 if to_tok.val.lower() != "to":
                     raise LLMProviderError(f"Expected 'to' in slice expression, got {to_tok.val!r}")
                 end_e = self.parse_add()
+                if explicit_fbuf:
+                    return FloatBufferSliceExpr(target=tgt_e, start=start_e, end=end_e)
                 if explicit_bytes:
                     return BytesSliceExpr(target=tgt_e, start=start_e, end=end_e)
                 try:
-                    if _guess_expr_type(tgt_e, self.symbols, self.func_returns, self.records) == "Bytes":
+                    guessed_t = _guess_expr_type(tgt_e, self.symbols, self.func_returns, self.records)
+                    if guessed_t == "Bytes":
                         return BytesSliceExpr(target=tgt_e, start=start_e, end=end_e)
+                    if guessed_t == "FloatBuffer":
+                        return FloatBufferSliceExpr(target=tgt_e, start=start_e, end=end_e)
                 except LLMProviderError:
                     pass
                 return StringSliceExpr(target=tgt_e, start=start_e, end=end_e)
@@ -2360,16 +2521,24 @@ def _guess_expr_type(
         return "String"
     if isinstance(expr, SecureRandomIntExpr):
         return "Int"
-    if isinstance(expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr)):
+    if isinstance(expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)):
         return "Bytes"
     if isinstance(expr, (BytesToHexExpr, Base64EncodeExpr)):
         return "String"
-    if isinstance(expr, BytesLengthExpr):
+    if isinstance(expr, (BytesLengthExpr, FloatBufferLengthExpr)):
         return "Int"
     if isinstance(expr, (StringFromBytesExpr, Sha256FileExpr)):
         return "Optional<String>"
     if isinstance(expr, (ReadFileBytesExpr, ReadFileBytesChunkExpr, Base64DecodeExpr)):
         return "Optional<Bytes>"
+    if isinstance(expr, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)):
+        return "FloatBuffer"
+    if isinstance(expr, FloatBufferFromBytesExpr):
+        return "Optional<FloatBuffer>"
+    if isinstance(expr, ListFromFloatBufferExpr):
+        return "List<Float>"
+    if isinstance(expr, (FloatBufferDotExpr, FloatBufferSumExpr)):
+        return "Float"
     if isinstance(expr, (StringSplitExpr, ListFilesExpr)):
         return "List<String>"
     if isinstance(expr, (StrEndsWithExpr, StrStartsWithExpr, StrContainsExpr, FileExistsExpr, IsDigitExpr, IsLetterExpr, IsUpperExpr, IsLowerExpr, IsTerminalExpr)):
@@ -3188,6 +3357,19 @@ class HeuristicProvider:
                         filepath=_pe(path_s),
                         source_line=line.lineno,
                     )
+
+        # `fill float buffer <name> with <value>`
+        m_fill_fb = re.fullmatch(
+            r"fill\s+float\s+buffer\s+([A-Za-z_][A-Za-z0-9_]*)\s+with\s+(.+)",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if m_fill_fb:
+            return FillFloatBufferStmt(
+                target=m_fill_fb.group(1),
+                value=_pe(m_fill_fb.group(2)),
+                source_line=line.lineno,
+            )
 
         # `write <target> as json to file <path>`
         m_write_json = re.fullmatch(

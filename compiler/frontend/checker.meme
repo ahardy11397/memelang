@@ -87,7 +87,7 @@ function builtin_record_defs() -> List<RecordDef>:
     return out
 
 function is_base_type(t: String) -> Bool:
-    if t == "Int" or t == "Float" or t == "String" or t == "Bool" or t == "Bytes":
+    if t == "Int" or t == "Float" or t == "String" or t == "Bool" or t == "Bytes" or t == "FloatBuffer":
         return true
     return false
 
@@ -191,7 +191,7 @@ function has_function(functions: List<FnDef>, name: String) -> Bool:
 function type_contains_bytes_depth(type_str: String, records: List<RecordDef>, visited: Set<String>, depth: Int) -> Bool:
     if depth > 64:
         return false
-    if type_str == "Bytes":
+    if type_str == "Bytes" or type_str == "FloatBuffer":
         return true
     if type_str starts with "Optional<" and type_str ends with ">":
         return type_contains_bytes_depth(element_type_of(type_str), records, visited, depth + 1)
@@ -458,7 +458,7 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
             if elem_t != "Int" and elem_t != "Float" and elem_t != "Bool" and elem_t != "String" and not has_record(records, elem_t):
                 append TypeError(line=expr.line, message="Set element type must be Int, Float, Bool, String, or record, got " + elem_t) to errs
             else if type_contains_bytes_depth(elem_t, records, empty_vis, 0):
-                append TypeError(line=expr.line, message="Set element type cannot contain Bytes: " + elem_t) to errs
+                append TypeError(line=expr.line, message="Set element type cannot contain Bytes or FloatBuffer: " + elem_t) to errs
         for i from 1 to num_elems - 1:
             define er: InferResult as infer_expr_depth(expr.children[i], symbols, records, functions, depth + 1)
             for each e in er.errors:
@@ -606,6 +606,14 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
                 define neg_bv: Int as value of neg_bi_opt
                 append TypeError(line=expr.line, message="Negative bytes index (" + text of neg_bv + ") is not allowed") to errs
             return InferResult(inferred_type="Int", errors=errs)
+        if target_t == "FloatBuffer":
+            if idx_t != "Int" and idx_t != "unknown":
+                append TypeError(line=expr.line, message="float buffer index must be Int, got " + idx_t) to errs
+            define neg_fi_opt: Optional<Int> as extract_negative_int_literal(expr.children[0])
+            if neg_fi_opt is not nothing:
+                define neg_fv: Int as value of neg_fi_opt
+                append TypeError(line=expr.line, message="Negative float buffer index (" + text of neg_fv + ") is not allowed") to errs
+            return InferResult(inferred_type="Float", errors=errs)
         if target_t != "unknown":
             append TypeError(line=expr.line, message="cannot index into type " + target_t) to errs
         return InferResult(inferred_type="unknown", errors=errs)
@@ -746,8 +754,8 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
                 for each e in t_res.errors:
                     append e to errs
                 define t: String as t_res.inferred_type
-                if t != "String" and t != "Bytes" and not (t starts with "List<") and not (t starts with "Set<") and not (t starts with "Map<") and t != "unknown":
-                    append TypeError(line=expr.line, message="length of requires String, Bytes, or collection, got " + t) to errs
+                if t != "String" and t != "Bytes" and t != "FloatBuffer" and not (t starts with "List<") and not (t starts with "Set<") and not (t starts with "Map<") and t != "unknown":
+                    append TypeError(line=expr.line, message="length of requires String, Bytes, FloatBuffer, or collection, got " + t) to errs
             return InferResult(inferred_type="Int", errors=errs)
         if expr.value == "sha256":
             define errs: List<TypeError> as empty List<TypeError>
@@ -777,9 +785,10 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
                 if s_res.inferred_type != "String" and s_res.inferred_type != "unknown":
                     append TypeError(line=expr.line, message="char at target must be String, got " + s_res.inferred_type) to errs
             return InferResult(inferred_type="String", errors=errs)
-        if expr.value == "slice" or expr.value == "bytes_slice":
+        if expr.value == "slice" or expr.value == "bytes_slice" or expr.value == "fbuf_slice":
             define errs: List<TypeError> as empty List<TypeError>
             define is_bs: Bool as expr.value == "bytes_slice"
+            define is_fb: Bool as expr.value == "fbuf_slice"
             if length of expr.children >= 3:
                 define s_res: InferResult as infer_expr_depth(expr.children[0], symbols, records, functions, depth + 1)
                 define f_res: InferResult as infer_expr_depth(expr.children[1], symbols, records, functions, depth + 1)
@@ -790,9 +799,14 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
                     append e to errs
                 for each e in t_res.errors:
                     append e to errs
-                if s_res.inferred_type == "Bytes":
+                if not is_fb and s_res.inferred_type == "Bytes":
                     set is_bs to true
-                if is_bs:
+                if not is_bs and s_res.inferred_type == "FloatBuffer":
+                    set is_fb to true
+                if is_fb:
+                    if s_res.inferred_type != "FloatBuffer" and s_res.inferred_type != "unknown":
+                        append TypeError(line=expr.line, message="float buffer slice target must be FloatBuffer, got " + s_res.inferred_type) to errs
+                else if is_bs:
                     if s_res.inferred_type != "Bytes" and s_res.inferred_type != "unknown":
                         append TypeError(line=expr.line, message="bytes slice target must be Bytes, got " + s_res.inferred_type) to errs
                 else:
@@ -802,18 +816,24 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
                     append TypeError(line=expr.line, message="slice bounds must be Int") to errs
                 define neg_fs_opt: Optional<Int> as extract_negative_int_literal(expr.children[1])
                 if neg_fs_opt is not nothing:
-                    if is_bs:
+                    if is_fb:
+                        append TypeError(line=expr.line, message="float buffer slice start cannot be negative") to errs
+                    else if is_bs:
                         append TypeError(line=expr.line, message="bytes slice start cannot be negative") to errs
                     else:
                         define neg_fv: Int as value of neg_fs_opt
                         append TypeError(line=expr.line, message="Negative string slice index (" + text of neg_fv + ") is not allowed") to errs
                 define neg_ts_opt: Optional<Int> as extract_negative_int_literal(expr.children[2])
                 if neg_ts_opt is not nothing:
-                    if is_bs:
+                    if is_fb:
+                        append TypeError(line=expr.line, message="float buffer slice end cannot be negative") to errs
+                    else if is_bs:
                         append TypeError(line=expr.line, message="bytes slice end cannot be negative") to errs
                     else:
                         define neg_tv: Int as value of neg_ts_opt
                         append TypeError(line=expr.line, message="Negative string slice index (" + text of neg_tv + ") is not allowed") to errs
+            if is_fb:
+                return InferResult(inferred_type="FloatBuffer", errors=errs)
             if is_bs:
                 return InferResult(inferred_type="Bytes", errors=errs)
             return InferResult(inferred_type="String", errors=errs)
@@ -1151,6 +1171,82 @@ function infer_expr_depth(expr: Node, symbols: List<VarSymbol>, records: List<Re
                 if tr.inferred_type != "String" and tr.inferred_type != "unknown":
                     append TypeError(line=expr.line, message="`base64_decode` requires String, got " + tr.inferred_type) to errs
             return InferResult(inferred_type="Optional<Bytes>", errors=errs)
+        if expr.value == "empty_fbuf":
+            return InferResult(inferred_type="FloatBuffer", errors=empty List<TypeError>)
+        if expr.value == "fbuf_of_size":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is nothing:
+                append TypeError(line=expr.line, message="`float_buffer_of_size` size must be Int") to errs
+            else:
+                define sz_r: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in sz_r.errors:
+                    append e to errs
+                if sz_r.inferred_type != "Int" and sz_r.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`float_buffer_of_size` size must be Int, got " + sz_r.inferred_type) to errs
+                if extract_negative_int_literal(value of expr.child) is not nothing:
+                    append TypeError(line=expr.line, message="float buffer size cannot be negative") to errs
+            return InferResult(inferred_type="FloatBuffer", errors=errs)
+        if expr.value == "fbuf_from_list":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "List<Float>" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`float_buffer_from_list` requires List<Float>, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="FloatBuffer", errors=errs)
+        if expr.value == "list_from_fbuf":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "FloatBuffer" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`list_from_float_buffer` requires FloatBuffer, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="List<Float>", errors=errs)
+        if expr.value == "bytes_from_fbuf":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "FloatBuffer" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`bytes_from_float_buffer` requires FloatBuffer, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="Bytes", errors=errs)
+        if expr.value == "fbuf_from_bytes":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "Bytes" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`float_buffer_from_bytes` requires Bytes, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="Optional<FloatBuffer>", errors=errs)
+        if expr.value == "fbuf_dot":
+            define errs: List<TypeError> as empty List<TypeError>
+            if length of expr.children < 2:
+                append TypeError(line=expr.line, message="`dot product` requires two FloatBuffer operands") to errs
+            else:
+                define lr: InferResult as infer_expr_depth(expr.children[0], symbols, records, functions, depth + 1)
+                define rr: InferResult as infer_expr_depth(expr.children[1], symbols, records, functions, depth + 1)
+                for each e in lr.errors:
+                    append e to errs
+                for each e in rr.errors:
+                    append e to errs
+                if lr.inferred_type != "FloatBuffer" and lr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`float_buffer_dot` left must be FloatBuffer, got " + lr.inferred_type) to errs
+                if rr.inferred_type != "FloatBuffer" and rr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`float_buffer_dot` right must be FloatBuffer, got " + rr.inferred_type) to errs
+            return InferResult(inferred_type="Float", errors=errs)
+        if expr.value == "fbuf_sum":
+            define errs: List<TypeError> as empty List<TypeError>
+            if expr.child is not nothing:
+                define tr: InferResult as infer_expr_depth(value of expr.child, symbols, records, functions, depth + 1)
+                for each e in tr.errors:
+                    append e to errs
+                if tr.inferred_type != "FloatBuffer" and tr.inferred_type != "unknown":
+                    append TypeError(line=expr.line, message="`float_buffer_sum` requires FloatBuffer, got " + tr.inferred_type) to errs
+            return InferResult(inferred_type="Float", errors=errs)
         if expr.value == "random_float_range":
             define errs: List<TypeError> as empty List<TypeError>
             if length of expr.children < 2:
@@ -1735,6 +1831,15 @@ function check_stmt(stmt: Node, symbols: List<VarSymbol>, records: List<RecordDe
                             append TypeError(line=stmt.line, message="Negative bytes index (" + text of neg_bsv + ") is not allowed") to errs
                         if val_t != "Int" and val_t != "unknown":
                             append TypeError(line=stmt.line, message="cannot assign " + val_t + " to byte element of Bytes") to errs
+                    else if base_t == "FloatBuffer":
+                        if idx_inf.inferred_type != "Int" and idx_inf.inferred_type != "unknown":
+                            append TypeError(line=stmt.line, message="float buffer index must be Int, got " + idx_inf.inferred_type) to errs
+                        define neg_fsi_opt: Optional<Int> as extract_negative_int_literal(idx_expr_res.node)
+                        if neg_fsi_opt is not nothing:
+                            define neg_fsv: Int as value of neg_fsi_opt
+                            append TypeError(line=stmt.line, message="Negative float buffer index (" + text of neg_fsv + ") is not allowed") to errs
+                        if val_t != "Float" and val_t != "unknown":
+                            append TypeError(line=stmt.line, message="cannot assign " + val_t + " to element of FloatBuffer") to errs
                     else if base_t starts with "Map<":
                         define map_k: String as map_key_type_of(base_t)
                         if not types_compatible(map_k, idx_inf.inferred_type) and idx_inf.inferred_type != "unknown":
@@ -2240,6 +2345,19 @@ function check_stmt(stmt: Node, symbols: List<VarSymbol>, records: List<RecordDe
             if p_res.inferred_type != "String" and p_res.inferred_type != "unknown":
                 append TypeError(line=stmt.line, message="write_bytes requires String filepath, got " + p_res.inferred_type) to errs
 
+    else if skind == "fill_fbuf":
+        define fb_opt: Optional<String> as lookup_symbol(symbols, stmt.value)
+        if fb_opt is nothing:
+            append TypeError(line=stmt.line, message="cannot fill undeclared variable " + stmt.value) to errs
+        else if (value of fb_opt) != "FloatBuffer":
+            append TypeError(line=stmt.line, message="fill float buffer requires FloatBuffer variable, got " + (value of fb_opt)) to errs
+        if stmt.child is not nothing:
+            define fv_res: InferResult as infer_expr(value of stmt.child, symbols, records, functions)
+            for each e in fv_res.errors:
+                append e to errs
+            if fv_res.inferred_type != "Float" and fv_res.inferred_type != "unknown":
+                append TypeError(line=stmt.line, message="fill float buffer value must be Float, got " + fv_res.inferred_type) to errs
+
     else if skind == "set_env_var":
         if stmt.child is nothing or length of stmt.children == 0:
             append TypeError(line=stmt.line, message="set_env_var missing operands") to errs
@@ -2602,8 +2720,8 @@ function check_file_ast_scoped(root: Node, path: String, call_stack: List<String
             else:
                 if not is_valid_identifier(rec_name):
                     append TypeError(line=stmt.line, message="invalid record identifier: " + rec_name) to all_errors
-                if rec_name == "Bytes":
-                    append TypeError(line=stmt.line, message="cannot redefine built-in type: Bytes") to all_errors
+                if rec_name == "Bytes" or rec_name == "FloatBuffer":
+                    append TypeError(line=stmt.line, message="cannot redefine built-in type: " + rec_name) to all_errors
                 if has_record(records, rec_name):
                     append TypeError(line=stmt.line, message="duplicate record definition " + rec_name) to all_errors
                 else:

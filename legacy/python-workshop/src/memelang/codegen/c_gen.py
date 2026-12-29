@@ -42,6 +42,7 @@ from memelang.ir.schema import (
     BinaryOpExpr,
     BreakStmt,
     BytesFromListExpr,
+    BytesFromFloatBufferExpr,
     BytesFromStringExpr,
     BytesLengthExpr,
     BytesOfSizeExpr,
@@ -60,13 +61,22 @@ from memelang.ir.schema import (
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptyBytesExpr,
+    EmptyFloatBufferExpr,
     EnterRawModeStmt,
     EnvVarExpr,
     ExitRawModeStmt,
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FillFloatBufferStmt,
     FilterCollectionStmt,
+    FloatBufferDotExpr,
+    FloatBufferFromBytesExpr,
+    FloatBufferFromListExpr,
+    FloatBufferLengthExpr,
+    FloatBufferOfSizeExpr,
+    FloatBufferSliceExpr,
+    FloatBufferSumExpr,
     ForEachStmt,
     FormatIntExpr,
     FormatFloatExpr,
@@ -87,6 +97,7 @@ from memelang.ir.schema import (
     IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
+    ListFromFloatBufferExpr,
     ListIndexExpr,
     ListInsertStmt,
     ListLengthExpr,
@@ -227,6 +238,7 @@ def _c_type(meme_type: MemeType | str) -> str:
         "Bool": "bool",
         "String": "const char*",
         "Bytes": "meme_bytes",
+        "FloatBuffer": "meme_float_buffer",
         "Void": "void",
     }
     if meme_type in mapping:
@@ -295,6 +307,21 @@ def _collect_types_from_expr(expr: IRExpr, out: set[str]) -> None:
     elif isinstance(expr, (ReadFileBytesExpr, ReadFileBytesChunkExpr, Base64DecodeExpr)):
         out.add("Bytes")
         out.add("Optional<Bytes>")
+    elif isinstance(expr, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferSliceExpr)):
+        out.add("FloatBuffer")
+    elif isinstance(expr, FloatBufferFromListExpr):
+        out.add("FloatBuffer")
+        out.add("List<Float>")
+    elif isinstance(expr, ListFromFloatBufferExpr):
+        out.add("FloatBuffer")
+        out.add("List<Float>")
+    elif isinstance(expr, BytesFromFloatBufferExpr):
+        out.add("FloatBuffer")
+        out.add("Bytes")
+    elif isinstance(expr, FloatBufferFromBytesExpr):
+        out.add("Bytes")
+        out.add("FloatBuffer")
+        out.add("Optional<FloatBuffer>")
     elif isinstance(expr, ReadKeyExpr):
         out.add("String")
         out.add("Optional<String>")
@@ -336,6 +363,11 @@ class _CGen(BaseGen):
         self.uses_csprng = False
         self.uses_bytes = False
         self.uses_bytes_from_list = False
+        self.uses_fbuf = False
+        self.uses_fbuf_from_list = False
+        self.uses_list_from_fbuf = False
+        self.uses_bytes_from_fbuf = False
+        self.uses_fbuf_from_bytes = False
         self.uses_string_from_bytes = False
         self.uses_base64 = False
         self.uses_base64_decode = False
@@ -387,6 +419,8 @@ class _CGen(BaseGen):
     def _maybe_copy_val(self, val: str, t: str) -> str:
         if t == "Bytes":
             return f"_meme_bytes_copy({val})"
+        if t == "FloatBuffer":
+            return f"_meme_fbuf_copy({val})"
         if t.startswith("List<") and t.endswith(">"):
             el_t = t[5:-1]
             return f"_meme_list_{_mangle_type(el_t)}_copy({val})"
@@ -461,6 +495,12 @@ class _CGen(BaseGen):
                     return f"_meme_bytes_eq({left}, {right})"
                 if expr.op == "!=":
                     return f"(!_meme_bytes_eq({left}, {right}))"
+            if left_t == "FloatBuffer":
+                self.uses_fbuf = True
+                if expr.op == "==":
+                    return f"_meme_fbuf_eq({left}, {right})"
+                if expr.op == "!=":
+                    return f"(!_meme_fbuf_eq({left}, {right}))"
 
             if left_t == "String":
                 self.uses_str_helpers = True
@@ -546,6 +586,9 @@ class _CGen(BaseGen):
             if tgt_t == "Bytes":
                 self.uses_bytes = True
                 return f"_meme_bytes_get({tgt}, {idx})"
+            if tgt_t == "FloatBuffer":
+                self.uses_fbuf = True
+                return f"_meme_fbuf_get({tgt}, {idx})"
             if tgt_t.startswith("Map<"):
                 k_t, v_t = _map_types_of(tgt_t)  # type: ignore[misc]
                 m_type = f"{_mangle_type(k_t)}_{_mangle_type(v_t)}"
@@ -1049,6 +1092,58 @@ class _CGen(BaseGen):
             self.uses_base64_decode = True
             return f"_meme_base64_decode({self.gen_expr(expr.target, scope, 'String')})"
 
+        if isinstance(expr, EmptyFloatBufferExpr):
+            self.uses_fbuf = True
+            return "_meme_fbuf_new()"
+
+        if isinstance(expr, FloatBufferOfSizeExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_of_size({self.gen_expr(expr.size, scope, 'Int')})"
+
+        if isinstance(expr, FloatBufferFromListExpr):
+            self.uses_fbuf = True
+            self.uses_fbuf_from_list = True
+            return f"_meme_fbuf_from_list({self.gen_expr(expr.target, scope, 'List<Float>')})"
+
+        if isinstance(expr, ListFromFloatBufferExpr):
+            self.uses_fbuf = True
+            self.uses_list_from_fbuf = True
+            return f"_meme_list_from_fbuf({self.gen_expr(expr.target, scope, 'FloatBuffer')})"
+
+        if isinstance(expr, BytesFromFloatBufferExpr):
+            self.uses_fbuf = True
+            self.uses_bytes = True
+            self.uses_bytes_from_fbuf = True
+            return f"_meme_bytes_from_fbuf({self.gen_expr(expr.target, scope, 'FloatBuffer')})"
+
+        if isinstance(expr, FloatBufferFromBytesExpr):
+            self.uses_fbuf = True
+            self.uses_bytes = True
+            self.uses_fbuf_from_bytes = True
+            return f"_meme_fbuf_from_bytes({self.gen_expr(expr.target, scope, 'Bytes')})"
+
+        if isinstance(expr, FloatBufferLengthExpr):
+            self.uses_fbuf = True
+            return f"((int64_t)({self.gen_expr(expr.target, scope, 'FloatBuffer')}).len)"
+
+        if isinstance(expr, FloatBufferSliceExpr):
+            self.uses_fbuf = True
+            return (
+                f"_meme_fbuf_slice({self.gen_expr(expr.target, scope, 'FloatBuffer')}, "
+                f"{self.gen_expr(expr.start, scope, 'Int')}, {self.gen_expr(expr.end, scope, 'Int')})"
+            )
+
+        if isinstance(expr, FloatBufferDotExpr):
+            self.uses_fbuf = True
+            return (
+                f"_meme_fbuf_dot({self.gen_expr(expr.left, scope, 'FloatBuffer')}, "
+                f"{self.gen_expr(expr.right, scope, 'FloatBuffer')})"
+            )
+
+        if isinstance(expr, FloatBufferSumExpr):
+            self.uses_fbuf = True
+            return f"_meme_fbuf_sum({self.gen_expr(expr.target, scope, 'FloatBuffer')})"
+
         if isinstance(expr, ReadKeyExpr):
             self.uses_read_key = True
             if expr.timeout_ms is None:
@@ -1163,6 +1258,11 @@ class _CGen(BaseGen):
                 idx = self.gen_expr(stmt.index, scope, "Int")
                 val = self.gen_expr(stmt.value, scope, "Int")
                 return [f"{pad}_meme_bytes_set(&{tgt}, {idx}, {val});"]
+            if col_t == "FloatBuffer":
+                self.uses_fbuf = True
+                idx = self.gen_expr(stmt.index, scope, "Int")
+                val = self.gen_expr(stmt.value, scope, "Float")
+                return [f"{pad}_meme_fbuf_set(&{tgt}, {idx}, {val});"]
             el_t = col_t[5:-1] if col_t.startswith("List<") else "Int"
             m_type = _mangle_type(el_t)
             idx = self.gen_expr(stmt.index, scope)
@@ -1472,6 +1572,11 @@ class _CGen(BaseGen):
             data = self.gen_expr(stmt.data, scope, "Bytes")
             return [f"{pad}_meme_write_file_bytes({path}, {data});"]
 
+        if isinstance(stmt, FillFloatBufferStmt):
+            self.uses_fbuf = True
+            val = self.gen_expr(stmt.value, scope, "Float")
+            return [f"{pad}_meme_fbuf_fill(&{_c_ident(stmt.target)}, {val});"]
+
         if isinstance(stmt, WriteJsonStmt):
             self.uses_str_helpers = True
             self.uses_file_io = True
@@ -1577,6 +1682,8 @@ class _CGen(BaseGen):
             return "_meme_fmt_string"
         if meme_type == "Bytes":
             return "_meme_fmt_bytes"
+        if meme_type == "FloatBuffer":
+            return "_meme_fmt_float_buffer"
         if meme_type.startswith("List<") and meme_type.endswith(">"):
             inner = meme_type[5:-1]
             return f"_meme_fmt_list_{_mangle_type(inner)}"
@@ -1605,6 +1712,7 @@ class _CGen(BaseGen):
             if (
                 p.param_type.startswith("List<")
                 or p.param_type == "Bytes"
+                or p.param_type == "FloatBuffer"
                 or p.param_type.startswith("Map<")
                 or p.param_type.startswith("Set<")
                 or p.param_type.startswith("Optional<")
@@ -1622,6 +1730,8 @@ class _CGen(BaseGen):
 def _c_copy_expr(t: str, val: str, gen: _CGen) -> str:
     if t == "Bytes":
         return f"_meme_bytes_copy({val})"
+    if t == "FloatBuffer":
+        return f"_meme_fbuf_copy({val})"
     if t.startswith("List<") and t.endswith(">"):
         el_t = t[5:-1]
         return f"_meme_list_{_mangle_type(el_t)}_copy({val})"
@@ -1742,6 +1852,8 @@ def _emit_list_body(el_t: str, gen: _CGen) -> list[str]:
         elem_eq = '(strcmp(a.data[i] ? a.data[i] : "", b.data[i] ? b.data[i] : "") == 0)'
     elif el_t == "Bytes":
         elem_eq = "_meme_bytes_eq(a.data[i], b.data[i])"
+    elif el_t == "FloatBuffer":
+        elem_eq = "_meme_fbuf_eq(a.data[i], b.data[i])"
     elif el_t in gen.records:
         elem_eq = f"{_c_ident(el_t)}_eq(a.data[i], b.data[i])"
     elif el_t.startswith("List<") and el_t.endswith(">"):
@@ -1988,6 +2100,8 @@ def _emit_map_body(k_t: str, v_t: str, gen: _CGen) -> list[str]:
         val_eq = '(strcmp(a.data[i].value ? a.data[i].value : "", b.data[i].value ? b.data[i].value : "") == 0)'
     elif v_t == "Bytes":
         val_eq = "_meme_bytes_eq(a.data[i].value, b.data[i].value)"
+    elif v_t == "FloatBuffer":
+        val_eq = "_meme_fbuf_eq(a.data[i].value, b.data[i].value)"
     elif v_t in gen.records:
         val_eq = f"{_c_ident(v_t)}_eq(a.data[i].value, b.data[i].value)"
     elif v_t.startswith("List<") and v_t.endswith(">"):
@@ -2370,6 +2484,8 @@ def _emit_opt_body(inner: str, gen: _CGen) -> list[str]:
         val_eq = '(strcmp(a.value ? a.value : "", b.value ? b.value : "") == 0)'
     elif inner == "Bytes":
         val_eq = "_meme_bytes_eq(a.value, b.value)"
+    elif inner == "FloatBuffer":
+        val_eq = "_meme_fbuf_eq(a.value, b.value)"
     elif inner.startswith("List<") and inner.endswith(">"):
         el_t = inner[5:-1]
         val_eq = f"_meme_list_{_mangle_type(el_t)}_eq(a.value, b.value)"
@@ -2457,6 +2573,8 @@ def _emit_record_body(r: RecordDefStmt, gen: _CGen) -> list[str]:
                 conds.append(f'(strcmp(a.{f_ident} ? a.{f_ident} : "", b.{f_ident} ? b.{f_ident} : "") == 0)')
             elif f.field_type == "Bytes":
                 conds.append(f"_meme_bytes_eq(a.{f_ident}, b.{f_ident})")
+            elif f.field_type == "FloatBuffer":
+                conds.append(f"_meme_fbuf_eq(a.{f_ident}, b.{f_ident})")
             elif f.field_type in gen.records:
                 conds.append(f"{_c_ident(f.field_type)}_eq(a.{f_ident}, b.{f_ident})")
             elif f.field_type.startswith("List<") and f.field_type.endswith(">"):
@@ -3144,6 +3262,11 @@ def generate_c(ir: ProgramIR) -> str:
                 for f_type in gen.records[t].values():
                     used_types.add(f_type)
         expanded = len(used_types) > prev_len
+
+    if "Bytes" in used_types:
+        gen.uses_bytes = True
+    if "FloatBuffer" in used_types:
+        gen.uses_fbuf = True
 
     # Identify distinct lists, maps, optionals
     list_elem_types: list[str] = ["Int", "Float", "String", "Bool"]
@@ -6213,6 +6336,154 @@ def generate_c(ir: ProgramIR) -> str:
             "",
         ])
 
+    fbuf_core_helpers: list[str] = []
+    if gen.uses_fbuf:
+        fbuf_core_helpers = [
+            "typedef struct { double* data; int64_t len; int64_t cap; int64_t* rc; } meme_float_buffer;",
+            "static inline meme_float_buffer _meme_fbuf_new(void) {",
+            "    meme_float_buffer fb; fb.data = NULL; fb.len = 0; fb.cap = 0; fb.rc = NULL; return fb;",
+            "}",
+            "static inline meme_float_buffer _meme_fbuf_copy(meme_float_buffer fb) {",
+            "    if (fb.rc) { (*fb.rc)++; }",
+            "    return fb;",
+            "}",
+            "static inline void _meme_fbuf_detach(meme_float_buffer* fb) {",
+            "    if (fb->rc && *fb->rc > 1) {",
+            "        (*fb->rc)--;",
+            "        int64_t ncap = fb->len > 0 ? fb->len : 4;",
+            "        double* nd = (double*)malloc((size_t)ncap * sizeof(double));",
+            "        int64_t* nrc = (int64_t*)malloc(sizeof(int64_t));",
+            "        if (!nd || !nrc) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "        *nrc = 1;",
+            "        if (fb->len > 0 && fb->data) memcpy(nd, fb->data, (size_t)fb->len * sizeof(double));",
+            "        fb->data = nd; fb->cap = ncap; fb->rc = nrc;",
+            "    }",
+            "}",
+            "static inline bool _meme_fbuf_eq(meme_float_buffer a, meme_float_buffer b) {",
+            "    if (a.len != b.len) return false;",
+            "    for (int64_t i = 0; i < a.len; ++i) { if (a.data[i] != b.data[i]) return false; }",
+            "    return true;",
+            "}",
+            "static inline meme_float_buffer _meme_fbuf_of_size(int64_t n) {",
+            "    if (n < 0 || n > 33554432LL) {",
+            "        fprintf(stderr, \"Error: float buffer size out of range (0..33554432)\\n\");",
+            "        exit(1);",
+            "    }",
+            "    if (n == 0) return _meme_fbuf_new();",
+            "    meme_float_buffer fb;",
+            "    fb.data = (double*)calloc((size_t)n, sizeof(double));",
+            "    fb.rc = (int64_t*)malloc(sizeof(int64_t));",
+            "    if (!fb.data || !fb.rc) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    *fb.rc = 1; fb.len = n; fb.cap = n;",
+            "    return fb;",
+            "}",
+            "static inline meme_float_buffer _meme_fbuf_from_raw(const double* src, int64_t n) {",
+            "    if (n <= 0) return _meme_fbuf_new();",
+            "    meme_float_buffer fb;",
+            "    fb.data = (double*)malloc((size_t)n * sizeof(double));",
+            "    fb.rc = (int64_t*)malloc(sizeof(int64_t));",
+            "    if (!fb.data || !fb.rc) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    memcpy(fb.data, src, (size_t)n * sizeof(double));",
+            "    *fb.rc = 1; fb.len = n; fb.cap = n;",
+            "    return fb;",
+            "}",
+            "static inline double _meme_fbuf_get(meme_float_buffer fb, int64_t idx) {",
+            "    if (idx < 0 || idx >= fb.len) {",
+            "        fprintf(stderr, \"Error: float buffer index out of range\\n\");",
+            "        exit(1);",
+            "    }",
+            "    return fb.data[idx];",
+            "}",
+            "static inline void _meme_fbuf_set(meme_float_buffer* fb, int64_t idx, double val) {",
+            "    if (idx < 0 || idx >= fb->len) {",
+            "        fprintf(stderr, \"Error: float buffer index out of range\\n\");",
+            "        exit(1);",
+            "    }",
+            "    _meme_fbuf_detach(fb);",
+            "    fb->data[idx] = val;",
+            "}",
+            "static inline meme_float_buffer _meme_fbuf_slice(meme_float_buffer fb, int64_t start, int64_t end) {",
+            "    int64_t s = start < 0 ? 0 : (start > fb.len ? fb.len : start);",
+            "    int64_t e = end < 0 ? 0 : (end > fb.len ? fb.len : end);",
+            "    if (e <= s) return _meme_fbuf_new();",
+            "    return _meme_fbuf_from_raw(fb.data + s, e - s);",
+            "}",
+            "static inline void _meme_fbuf_fill(meme_float_buffer* fb, double val) {",
+            "    if (fb->len == 0) return;",
+            "    _meme_fbuf_detach(fb);",
+            "    for (int64_t i = 0; i < fb->len; ++i) fb->data[i] = val;",
+            "}",
+            "static inline double _meme_fbuf_dot(meme_float_buffer a, meme_float_buffer b) {",
+            "    if (a.len != b.len) {",
+            "        fprintf(stderr, \"Error: float buffer length mismatch\\n\");",
+            "        exit(1);",
+            "    }",
+            "    double acc = 0.0;",
+            "    for (int64_t i = 0; i < a.len; ++i) acc += a.data[i] * b.data[i];",
+            "    return acc;",
+            "}",
+            "static inline double _meme_fbuf_sum(meme_float_buffer fb) {",
+            "    double acc = 0.0;",
+            "    for (int64_t i = 0; i < fb.len; ++i) acc += fb.data[i];",
+            "    return acc;",
+            "}",
+            "static inline const char* _meme_fmt_float_buffer(meme_float_buffer fb) {",
+            "    char* buf = (char*)malloc(48);",
+            "    if (!buf) { printf(\"Error: out of memory\\n\"); exit(1); }",
+            "    snprintf(buf, 48, \"FloatBuffer(%lld)\", (long long)fb.len);",
+            "    return buf;",
+            "}",
+            "",
+        ]
+
+    fbuf_late_helpers: list[str] = []
+    if gen.uses_fbuf_from_list:
+        fbuf_late_helpers.extend([
+            "static inline meme_float_buffer _meme_fbuf_from_list(meme_list_Float xs) {",
+            "    return _meme_fbuf_from_raw(xs.data, xs.len);",
+            "}",
+            "",
+        ])
+    if gen.uses_list_from_fbuf:
+        fbuf_late_helpers.extend([
+            "static inline meme_list_Float _meme_list_from_fbuf(meme_float_buffer fb) {",
+            "    meme_list_Float out = _meme_list_Float_new();",
+            "    for (int64_t i = 0; i < fb.len; ++i) _meme_list_Float_append(&out, fb.data[i]);",
+            "    return out;",
+            "}",
+            "",
+        ])
+    if gen.uses_bytes_from_fbuf:
+        fbuf_late_helpers.extend([
+            "static inline meme_bytes _meme_bytes_from_fbuf(meme_float_buffer fb) {",
+            "    if (fb.len == 0) return _meme_bytes_new();",
+            "    meme_bytes out = _meme_bytes_of_size(fb.len * 8);",
+            "    for (int64_t i = 0; i < fb.len; ++i) {",
+            "        uint64_t bits = 0; memcpy(&bits, &fb.data[i], 8);",
+            "        for (int b = 0; b < 8; ++b) out.data[i * 8 + b] = (uint8_t)((bits >> (b * 8)) & 0xFFULL);",
+            "    }",
+            "    return out;",
+            "}",
+            "",
+        ])
+    if gen.uses_fbuf_from_bytes:
+        fbuf_late_helpers.extend([
+            "static inline meme_opt_FloatBuffer _meme_fbuf_from_bytes(meme_bytes b) {",
+            "    if (b.len % 8 != 0) return (meme_opt_FloatBuffer){0};",
+            "    int64_t n = b.len / 8;",
+            "    if (n == 0) return (meme_opt_FloatBuffer){ .present = true, .value = _meme_fbuf_new() };",
+            "    meme_float_buffer fb = _meme_fbuf_of_size(n);",
+            "    for (int64_t i = 0; i < n; ++i) {",
+            "        uint64_t bits = 0;",
+            "        for (int j = 0; j < 8; ++j) bits |= ((uint64_t)b.data[i * 8 + j]) << (j * 8);",
+            "        double v = 0.0; memcpy(&v, &bits, 8);",
+            "        fb.data[i] = v;",
+            "    }",
+            "    return (meme_opt_FloatBuffer){ .present = true, .value = fb };",
+            "}",
+            "",
+        ])
+
     out = (
         headers
         + record_fwd_decls
@@ -6225,6 +6496,7 @@ def generate_c(ir: ProgramIR) -> str:
         + random_helpers
         + csprng_helpers
         + bytes_core_helpers
+        + fbuf_core_helpers
         + json_helpers
         + struct_decls
         + all_protos
@@ -6239,6 +6511,7 @@ def generate_c(ir: ProgramIR) -> str:
         + process_helpers
         + terminal_helpers
         + bytes_late_helpers
+        + fbuf_late_helpers
         + fn_fwd_decls
         + fn_blocks
         + main_lines

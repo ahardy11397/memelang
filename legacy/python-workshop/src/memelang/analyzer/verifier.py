@@ -24,6 +24,7 @@ from memelang.ir.schema import (
     BinaryOpExpr,
     BreakStmt,
     BytesFromListExpr,
+    BytesFromFloatBufferExpr,
     BytesFromStringExpr,
     BytesLengthExpr,
     BytesOfSizeExpr,
@@ -42,6 +43,7 @@ from memelang.ir.schema import (
     CurrentEpochExpr,
     DeleteFileStmt,
     EmptyBytesExpr,
+    EmptyFloatBufferExpr,
     EmptySetExpr,
     EnterRawModeStmt,
     EnvVarExpr,
@@ -49,7 +51,15 @@ from memelang.ir.schema import (
     ExitStmt,
     FailStmt,
     FileExistsExpr,
+    FillFloatBufferStmt,
     FilterCollectionStmt,
+    FloatBufferDotExpr,
+    FloatBufferFromBytesExpr,
+    FloatBufferFromListExpr,
+    FloatBufferLengthExpr,
+    FloatBufferOfSizeExpr,
+    FloatBufferSliceExpr,
+    FloatBufferSumExpr,
     FloatOfExpr,
     ForEachStmt,
     FormatIntExpr,
@@ -68,6 +78,7 @@ from memelang.ir.schema import (
     IsTerminalExpr,
     ListAppendStmt,
     ListFilesExpr,
+    ListFromFloatBufferExpr,
     ListIndexExpr,
     ListInsertStmt,
     ListLengthExpr,
@@ -265,6 +276,7 @@ _COLLECTION_MUTATION_STMTS = (
     ListRemoveStmt,
     SetAddStmt,
     SetRemoveStmt,
+    FillFloatBufferStmt,
 )
 
 
@@ -628,9 +640,9 @@ def _validate_identifier(name: str, kind: str, stmt_idx: int | None = None) -> N
 
 
 def _reject_builtin_record(name: str, stmt_idx: int | None = None) -> None:
-    if name == "Bytes":
+    if name in ("Bytes", "FloatBuffer"):
         raise StaticVerificationError(
-            "cannot redefine built-in type: Bytes", stmt_idx
+            f"cannot redefine built-in type: {name}", stmt_idx
         )
     if name in BUILTIN_RECORDS:
         raise StaticVerificationError(
@@ -738,7 +750,7 @@ class _StaticChecker:
             if allow_void:
                 return
             raise StaticVerificationError("Type `Void` is not allowed here", stmt_idx)
-        if meme_type in ("Int", "Float", "Bool", "String", "Bytes"):
+        if meme_type in ("Int", "Float", "Bool", "String", "Bytes", "FloatBuffer"):
             return
         if meme_type in self.records:
             return
@@ -771,14 +783,14 @@ class _StaticChecker:
                 )
             if self._type_contains_bytes(set_t):
                 raise StaticVerificationError(
-                    f"Set element type cannot contain Bytes: `{set_t}`", stmt_idx
+                    f"Set element type cannot contain Bytes or FloatBuffer: `{set_t}`", stmt_idx
                 )
             self._validate_type(set_t, stmt_idx, allow_void=False)
             return
         raise StaticVerificationError(f"Unknown type `{meme_type}`", stmt_idx)
 
     def _type_contains_bytes(self, meme_type: str, visited: set[str] | None = None) -> bool:
-        if meme_type == "Bytes":
+        if meme_type in ("Bytes", "FloatBuffer"):
             return True
         opt_t = _optional_type_of(meme_type)
         if opt_t is not None:
@@ -1057,6 +1069,19 @@ class _StaticChecker:
                         stmt_idx,
                     )
                 return "Int"
+            if target_t == "FloatBuffer":
+                idx_t = self.infer_expr_type(expr.index, scope, stmt_idx)
+                if idx_t != "Int":
+                    raise StaticVerificationError(
+                        f"FloatBuffer index must be Int, got {idx_t}", stmt_idx
+                    )
+                neg_idx = _extract_negative_int_literal(expr.index)
+                if neg_idx is not None:
+                    raise StaticVerificationError(
+                        f"Negative float buffer index ({neg_idx}) is not allowed",
+                        stmt_idx,
+                    )
+                return "Float"
             map_t = _map_types_of(target_t)
             if map_t is not None:
                 k_t, v_t = map_t
@@ -1629,6 +1654,54 @@ class _StaticChecker:
             self._expect_type(expr.target, "String", scope, stmt_idx, "`base64_decode` requires String")
             return "Optional<Bytes>"
 
+        if isinstance(expr, EmptyFloatBufferExpr):
+            return "FloatBuffer"
+
+        if isinstance(expr, FloatBufferOfSizeExpr):
+            self._expect_type(expr.size, "Int", scope, stmt_idx, "`float_buffer_of_size` size must be Int")
+            if _extract_negative_int_literal(expr.size) is not None:
+                raise StaticVerificationError("float buffer size cannot be negative", stmt_idx)
+            return "FloatBuffer"
+
+        if isinstance(expr, FloatBufferFromListExpr):
+            self._expect_type(expr.target, "List<Float>", scope, stmt_idx, "`float_buffer_from_list` requires List<Float>")
+            return "FloatBuffer"
+
+        if isinstance(expr, ListFromFloatBufferExpr):
+            self._expect_type(expr.target, "FloatBuffer", scope, stmt_idx, "`list_from_float_buffer` requires FloatBuffer")
+            return "List<Float>"
+
+        if isinstance(expr, BytesFromFloatBufferExpr):
+            self._expect_type(expr.target, "FloatBuffer", scope, stmt_idx, "`bytes_from_float_buffer` requires FloatBuffer")
+            return "Bytes"
+
+        if isinstance(expr, FloatBufferFromBytesExpr):
+            self._expect_type(expr.target, "Bytes", scope, stmt_idx, "`float_buffer_from_bytes` requires Bytes")
+            return "Optional<FloatBuffer>"
+
+        if isinstance(expr, FloatBufferLengthExpr):
+            self._expect_type(expr.target, "FloatBuffer", scope, stmt_idx, "`float_buffer_length` requires FloatBuffer")
+            return "Int"
+
+        if isinstance(expr, FloatBufferSliceExpr):
+            self._expect_type(expr.target, "FloatBuffer", scope, stmt_idx, "`float_buffer_slice` requires FloatBuffer target")
+            self._expect_type(expr.start, "Int", scope, stmt_idx, "`float_buffer_slice` start must be Int")
+            self._expect_type(expr.end, "Int", scope, stmt_idx, "`float_buffer_slice` end must be Int")
+            if _extract_negative_int_literal(expr.start) is not None:
+                raise StaticVerificationError("float buffer slice start cannot be negative", stmt_idx)
+            if _extract_negative_int_literal(expr.end) is not None:
+                raise StaticVerificationError("float buffer slice end cannot be negative", stmt_idx)
+            return "FloatBuffer"
+
+        if isinstance(expr, FloatBufferDotExpr):
+            self._expect_type(expr.left, "FloatBuffer", scope, stmt_idx, "`float_buffer_dot` left must be FloatBuffer")
+            self._expect_type(expr.right, "FloatBuffer", scope, stmt_idx, "`float_buffer_dot` right must be FloatBuffer")
+            return "Float"
+
+        if isinstance(expr, FloatBufferSumExpr):
+            self._expect_type(expr.target, "FloatBuffer", scope, stmt_idx, "`float_buffer_sum` requires FloatBuffer")
+            return "Float"
+
         if isinstance(expr, (ReadJsonRecordExpr, ReadJsonRecordsExpr)):
             self._expect_type(
                 expr.filepath,
@@ -1809,7 +1882,7 @@ class _StaticChecker:
                 )
             if self._type_contains_bytes(expr.element_type):
                 raise StaticVerificationError(
-                    f"Set element type cannot contain Bytes: `{expr.element_type}`",
+                    f"Set element type cannot contain Bytes or FloatBuffer: `{expr.element_type}`",
                     stmt_idx,
                 )
             return cast(MemeType, f"Set<{expr.element_type}>")
@@ -1823,7 +1896,7 @@ class _StaticChecker:
                 )
             if self._type_contains_bytes(expr.element_type):
                 raise StaticVerificationError(
-                    f"Set element type cannot contain Bytes: `{expr.element_type}`",
+                    f"Set element type cannot contain Bytes or FloatBuffer: `{expr.element_type}`",
                     stmt_idx,
                 )
             for el in expr.elements:
@@ -2066,6 +2139,28 @@ class _StaticChecker:
                 if val_t != "Int":
                     raise StaticVerificationError(
                         f"Cannot assign {val_t} to byte element of Bytes", stmt_idx
+                    )
+                return False
+            if target_t == "FloatBuffer":
+                if stmt.nested_index is not None:
+                    raise StaticVerificationError(
+                        "Cannot nested-index into FloatBuffer", stmt_idx
+                    )
+                idx_t = self.infer_expr_type(stmt.index, scope, stmt_idx)
+                if idx_t != "Int":
+                    raise StaticVerificationError(
+                        f"`float buffer` set index must be Int, got {idx_t}", stmt_idx
+                    )
+                neg_idx = _extract_negative_int_literal(stmt.index)
+                if neg_idx is not None:
+                    raise StaticVerificationError(
+                        f"Negative float buffer index ({neg_idx}) is not allowed",
+                        stmt_idx,
+                    )
+                val_t = self.infer_expr_type(stmt.value, scope, stmt_idx)
+                if val_t != "Float":
+                    raise StaticVerificationError(
+                        f"Cannot assign {val_t} to element of FloatBuffer", stmt_idx
                     )
                 return False
             elem_t = _element_type_of(target_t)
@@ -2577,6 +2672,23 @@ class _StaticChecker:
             )
             return False
 
+        if isinstance(stmt, FillFloatBufferStmt):
+            target_t = scope.lookup(stmt.target)
+            if target_t is None:
+                raise StaticVerificationError(
+                    f"Cannot fill undeclared variable `{stmt.target}`", stmt_idx
+                )
+            if target_t != "FloatBuffer":
+                raise StaticVerificationError(
+                    f"`fill float buffer` requires FloatBuffer variable, got {target_t}", stmt_idx
+                )
+            val_t = self.infer_expr_type(stmt.value, scope, stmt_idx)
+            if val_t != "Float":
+                raise StaticVerificationError(
+                    f"`fill float buffer` value must be Float, got {val_t}", stmt_idx
+                )
+            return False
+
         if isinstance(stmt, WriteJsonStmt):
             self._expect_type(
                 stmt.filepath, "String", scope, stmt_idx, "`write_json` filepath must be String"
@@ -2699,6 +2811,7 @@ _REFERENCE_DEST_STMTS = (
     ListInsertStmt,
     ListSetIndexStmt,
     ListRemoveStmt,
+    FillFloatBufferStmt,
     RecordSetFieldStmt,
     MapSetStmt,
     SetAddStmt,
@@ -2731,6 +2844,7 @@ _MUTATE_DEST_STMTS = (
     ListInsertStmt,
     ListSetIndexStmt,
     ListRemoveStmt,
+    FillFloatBufferStmt,
     SortCollectionStmt,
     ClampCollectionStmt,
     FilterCollectionStmt,

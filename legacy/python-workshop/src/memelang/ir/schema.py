@@ -622,7 +622,59 @@ class Base64DecodeExpr(IRNode):
     target: IRExpr
 
 
-IRExpr = Annotated[
+class EmptyFloatBufferExpr(IRNode):
+    expr_type: Literal["empty_float_buffer"] = "empty_float_buffer"
+
+
+class FloatBufferOfSizeExpr(IRNode):
+    expr_type: Literal["float_buffer_of_size"] = "float_buffer_of_size"
+    size: IRExpr
+
+
+class FloatBufferFromListExpr(IRNode):
+    expr_type: Literal["float_buffer_from_list"] = "float_buffer_from_list"
+    target: IRExpr
+
+
+class ListFromFloatBufferExpr(IRNode):
+    expr_type: Literal["list_from_float_buffer"] = "list_from_float_buffer"
+    target: IRExpr
+
+
+class BytesFromFloatBufferExpr(IRNode):
+    expr_type: Literal["bytes_from_float_buffer"] = "bytes_from_float_buffer"
+    target: IRExpr
+
+
+class FloatBufferFromBytesExpr(IRNode):
+    expr_type: Literal["float_buffer_from_bytes"] = "float_buffer_from_bytes"
+    target: IRExpr
+
+
+class FloatBufferLengthExpr(IRNode):
+    expr_type: Literal["float_buffer_length"] = "float_buffer_length"
+    target: IRExpr
+
+
+class FloatBufferSliceExpr(IRNode):
+    expr_type: Literal["float_buffer_slice"] = "float_buffer_slice"
+    target: IRExpr
+    start: IRExpr
+    end: IRExpr
+
+
+class FloatBufferDotExpr(IRNode):
+    expr_type: Literal["float_buffer_dot"] = "float_buffer_dot"
+    left: IRExpr
+    right: IRExpr
+
+
+class FloatBufferSumExpr(IRNode):
+    expr_type: Literal["float_buffer_sum"] = "float_buffer_sum"
+    target: IRExpr
+
+
+type IRExpr = Annotated[
     LiteralExpr
     | ListLiteralExpr
     | VarRefExpr
@@ -711,7 +763,17 @@ IRExpr = Annotated[
     | ReadFileBytesExpr
     | ReadFileBytesChunkExpr
     | Base64EncodeExpr
-    | Base64DecodeExpr,
+    | Base64DecodeExpr
+    | EmptyFloatBufferExpr
+    | FloatBufferOfSizeExpr
+    | FloatBufferFromListExpr
+    | ListFromFloatBufferExpr
+    | BytesFromFloatBufferExpr
+    | FloatBufferFromBytesExpr
+    | FloatBufferLengthExpr
+    | FloatBufferSliceExpr
+    | FloatBufferDotExpr
+    | FloatBufferSumExpr,
     Field(discriminator="expr_type"),
 ]
 
@@ -1102,7 +1164,14 @@ class WriteFileBytesStmt(IRNode):
     source_line: int | None = None
 
 
-IRStatement = Annotated[
+class FillFloatBufferStmt(IRNode):
+    op: Literal["fill_float_buffer"] = "fill_float_buffer"
+    target: str
+    value: IRExpr
+    source_line: int | None = None
+
+
+type IRStatement = Annotated[
     VarDeclStmt
     | AssignStmt
     | CompoundAssignStmt
@@ -1150,7 +1219,8 @@ IRStatement = Annotated[
     | PrintRawStmt
     | SleepMsStmt
     | SeedRandomStmt
-    | WriteFileBytesStmt,
+    | WriteFileBytesStmt
+    | FillFloatBufferStmt,
     Field(discriminator="op"),
 ]
 
@@ -1336,6 +1406,17 @@ ReadFileBytesChunkExpr.model_rebuild()
 Base64EncodeExpr.model_rebuild()
 Base64DecodeExpr.model_rebuild()
 WriteFileBytesStmt.model_rebuild()
+EmptyFloatBufferExpr.model_rebuild()
+FloatBufferOfSizeExpr.model_rebuild()
+FloatBufferFromListExpr.model_rebuild()
+ListFromFloatBufferExpr.model_rebuild()
+BytesFromFloatBufferExpr.model_rebuild()
+FloatBufferFromBytesExpr.model_rebuild()
+FloatBufferLengthExpr.model_rebuild()
+FloatBufferSliceExpr.model_rebuild()
+FloatBufferDotExpr.model_rebuild()
+FloatBufferSumExpr.model_rebuild()
+FillFloatBufferStmt.model_rebuild()
 AmbiguityCandidate.model_rebuild()
 AmbiguityDiagnostic.model_rebuild()
 SynthesisResult.model_rebuild()
