@@ -2,7 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/ahardy11397/memelang?include_prereleases&label=release)](https://github.com/ahardy11397/memelang/releases/latest) [![Release Build](https://github.com/ahardy11397/memelang/actions/workflows/release.yml/badge.svg)](https://github.com/ahardy11397/memelang/actions/workflows/release.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Website](https://img.shields.io/badge/website-memelang.hardytech.us-2ea44f)](https://memelang.hardytech.us)
 
-**Memelang** is an experimental programming language in which programs are written in **plain English**. You write a `.meme` file, the compiler parses your English into a strictly-typed Intermediate Representation, statically verifies it for type errors and unresolvable ambiguity, and emits a native executable. Current release: **v0.8.1**.
+**Memelang** is an experimental programming language in which programs are written in **plain English**. You write a `.meme` file, the compiler parses your English into a strictly-typed Intermediate Representation, statically verifies it for type errors and unresolvable ambiguity, and emits a native executable. Current release: **v0.8.2**.
 
 The shipped toolchain is **fully native**: the compiler itself is written in Memelang, transpiled to C by its own transpiler, and compiled to a static binary. There is no Python, no interpreter, and no VM anywhere in the path from source to executable. The only requirement beyond the compiler binary is any C compiler (`cc`) on your PATH.
 
@@ -18,13 +18,13 @@ The shipped toolchain is **fully native**: the compiler itself is written in Mem
   ```
 - **Direct tarball download (current Linux x86_64 release — no install step, no dependency manager):**
   ```bash
-  curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.8.1/memelang-v0.8.1-linux-x86_64.tar.gz
-  tar xzf memelang-v0.8.1-linux-x86_64.tar.gz
+  curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.8.2/memelang-v0.8.2-linux-x86_64.tar.gz
+  tar xzf memelang-v0.8.2-linux-x86_64.tar.gz
 
   printf 'print "hello, world"\n' > hello.meme
   ./memelang run hello.meme
   ```
-  The **v0.8.1** release ships tarballs plus `SHA256SUMS` for `linux-x86_64`, `linux-aarch64`, `macos-arm64`, and `macos-x86_64` (see [docs/RELEASING.md](docs/RELEASING.md)). The one-line installer detects your platform and verifies the checksum.
+  The **v0.8.2** release ships tarballs plus `SHA256SUMS` for `linux-x86_64`, `linux-aarch64`, `macos-arm64`, and `macos-x86_64` (see [docs/RELEASING.md](docs/RELEASING.md)). The one-line installer detects your platform and verifies the checksum.
 - **Python workshop (`meme` CLI — all 6 targets, `meme test`, lockfiles, LLM dictation):**
   source-only, run from a clone (the wheel/sdist are no longer attached to
   releases — the published toolchain is native-only):
@@ -114,7 +114,7 @@ Full index: [docs/README.md](docs/README.md).
 
 ## What the native compiler does (and doesn't) yet
 
-The native toolchain covers the **core language**, and the docs are honest about the remaining gaps. Everything below is verified against the shipped v0.8.1 binary.
+The native toolchain covers the **core language**, and the docs are honest about the remaining gaps. Everything below is verified against the shipped v0.8.2 binary.
 
 **Fully supported natively:**
 

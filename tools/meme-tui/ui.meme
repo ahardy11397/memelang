@@ -163,7 +163,7 @@ function ui_set_active_buf_nav(st: TuiState, buf: EditBuffer, rows: Int, cols: I
 
 function ui_render_help_lines() -> List<String>:
     define out: List<String> as empty List<String>
-    append "=== meme-tui 0.8.1 - Keyboard Shortcuts ===" to out
+    append "=== meme-tui 0.8.2 - Keyboard Shortcuts ===" to out
     append "Files & Tabs:" to out
     append "  Ctrl+S          Save active buffer (prompts path if scratch)" to out
     append "  Ctrl+O          Open file in a new tab (or focus existing)" to out

@@ -327,7 +327,7 @@ define t: Int as monotonic ms
 print "ok"
 '''
     ts_code = generate_ts(_parse_and_verify(src))
-    for sym in ("_meme_file_stat", "_meme_realpath", "_meme_path_within", "_meme_monotonic_ms", "lstatSync", "realpathSync", "hrtime.bigint"):
+    for sym in ("_meme_file_stat", "_meme_realpath", "_meme_path_within", "_meme_monotonic_ms", "lstatSync", "realpathSync", "hrtime.bigint", "mtimeNs >= 0n", "ctimeNs >= 0n"):
         assert sym in ts_code, f"Missing {sym} in generated TS"
 
 

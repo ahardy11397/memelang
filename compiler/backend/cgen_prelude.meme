@@ -2999,16 +2999,23 @@ function get_c_fbuf_late_helpers(uses_fbuf_from_list: Bool, uses_list_from_fbuf:
     define lines: List<String> as empty List<String>
     if uses_fbuf_from_list:
         append "static inline meme_float_buffer _meme_fbuf_from_list(meme_list_Float xs) {" to lines
+        append "    if (xs.len < 0 || xs.len > 33554432LL) {" to lines
+        append "        fprintf(stderr, \"Error: float buffer size out of range (0..33554432)\\n\");" to lines
+        append "        exit(1);" to lines
+        append "    }" to lines
         append "    return _meme_fbuf_from_raw(xs.data, xs.len);" to lines
         append "}" to lines
     if uses_list_from_fbuf:
         append "static inline meme_list_Float _meme_list_from_fbuf(meme_float_buffer fb) {" to lines
-        append "    meme_list_Float out = _meme_list_Float_new();" to lines
-        append "    for (int64_t i = 0; i < fb.len; ++i) _meme_list_Float_append(&out, fb.data[i]);" to lines
-        append "    return out;" to lines
+        append "    if (fb.len == 0) return _meme_list_Float_new();" to lines
+        append "    return _meme_list_Float_create(fb.len, fb.data);" to lines
         append "}" to lines
     if uses_bytes_from_fbuf:
         append "static inline meme_bytes _meme_bytes_from_fbuf(meme_float_buffer fb) {" to lines
+        append "    if (fb.len < 0 || fb.len > 33554432LL) {" to lines
+        append "        fprintf(stderr, \"Error: bytes size out of range (0..268435456)\\n\");" to lines
+        append "        exit(1);" to lines
+        append "    }" to lines
         append "    if (fb.len == 0) return _meme_bytes_new();" to lines
         append "    meme_bytes out = _meme_bytes_of_size(fb.len * 8);" to lines
         append "    for (int64_t i = 0; i < fb.len; ++i) {" to lines

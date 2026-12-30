@@ -2296,7 +2296,7 @@ def generate_python(ir: ProgramIR) -> str:
                 "        if _r >= _thr:",
                 "            return _lo + (_r % _rng)",
                 "def _meme_random_uuid() -> str:",
-                "    _b = bytearray(_meme_secrets.token_bytes(16))",
+                "    _b = _meme_builtins.bytearray(_meme_secrets.token_bytes(16))",
                 "    _b[6] = (_b[6] & 0x0F) | 0x40",
                 "    _b[8] = (_b[8] & 0x3F) | 0x80",
                 "    _h = _b.hex()",

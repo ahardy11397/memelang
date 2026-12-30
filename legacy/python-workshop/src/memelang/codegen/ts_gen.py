@@ -300,6 +300,12 @@ class _TSGen(BaseGen):
         self.uses_read_key = False
         self.uses_sleep_ms = False
         self.uses_math_helpers = False
+        self.uses_csprng = False
+        self.uses_bytes = False
+        self.uses_base64 = False
+        self.uses_sha256_file = False
+        self.uses_file_bytes = False
+        self.uses_fbuf = False
 
     # TypeScript-specific type-inference fallbacks and refined binary-op
     # inference live here; everything else is inherited from BaseGen.
@@ -414,8 +420,10 @@ class _TSGen(BaseGen):
             idx = self.gen_expr(expr.index, scope)
             tgt = self.gen_expr(expr.target, scope)
             if tgt_t == "Bytes":
+                self.uses_bytes = True
                 return f"_meme_bytes_get({tgt}, {idx})"
             if tgt_t == "FloatBuffer":
+                self.uses_fbuf = True
                 return f"_meme_fbuf_get({tgt}, {idx})"
             if tgt_t.startswith("Map<"):
                 return f"_meme_map_get({tgt}, {idx})"
@@ -594,6 +602,7 @@ class _TSGen(BaseGen):
 
         if isinstance(expr, Sha256Expr):
             if self.infer_type(expr.target, scope) == "Bytes":
+                self.uses_bytes = True
                 return f"_meme_sha256_bytes({self.gen_expr(expr.target, scope)})"
             return f"_meme_sha256({self.gen_expr(expr.target, scope)})"
 
@@ -772,87 +781,119 @@ class _TSGen(BaseGen):
             return "_meme_rand_float()"
 
         if isinstance(expr, SecureRandomHexExpr):
+            self.uses_csprng = True
             return f"_meme_secure_random_hex({self.gen_expr(expr.num_bytes, scope)})"
 
         if isinstance(expr, SecureRandomIntExpr):
+            self.uses_csprng = True
             return f"_meme_secure_random_int({self.gen_expr(expr.min_val, scope)}, {self.gen_expr(expr.max_val, scope)})"
 
         if isinstance(expr, RandomUuidExpr):
+            self.uses_csprng = True
             return "_meme_random_uuid()"
 
         if isinstance(expr, EmptyBytesExpr):
+            self.uses_bytes = True
             return "new Uint8Array(0)"
 
         if isinstance(expr, BytesOfSizeExpr):
+            self.uses_bytes = True
             return f"_meme_bytes_of_size({self.gen_expr(expr.size, scope)})"
 
         if isinstance(expr, BytesFromStringExpr):
+            self.uses_bytes = True
             return f"new Uint8Array(Buffer.from({self.gen_expr(expr.target, scope)}, \"utf-8\"))"
 
         if isinstance(expr, BytesFromListExpr):
+            self.uses_bytes = True
             return f"_meme_bytes_from_list({self.gen_expr(expr.target, scope)})"
 
         if isinstance(expr, StringFromBytesExpr):
+            self.uses_bytes = True
             return f"_meme_string_from_bytes({self.gen_expr(expr.target, scope)})"
 
         if isinstance(expr, BytesToHexExpr):
+            self.uses_bytes = True
             return f"Buffer.from({self.gen_expr(expr.target, scope)}).toString(\"hex\")"
 
         if isinstance(expr, BytesLengthExpr):
+            self.uses_bytes = True
             return f"({self.gen_expr(expr.target, scope)}).length"
 
         if isinstance(expr, BytesSliceExpr):
+            self.uses_bytes = True
             return (
                 f"_meme_bytes_slice({self.gen_expr(expr.target, scope)}, "
                 f"{self.gen_expr(expr.start, scope)}, {self.gen_expr(expr.end, scope)})"
             )
 
         if isinstance(expr, Sha256FileExpr):
+            self.uses_sha256_file = True
             return f"_meme_sha256_file({self.gen_expr(expr.filepath, scope)})"
 
         if isinstance(expr, ReadFileBytesExpr):
+            self.uses_bytes = True
+            self.uses_file_bytes = True
             return f"_meme_read_file_bytes({self.gen_expr(expr.filepath, scope)})"
 
         if isinstance(expr, ReadFileBytesChunkExpr):
+            self.uses_bytes = True
+            self.uses_file_bytes = True
             return (
                 f"_meme_read_file_bytes_chunk({self.gen_expr(expr.count, scope)}, "
                 f"{self.gen_expr(expr.filepath, scope)}, {self.gen_expr(expr.offset, scope)})"
             )
 
         if isinstance(expr, Base64EncodeExpr):
+            self.uses_bytes = True
+            self.uses_base64 = True
             return f"Buffer.from({self.gen_expr(expr.target, scope)}).toString(\"base64\")"
 
         if isinstance(expr, Base64DecodeExpr):
+            self.uses_bytes = True
+            self.uses_base64 = True
             return f"_meme_base64_decode({self.gen_expr(expr.target, scope)})"
 
         if isinstance(expr, EmptyFloatBufferExpr):
+            self.uses_fbuf = True
             return "new Float64Array(0)"
 
         if isinstance(expr, FloatBufferOfSizeExpr):
+            self.uses_fbuf = True
             return f"_meme_fbuf_of_size({self.gen_expr(expr.size, scope)})"
 
         if isinstance(expr, FloatBufferFromListExpr):
+            self.uses_fbuf = True
             return f"new Float64Array({self.gen_expr(expr.target, scope)})"
 
         if isinstance(expr, ListFromFloatBufferExpr):
+            self.uses_fbuf = True
             return f"Array.from({self.gen_expr(expr.target, scope)})"
 
         if isinstance(expr, BytesFromFloatBufferExpr):
+            self.uses_fbuf = True
+            self.uses_bytes = True
             return f"_meme_bytes_from_fbuf({self.gen_expr(expr.target, scope)})"
 
         if isinstance(expr, FloatBufferFromBytesExpr):
+            self.uses_fbuf = True
+            self.uses_bytes = True
             return f"_meme_fbuf_from_bytes({self.gen_expr(expr.target, scope)})"
 
         if isinstance(expr, FloatBufferLengthExpr):
+            self.uses_fbuf = True
             return f"({self.gen_expr(expr.target, scope)}).length"
 
         if isinstance(expr, FloatBufferSliceExpr):
+            self.uses_fbuf = True
             return f"_meme_fbuf_slice({self.gen_expr(expr.target, scope)}, {self.gen_expr(expr.start, scope)}, {self.gen_expr(expr.end, scope)})"
 
         if isinstance(expr, FloatBufferDotExpr):
+            self.uses_fbuf = True
             return f"_meme_fbuf_dot({self.gen_expr(expr.left, scope)}, {self.gen_expr(expr.right, scope)})"
 
         if isinstance(expr, FloatBufferSumExpr):
+            self.uses_fbuf = True
             return f"_meme_fbuf_sum({self.gen_expr(expr.target, scope)})"
 
         if isinstance(expr, ReadKeyExpr):
@@ -1129,9 +1170,11 @@ class _TSGen(BaseGen):
             col_t = scope.get(stmt.target, "List<Int>")
             idx = self.gen_expr(stmt.index, scope)
             if col_t == "Bytes":
+                self.uses_bytes = True
                 val = self.gen_expr(stmt.value, scope, "Int")
                 return [f"{pad}_meme_bytes_set({tgt}, {idx}, {val});"]
             if col_t == "FloatBuffer":
+                self.uses_fbuf = True
                 val = self.gen_expr(stmt.value, scope, "Float")
                 return [f"{pad}_meme_fbuf_set({tgt}, {idx}, {val});"]
             if col_t.startswith("Map<"):
@@ -1217,9 +1260,12 @@ class _TSGen(BaseGen):
         if isinstance(stmt, WriteFileBytesStmt):
             p = self.gen_expr(stmt.filepath, scope)
             d = self.gen_expr(stmt.data, scope)
+            self.uses_bytes = True
+            self.uses_file_bytes = True
             return [f"{pad}_meme_write_file_bytes({p}, {d});"]
 
         if isinstance(stmt, FillFloatBufferStmt):
+            self.uses_fbuf = True
             return [f"{pad}_meme_fbuf_fill({_ts_ident(stmt.target)}, {self.gen_expr(stmt.value, scope)});"]
 
         if isinstance(stmt, WriteJsonStmt):
@@ -1577,249 +1623,6 @@ def generate_ts(ir: ProgramIR) -> str:
         "",
         "function _meme_sha256(s: string): string {",
         "    return _crypto.createHash(\"sha256\").update(Buffer.from(s, \"utf-8\")).digest(\"hex\");",
-        "}",
-        "function _meme_sha256_bytes(b: Uint8Array): string {",
-        "    return _crypto.createHash(\"sha256\").update(b).digest(\"hex\");",
-        "}",
-        "function _meme_fbuf_of_size(n: number): Float64Array {",
-        "    const ni = Math.trunc(n);",
-        "    if (!Number.isFinite(n) || ni < 0 || ni > 33554432) {",
-        "        process.stderr.write(\"Error: float buffer size out of range (0..33554432)\\n\");",
-        "        process.exit(1);",
-        "    }",
-        "    return new Float64Array(ni);",
-        "}",
-        "function _meme_fbuf_get(fb: Float64Array, idx: number): number {",
-        "    const i = Math.trunc(idx);",
-        "    if (!Number.isFinite(idx) || i < 0 || i >= fb.length) {",
-        "        process.stderr.write(\"Error: float buffer index out of range\\n\");",
-        "        process.exit(1);",
-        "    }",
-        "    return fb[i];",
-        "}",
-        "function _meme_fbuf_set(fb: Float64Array, idx: number, val: number): void {",
-        "    const i = Math.trunc(idx);",
-        "    if (!Number.isFinite(idx) || i < 0 || i >= fb.length) {",
-        "        process.stderr.write(\"Error: float buffer index out of range\\n\");",
-        "        process.exit(1);",
-        "    }",
-        "    fb[i] = val;",
-        "}",
-        "function _meme_fbuf_slice(fb: Float64Array, start: number, end: number): Float64Array {",
-        "    const n = fb.length;",
-        "    const s = Math.max(0, Math.min(n, Math.trunc(start)));",
-        "    const e = Math.max(0, Math.min(n, Math.trunc(end)));",
-        "    if (e <= s) return new Float64Array(0);",
-        "    return new Float64Array(fb.subarray(s, e));",
-        "}",
-        "function _meme_fbuf_fill(fb: Float64Array, val: number): void {",
-        "    fb.fill(val);",
-        "}",
-        "function _meme_fbuf_dot(a: Float64Array, b: Float64Array): number {",
-        "    if (a.length !== b.length) {",
-        "        process.stderr.write(\"Error: float buffer length mismatch\\n\");",
-        "        process.exit(1);",
-        "    }",
-        "    let acc = 0.0;",
-        "    for (let i = 0; i < a.length; i++) acc += a[i] * b[i];",
-        "    return acc;",
-        "}",
-        "function _meme_fbuf_sum(fb: Float64Array): number {",
-        "    let acc = 0.0;",
-        "    for (let i = 0; i < fb.length; i++) acc += fb[i];",
-        "    return acc;",
-        "}",
-        "function _meme_bytes_from_fbuf(fb: Float64Array): Uint8Array {",
-        "    const out = new Uint8Array(fb.length * 8);",
-        "    const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);",
-        "    for (let i = 0; i < fb.length; i++) dv.setFloat64(i * 8, fb[i], true);",
-        "    return out;",
-        "}",
-        "function _meme_fbuf_from_bytes(b: Uint8Array): Float64Array | null {",
-        "    if (b.length % 8 !== 0) return null;",
-        "    const n = b.length / 8;",
-        "    const out = new Float64Array(n);",
-        "    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);",
-        "    for (let i = 0; i < n; i++) out[i] = dv.getFloat64(i * 8, true);",
-        "    return out;",
-        "}",
-        "function _meme_bytes_of_size(n: number): Uint8Array {",
-        "    const ni = Math.trunc(n);",
-        "    if (!Number.isFinite(n) || ni < 0 || ni > 268435456) {",
-        "        process.stderr.write(\"Error: bytes size out of range (0..268435456)\\n\");",
-        "        process.exit(1);",
-        "    }",
-        "    return new Uint8Array(ni);",
-        "}",
-        "function _meme_bytes_from_list(xs: number[]): Uint8Array {",
-        "    const out = new Uint8Array(xs.length);",
-        "    for (let i = 0; i < xs.length; i++) {",
-        "        const v = Math.trunc(xs[i]);",
-        "        if (v < 0 || v > 255) {",
-        "            process.stderr.write(\"Error: byte value out of range (0..255)\\n\");",
-        "            process.exit(1);",
-        "        }",
-        "        out[i] = v;",
-        "    }",
-        "    return out;",
-        "}",
-        "function _meme_bytes_get(b: Uint8Array, idx: number): number {",
-        "    const i = Math.trunc(idx);",
-        "    if (i < 0 || i >= b.length) {",
-        "        process.stderr.write(\"Error: bytes index out of range\\n\");",
-        "        process.exit(1);",
-        "    }",
-        "    return b[i];",
-        "}",
-        "function _meme_bytes_set(b: Uint8Array, idx: number, val: number): void {",
-        "    const i = Math.trunc(idx);",
-        "    if (i < 0 || i >= b.length) {",
-        "        process.stderr.write(\"Error: bytes index out of range\\n\");",
-        "        process.exit(1);",
-        "    }",
-        "    const v = Math.trunc(val);",
-        "    if (v < 0 || v > 255) {",
-        "        process.stderr.write(\"Error: byte value out of range (0..255)\\n\");",
-        "        process.exit(1);",
-        "    }",
-        "    b[i] = v;",
-        "}",
-        "function _meme_bytes_slice(b: Uint8Array, start: number, end: number): Uint8Array {",
-        "    const n = b.length;",
-        "    const s = Math.max(0, Math.min(n, Math.trunc(start)));",
-        "    const e = Math.max(0, Math.min(n, Math.trunc(end)));",
-        "    if (e <= s) return new Uint8Array(0);",
-        "    return new Uint8Array(b.subarray(s, e));",
-        "}",
-        "function _meme_string_from_bytes(b: Uint8Array): string | null {",
-        "    if (b.includes(0)) return null;",
-        "    try {",
-        "        return new TextDecoder(\"utf-8\", { fatal: true }).decode(b);",
-        "    } catch {",
-        "        return null;",
-        "    }",
-        "}",
-        "function _meme_base64_decode(s: string): Uint8Array | null {",
-        "    if (s === \"\") return new Uint8Array(0);",
-        "    if (s.length % 4 !== 0) return null;",
-        "    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(s)) return null;",
-        "    const buf = Buffer.from(s, \"base64\");",
-        "    if (buf.toString(\"base64\") !== s) return null;",
-        "    return new Uint8Array(buf);",
-        "}",
-        "function _meme_open_readonly_nofollow(path: string): number | null {",
-        "    const p = path.trim();",
-        "    if (!p || p.endsWith(\"/\") || p.includes(\"\\0\") || _meme_has_symlink_ancestor(p)) return null;",
-        "    try {",
-        "        const flags = _fs.constants.O_RDONLY | (_fs.constants.O_NOFOLLOW || 0) | (_fs.constants.O_NONBLOCK || 0);",
-        "        const fd = _fs.openSync(p, flags);",
-        "        const st = _fs.fstatSync(fd);",
-        "        if (!st.isFile()) { _fs.closeSync(fd); return null; }",
-        "        return fd;",
-        "    } catch {",
-        "        return null;",
-        "    }",
-        "}",
-        "function _meme_sha256_file(path: string): string | null {",
-        "    const fd = _meme_open_readonly_nofollow(path);",
-        "    if (fd === null) return null;",
-        "    try {",
-        "        const h = _crypto.createHash(\"sha256\");",
-        "        const buf = Buffer.allocUnsafe(65536);",
-        "        for (;;) {",
-        "            const n = _fs.readSync(fd, buf, 0, 65536, null);",
-        "            if (n === 0) break;",
-        "            h.update(buf.subarray(0, n));",
-        "        }",
-        "        return h.digest(\"hex\");",
-        "    } catch {",
-        "        return null;",
-        "    } finally {",
-        "        try { _fs.closeSync(fd); } catch {}",
-        "    }",
-        "}",
-        "function _meme_read_file_bytes(path: string): Uint8Array | null {",
-        "    const fd = _meme_open_readonly_nofollow(path);",
-        "    if (fd === null) return null;",
-        "    try {",
-        "        const st = _fs.fstatSync(fd);",
-        "        if (st.size < 0 || st.size > 268435456) return null;",
-        "        const out = Buffer.allocUnsafe(st.size);",
-        "        let got = 0;",
-        "        while (got < st.size) {",
-        "            const n = _fs.readSync(fd, out, got, Math.min(65536, st.size - got), got);",
-        "            if (n === 0) break;",
-        "            got += n;",
-        "        }",
-        "        return new Uint8Array(out.subarray(0, got));",
-        "    } catch {",
-        "        return null;",
-        "    } finally {",
-        "        try { _fs.closeSync(fd); } catch {}",
-        "    }",
-        "}",
-        "function _meme_read_file_bytes_chunk(count: number, path: string, offset: number): Uint8Array | null {",
-        "    const cnt = Math.trunc(count);",
-        "    const off = Math.trunc(offset);",
-        "    if (cnt < 0 || cnt > 268435456 || off < 0) return null;",
-        "    const fd = _meme_open_readonly_nofollow(path);",
-        "    if (fd === null) return null;",
-        "    try {",
-        "        const st = _fs.fstatSync(fd);",
-        "        if (cnt === 0 || off >= st.size) return new Uint8Array(0);",
-        "        const want = Math.min(cnt, st.size - off);",
-        "        const out = Buffer.allocUnsafe(want);",
-        "        let got = 0;",
-        "        while (got < want) {",
-        "            const n = _fs.readSync(fd, out, got, Math.min(65536, want - got), off + got);",
-        "            if (n === 0) break;",
-        "            got += n;",
-        "        }",
-        "        return new Uint8Array(out.subarray(0, got));",
-        "    } catch {",
-        "        return null;",
-        "    } finally {",
-        "        try { _fs.closeSync(fd); } catch {}",
-        "    }",
-        "}",
-        "function _meme_write_file_bytes(path: string, data: Uint8Array): void {",
-        "    const p = path.trim();",
-        "    if (!p || p.endsWith(\"/\") || p.includes(\"\\0\") || _meme_has_symlink_ancestor(p)) {",
-        "        console.log(`Error writing file: ${path}`);",
-        "        process.exit(1);",
-        "    }",
-        "    try {",
-        "        const st = _fs.lstatSync(p);",
-        "        if (st.isSymbolicLink() || !st.isFile()) throw new Error(\"invalid target\");",
-        "    } catch (e: any) {",
-        "        if (e?.code !== \"ENOENT\") { console.log(`Error writing file: ${path}`); process.exit(1); }",
-        "    }",
-        "    const dir = _path.dirname(p) || \".\";",
-        "    const tmp = _path.join(dir, `.meme_tmp_${process.pid}_${Date.now()}_${_crypto.randomBytes(6).toString(\"hex\")}`);",
-        "    let fd: number | null = null;",
-        "    try {",
-        "        fd = _fs.openSync(tmp, _fs.constants.O_WRONLY | _fs.constants.O_CREAT | _fs.constants.O_EXCL, 0o666);",
-        "        let off = 0;",
-        "        while (off < data.length) {",
-        "            const n = _fs.writeSync(fd, data, off, data.length - off);",
-        "            if (n <= 0) throw new Error(\"short write\");",
-        "            off += n;",
-        "        }",
-        "        _fs.closeSync(fd);",
-        "        fd = null;",
-        "        try {",
-        "            const st = _fs.lstatSync(p);",
-        "            if (st.isSymbolicLink() || !st.isFile()) throw new Error(\"invalid target\");",
-        "        } catch (e: any) {",
-        "            if (e?.code !== \"ENOENT\") throw e;",
-        "        }",
-        "        _fs.renameSync(tmp, p);",
-        "    } catch {",
-        "        if (fd !== null) { try { _fs.closeSync(fd); } catch {} }",
-        "        try { _fs.unlinkSync(tmp); } catch {}",
-        "        console.log(`Error writing file: ${path}`);",
-        "        process.exit(1);",
-        "    }",
         "}",
         "",
         "const _meme_argv: string[] = process.argv.slice(1);",
@@ -2595,45 +2398,6 @@ def generate_ts(ir: ProgramIR) -> str:
         "        if (r >= threshold) return Number(BigInt.asIntN(64, (loU + (r % range)) & _MEME_U64_MASK));",
         "    }",
         "}",
-        "function _meme_secure_random_hex(nBytes: number): string {",
-        "    if (nBytes < 0 || nBytes > 1048576 || !Number.isFinite(nBytes)) {",
-        "        process.stderr.write(\"Error: secure random byte count out of range (0..1048576)\\n\");",
-        "        process.exit(1);",
-        "    }",
-        "    const n = Math.trunc(nBytes);",
-        "    if (n === 0) return \"\";",
-        "    return _crypto.randomBytes(n).toString(\"hex\");",
-        "}",
-        "function _meme_csprng_u64(): bigint {",
-        "    const b = _crypto.randomBytes(8);",
-        "    let v = 0n;",
-        "    for (let i = 0; i < 8; i++) v |= BigInt(b[i]) << BigInt(i * 8);",
-        "    return v;",
-        "}",
-        "function _meme_secure_random_int(lo: number, hi: number): number {",
-        "    if (hi < lo) {",
-        "        process.stderr.write(\"Error: secure random range invalid\\n\");",
-        "        process.exit(1);",
-        "    }",
-        "    if (hi === lo) return lo;",
-        "    const loU = BigInt.asUintN(64, BigInt(Math.trunc(lo)));",
-        "    const hiU = BigInt.asUintN(64, BigInt(Math.trunc(hi)));",
-        "    const diff = (hiU - loU) & _MEME_U64_MASK;",
-        "    if (diff === _MEME_U64_MASK) return Number(BigInt.asIntN(64, _meme_csprng_u64()));",
-        "    const range = diff + 1n;",
-        "    const threshold = (0x10000000000000000n - range) % range;",
-        "    for (;;) {",
-        "        const r = _meme_csprng_u64();",
-        "        if (r >= threshold) return Number(BigInt.asIntN(64, (loU + (r % range)) & _MEME_U64_MASK));",
-        "    }",
-        "}",
-        "function _meme_random_uuid(): string {",
-        "    const b = _crypto.randomBytes(16);",
-        "    b[6] = (b[6] & 0x0f) | 0x40;",
-        "    b[8] = (b[8] & 0x3f) | 0x80;",
-        "    const h = b.toString(\"hex\");",
-        "    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;",
-        "}",
         "",
         "function _meme_rand_list(count: number, lo: number, hi: number): number[] {",
         "    const out: number[] = [];",
@@ -3133,8 +2897,8 @@ def generate_ts(ir: ProgramIR) -> str:
             "        return {",
             '            _meme_type: "FileStat",',
             f"            {fs_size}: Number(st.size),",
-            f"            {fs_mtime}: Number(st.mtimeNs / 1000000000n),",
-            f"            {fs_ctime}: Number(st.ctimeNs / 1000000000n),",
+            f"            {fs_mtime}: Number(st.mtimeNs >= 0n ? st.mtimeNs / 1000000000n : (st.mtimeNs - 999999999n) / 1000000000n),",
+            f"            {fs_ctime}: Number(st.ctimeNs >= 0n ? st.ctimeNs / 1000000000n : (st.ctimeNs - 999999999n) / 1000000000n),",
             f"            {fs_is_file}: st.isFile(),",
             f"            {fs_is_dir}: st.isDirectory(),",
             f"            {fs_is_symlink}: st.isSymbolicLink(),",
@@ -3668,5 +3432,321 @@ def generate_ts(ir: ProgramIR) -> str:
             "",
         ])
 
-    out = preamble + record_blocks + process_blocks + terminal_blocks + reader_blocks + writer_blocks + fn_blocks + main_lines
+    opt_s3_blocks: list[str] = []
+    if gen.uses_csprng:
+        opt_s3_blocks.extend([
+            "function _meme_secure_random_hex(nBytes: number): string {",
+            "    if (nBytes < 0 || nBytes > 1048576 || !Number.isFinite(nBytes)) {",
+            "        process.stderr.write(\"Error: secure random byte count out of range (0..1048576)\\n\");",
+            "        process.exit(1);",
+            "    }",
+            "    const n = Math.trunc(nBytes);",
+            "    if (n === 0) return \"\";",
+            "    return _crypto.randomBytes(n).toString(\"hex\");",
+            "}",
+            "function _meme_csprng_u64(): bigint {",
+            "    const b = _crypto.randomBytes(8);",
+            "    let v = 0n;",
+            "    for (let i = 0; i < 8; i++) v |= BigInt(b[i]) << BigInt(i * 8);",
+            "    return v;",
+            "}",
+            "function _meme_secure_random_int(lo: number, hi: number): number {",
+            "    if (hi < lo) {",
+            "        process.stderr.write(\"Error: secure random range invalid\\n\");",
+            "        process.exit(1);",
+            "    }",
+            "    if (hi === lo) return lo;",
+            "    const loU = BigInt.asUintN(64, BigInt(Math.trunc(lo)));",
+            "    const hiU = BigInt.asUintN(64, BigInt(Math.trunc(hi)));",
+            "    const diff = (hiU - loU) & _MEME_U64_MASK;",
+            "    if (diff === _MEME_U64_MASK) return Number(BigInt.asIntN(64, _meme_csprng_u64()));",
+            "    const range = diff + 1n;",
+            "    const threshold = (0x10000000000000000n - range) % range;",
+            "    for (;;) {",
+            "        const r = _meme_csprng_u64();",
+            "        if (r >= threshold) return Number(BigInt.asIntN(64, (loU + (r % range)) & _MEME_U64_MASK));",
+            "    }",
+            "}",
+            "function _meme_random_uuid(): string {",
+            "    const b = _crypto.randomBytes(16);",
+            "    b[6] = (b[6] & 0x0f) | 0x40;",
+            "    b[8] = (b[8] & 0x3f) | 0x80;",
+            "    const h = b.toString(\"hex\");",
+            "    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;",
+            "}",
+            "",
+        ])
+    if gen.uses_fbuf:
+        opt_s3_blocks.extend([
+            "function _meme_fbuf_of_size(n: number): Float64Array {",
+            "    const ni = Math.trunc(n);",
+            "    if (!Number.isFinite(n) || ni < 0 || ni > 33554432) {",
+            "        process.stderr.write(\"Error: float buffer size out of range (0..33554432)\\n\");",
+            "        process.exit(1);",
+            "    }",
+            "    return new Float64Array(ni);",
+            "}",
+            "function _meme_fbuf_get(fb: Float64Array, idx: number): number {",
+            "    const i = Math.trunc(idx);",
+            "    if (!Number.isFinite(idx) || i < 0 || i >= fb.length) {",
+            "        process.stderr.write(\"Error: float buffer index out of range\\n\");",
+            "        process.exit(1);",
+            "    }",
+            "    return fb[i];",
+            "}",
+            "function _meme_fbuf_set(fb: Float64Array, idx: number, val: number): void {",
+            "    const i = Math.trunc(idx);",
+            "    if (!Number.isFinite(idx) || i < 0 || i >= fb.length) {",
+            "        process.stderr.write(\"Error: float buffer index out of range\\n\");",
+            "        process.exit(1);",
+            "    }",
+            "    fb[i] = val;",
+            "}",
+            "function _meme_fbuf_slice(fb: Float64Array, start: number, end: number): Float64Array {",
+            "    const n = fb.length;",
+            "    const s = Math.max(0, Math.min(n, Math.trunc(start)));",
+            "    const e = Math.max(0, Math.min(n, Math.trunc(end)));",
+            "    if (e <= s) return new Float64Array(0);",
+            "    return new Float64Array(fb.subarray(s, e));",
+            "}",
+            "function _meme_fbuf_fill(fb: Float64Array, val: number): void {",
+            "    fb.fill(val);",
+            "}",
+            "function _meme_fbuf_dot(a: Float64Array, b: Float64Array): number {",
+            "    if (a.length !== b.length) {",
+            "        process.stderr.write(\"Error: float buffer length mismatch\\n\");",
+            "        process.exit(1);",
+            "    }",
+            "    let acc = 0.0;",
+            "    for (let i = 0; i < a.length; i++) acc += a[i] * b[i];",
+            "    return acc;",
+            "}",
+            "function _meme_fbuf_sum(fb: Float64Array): number {",
+            "    let acc = 0.0;",
+            "    for (let i = 0; i < fb.length; i++) acc += fb[i];",
+            "    return acc;",
+            "}",
+            "",
+        ])
+    if gen.uses_fbuf and gen.uses_bytes:
+        opt_s3_blocks.extend([
+            "function _meme_bytes_from_fbuf(fb: Float64Array): Uint8Array {",
+            "    const out = new Uint8Array(fb.length * 8);",
+            "    const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);",
+            "    for (let i = 0; i < fb.length; i++) dv.setFloat64(i * 8, fb[i], true);",
+            "    return out;",
+            "}",
+            "function _meme_fbuf_from_bytes(b: Uint8Array): Float64Array | null {",
+            "    if (b.length % 8 !== 0) return null;",
+            "    const n = b.length / 8;",
+            "    const out = new Float64Array(n);",
+            "    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);",
+            "    for (let i = 0; i < n; i++) out[i] = dv.getFloat64(i * 8, true);",
+            "    return out;",
+            "}",
+            "",
+        ])
+    if gen.uses_bytes:
+        opt_s3_blocks.extend([
+            "function _meme_sha256_bytes(b: Uint8Array): string {",
+            "    return _crypto.createHash(\"sha256\").update(b).digest(\"hex\");",
+            "}",
+            "function _meme_bytes_of_size(n: number): Uint8Array {",
+            "    const ni = Math.trunc(n);",
+            "    if (!Number.isFinite(n) || ni < 0 || ni > 268435456) {",
+            "        process.stderr.write(\"Error: bytes size out of range (0..268435456)\\n\");",
+            "        process.exit(1);",
+            "    }",
+            "    return new Uint8Array(ni);",
+            "}",
+            "function _meme_bytes_from_list(xs: number[]): Uint8Array {",
+            "    const out = new Uint8Array(xs.length);",
+            "    for (let i = 0; i < xs.length; i++) {",
+            "        const v = Math.trunc(xs[i]);",
+            "        if (v < 0 || v > 255) {",
+            "            process.stderr.write(\"Error: byte value out of range (0..255)\\n\");",
+            "            process.exit(1);",
+            "        }",
+            "        out[i] = v;",
+            "    }",
+            "    return out;",
+            "}",
+            "function _meme_bytes_get(b: Uint8Array, idx: number): number {",
+            "    const i = Math.trunc(idx);",
+            "    if (i < 0 || i >= b.length) {",
+            "        process.stderr.write(\"Error: bytes index out of range\\n\");",
+            "        process.exit(1);",
+            "    }",
+            "    return b[i];",
+            "}",
+            "function _meme_bytes_set(b: Uint8Array, idx: number, val: number): void {",
+            "    const i = Math.trunc(idx);",
+            "    if (i < 0 || i >= b.length) {",
+            "        process.stderr.write(\"Error: bytes index out of range\\n\");",
+            "        process.exit(1);",
+            "    }",
+            "    const v = Math.trunc(val);",
+            "    if (v < 0 || v > 255) {",
+            "        process.stderr.write(\"Error: byte value out of range (0..255)\\n\");",
+            "        process.exit(1);",
+            "    }",
+            "    b[i] = v;",
+            "}",
+            "function _meme_bytes_slice(b: Uint8Array, start: number, end: number): Uint8Array {",
+            "    const n = b.length;",
+            "    const s = Math.max(0, Math.min(n, Math.trunc(start)));",
+            "    const e = Math.max(0, Math.min(n, Math.trunc(end)));",
+            "    if (e <= s) return new Uint8Array(0);",
+            "    return new Uint8Array(b.subarray(s, e));",
+            "}",
+            "function _meme_string_from_bytes(b: Uint8Array): string | null {",
+            "    if (b.includes(0)) return null;",
+            "    try {",
+            "        return new TextDecoder(\"utf-8\", { fatal: true, ignoreBOM: true }).decode(b);",
+            "    } catch {",
+            "        return null;",
+            "    }",
+            "}",
+            "",
+        ])
+    if gen.uses_base64:
+        opt_s3_blocks.extend([
+            "function _meme_base64_decode(s: string): Uint8Array | null {",
+            "    if (s === \"\") return new Uint8Array(0);",
+            "    if (s.length % 4 !== 0) return null;",
+            "    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(s)) return null;",
+            "    const buf = Buffer.from(s, \"base64\");",
+            "    if (buf.toString(\"base64\") !== s) return null;",
+            "    return new Uint8Array(buf);",
+            "}",
+            "",
+        ])
+    if gen.uses_sha256_file or gen.uses_file_bytes:
+        opt_s3_blocks.extend([
+            "function _meme_open_readonly_nofollow(path: string): number | null {",
+            "    const p = path.trim();",
+            "    if (!p || p.endsWith(\"/\") || p.includes(\"\\0\") || _meme_has_symlink_ancestor(p)) return null;",
+            "    try {",
+            "        const flags = _fs.constants.O_RDONLY | (_fs.constants.O_NOFOLLOW || 0) | (_fs.constants.O_NONBLOCK || 0);",
+            "        const fd = _fs.openSync(p, flags);",
+            "        const st = _fs.fstatSync(fd);",
+            "        if (!st.isFile()) { _fs.closeSync(fd); return null; }",
+            "        return fd;",
+            "    } catch {",
+            "        return null;",
+            "    }",
+            "}",
+            "",
+        ])
+    if gen.uses_sha256_file:
+        opt_s3_blocks.extend([
+            "function _meme_sha256_file(path: string): string | null {",
+            "    const fd = _meme_open_readonly_nofollow(path);",
+            "    if (fd === null) return null;",
+            "    try {",
+            "        const h = _crypto.createHash(\"sha256\");",
+            "        const buf = Buffer.allocUnsafe(65536);",
+            "        for (;;) {",
+            "            const n = _fs.readSync(fd, buf, 0, 65536, null);",
+            "            if (n === 0) break;",
+            "            h.update(buf.subarray(0, n));",
+            "        }",
+            "        return h.digest(\"hex\");",
+            "    } catch {",
+            "        return null;",
+            "    } finally {",
+            "        try { _fs.closeSync(fd); } catch {}",
+            "    }",
+            "}",
+            "",
+        ])
+    if gen.uses_file_bytes:
+        opt_s3_blocks.extend([
+            "function _meme_read_file_bytes(path: string): Uint8Array | null {",
+            "    const fd = _meme_open_readonly_nofollow(path);",
+            "    if (fd === null) return null;",
+            "    try {",
+            "        const st = _fs.fstatSync(fd);",
+            "        if (st.size < 0 || st.size > 268435456) return null;",
+            "        const out = Buffer.allocUnsafe(st.size);",
+            "        let got = 0;",
+            "        while (got < st.size) {",
+            "            const n = _fs.readSync(fd, out, got, Math.min(65536, st.size - got), got);",
+            "            if (n === 0) break;",
+            "            got += n;",
+            "        }",
+            "        return new Uint8Array(out.subarray(0, got));",
+            "    } catch {",
+            "        return null;",
+            "    } finally {",
+            "        try { _fs.closeSync(fd); } catch {}",
+            "    }",
+            "}",
+            "function _meme_read_file_bytes_chunk(count: number, path: string, offset: number): Uint8Array | null {",
+            "    const cnt = Math.trunc(count);",
+            "    const off = Math.trunc(offset);",
+            "    if (cnt < 0 || cnt > 268435456 || off < 0) return null;",
+            "    const fd = _meme_open_readonly_nofollow(path);",
+            "    if (fd === null) return null;",
+            "    try {",
+            "        const st = _fs.fstatSync(fd);",
+            "        if (cnt === 0 || off >= st.size) return new Uint8Array(0);",
+            "        const want = Math.min(cnt, st.size - off);",
+            "        const out = Buffer.allocUnsafe(want);",
+            "        let got = 0;",
+            "        while (got < want) {",
+            "            const n = _fs.readSync(fd, out, got, Math.min(65536, want - got), off + got);",
+            "            if (n === 0) break;",
+            "            got += n;",
+            "        }",
+            "        return new Uint8Array(out.subarray(0, got));",
+            "    } catch {",
+            "        return null;",
+            "    } finally {",
+            "        try { _fs.closeSync(fd); } catch {}",
+            "    }",
+            "}",
+            "function _meme_write_file_bytes(path: string, data: Uint8Array): void {",
+            "    const p = path.trim();",
+            "    if (!p || p.endsWith(\"/\") || p.includes(\"\\0\") || _meme_has_symlink_ancestor(p)) {",
+            "        console.log(`Error writing file: ${path}`);",
+            "        process.exit(1);",
+            "    }",
+            "    try {",
+            "        const st = _fs.lstatSync(p);",
+            "        if (st.isSymbolicLink() || !st.isFile()) throw new Error(\"invalid target\");",
+            "    } catch (e: any) {",
+            "        if (e?.code !== \"ENOENT\") { console.log(`Error writing file: ${path}`); process.exit(1); }",
+            "    }",
+            "    const dir = _path.dirname(p) || \".\";",
+            "    const tmp = _path.join(dir, `.meme_tmp_${process.pid}_${Date.now()}_${_crypto.randomBytes(6).toString(\"hex\")}`);",
+            "    let fd: number | null = null;",
+            "    try {",
+            "        fd = _fs.openSync(tmp, _fs.constants.O_WRONLY | _fs.constants.O_CREAT | _fs.constants.O_EXCL, 0o666);",
+            "        let off = 0;",
+            "        while (off < data.length) {",
+            "            const n = _fs.writeSync(fd, data, off, data.length - off);",
+            "            if (n <= 0) throw new Error(\"short write\");",
+            "            off += n;",
+            "        }",
+            "        _fs.closeSync(fd);",
+            "        fd = null;",
+            "        try {",
+            "            const st = _fs.lstatSync(p);",
+            "            if (st.isSymbolicLink() || !st.isFile()) throw new Error(\"invalid target\");",
+            "        } catch (e: any) {",
+            "            if (e?.code !== \"ENOENT\") throw e;",
+            "        }",
+            "        _fs.renameSync(tmp, p);",
+            "    } catch {",
+            "        if (fd !== null) { try { _fs.closeSync(fd); } catch {} }",
+            "        try { _fs.unlinkSync(tmp); } catch {}",
+            "        console.log(`Error writing file: ${path}`);",
+            "        process.exit(1);",
+            "    }",
+            "}",
+            "",
+        ])
+
+    out = preamble + opt_s3_blocks + record_blocks + process_blocks + terminal_blocks + reader_blocks + writer_blocks + fn_blocks + main_lines
     return "\n".join(out)

@@ -18350,18 +18350,25 @@ static meme_list_String get_c_fbuf_late_helpers(bool uses_fbuf_from_list, bool u
     (void)lines;
     if (uses_fbuf_from_list) {
         _meme_list_String_append(&lines, "static inline meme_float_buffer _meme_fbuf_from_list(meme_list_Float xs) {");
+        _meme_list_String_append(&lines, "    if (xs.len < 0 || xs.len > 33554432LL) {");
+        _meme_list_String_append(&lines, "        fprintf(stderr, \"Error: float buffer size out of range (0..33554432)\\n\");");
+        _meme_list_String_append(&lines, "        exit(1);");
+        _meme_list_String_append(&lines, "    }");
         _meme_list_String_append(&lines, "    return _meme_fbuf_from_raw(xs.data, xs.len);");
         _meme_list_String_append(&lines, "}");
     }
     if (uses_list_from_fbuf) {
         _meme_list_String_append(&lines, "static inline meme_list_Float _meme_list_from_fbuf(meme_float_buffer fb) {");
-        _meme_list_String_append(&lines, "    meme_list_Float out = _meme_list_Float_new();");
-        _meme_list_String_append(&lines, "    for (int64_t i = 0; i < fb.len; ++i) _meme_list_Float_append(&out, fb.data[i]);");
-        _meme_list_String_append(&lines, "    return out;");
+        _meme_list_String_append(&lines, "    if (fb.len == 0) return _meme_list_Float_new();");
+        _meme_list_String_append(&lines, "    return _meme_list_Float_create(fb.len, fb.data);");
         _meme_list_String_append(&lines, "}");
     }
     if (uses_bytes_from_fbuf) {
         _meme_list_String_append(&lines, "static inline meme_bytes _meme_bytes_from_fbuf(meme_float_buffer fb) {");
+        _meme_list_String_append(&lines, "    if (fb.len < 0 || fb.len > 33554432LL) {");
+        _meme_list_String_append(&lines, "        fprintf(stderr, \"Error: bytes size out of range (0..268435456)\\n\");");
+        _meme_list_String_append(&lines, "        exit(1);");
+        _meme_list_String_append(&lines, "    }");
         _meme_list_String_append(&lines, "    if (fb.len == 0) return _meme_bytes_new();");
         _meme_list_String_append(&lines, "    meme_bytes out = _meme_bytes_of_size(fb.len * 8);");
         _meme_list_String_append(&lines, "    for (int64_t i = 0; i < fb.len; ++i) {");

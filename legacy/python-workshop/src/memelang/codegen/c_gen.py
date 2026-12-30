@@ -6545,6 +6545,10 @@ def generate_c(ir: ProgramIR) -> str:
     if gen.uses_fbuf_from_list:
         fbuf_late_helpers.extend([
             "static inline meme_float_buffer _meme_fbuf_from_list(meme_list_Float xs) {",
+            "    if (xs.len < 0 || xs.len > 33554432LL) {",
+            "        fprintf(stderr, \"Error: float buffer size out of range (0..33554432)\\n\");",
+            "        exit(1);",
+            "    }",
             "    return _meme_fbuf_from_raw(xs.data, xs.len);",
             "}",
             "",
@@ -6552,15 +6556,18 @@ def generate_c(ir: ProgramIR) -> str:
     if gen.uses_list_from_fbuf:
         fbuf_late_helpers.extend([
             "static inline meme_list_Float _meme_list_from_fbuf(meme_float_buffer fb) {",
-            "    meme_list_Float out = _meme_list_Float_new();",
-            "    for (int64_t i = 0; i < fb.len; ++i) _meme_list_Float_append(&out, fb.data[i]);",
-            "    return out;",
+            "    if (fb.len == 0) return _meme_list_Float_new();",
+            "    return _meme_list_Float_create(fb.len, fb.data);",
             "}",
             "",
         ])
     if gen.uses_bytes_from_fbuf:
         fbuf_late_helpers.extend([
             "static inline meme_bytes _meme_bytes_from_fbuf(meme_float_buffer fb) {",
+            "    if (fb.len < 0 || fb.len > 33554432LL) {",
+            "        fprintf(stderr, \"Error: bytes size out of range (0..268435456)\\n\");",
+            "        exit(1);",
+            "    }",
             "    if (fb.len == 0) return _meme_bytes_new();",
             "    meme_bytes out = _meme_bytes_of_size(fb.len * 8);",
             "    for (int64_t i = 0; i < fb.len; ++i) {",

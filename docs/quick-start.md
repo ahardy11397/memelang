@@ -1,6 +1,6 @@
 # Quick Start
 
-Get up and running with the native **Memelang** toolchain (`v0.8.1`) in under
+Get up and running with the native **Memelang** toolchain (`v0.8.2`) in under
 two minutes — zero Python, zero VM, zero interpreter. The only system
 prerequisite is a C compiler (`cc`, such as `gcc` or `clang`) on your `PATH`.
 
@@ -21,8 +21,8 @@ its SHA-256 checksum against `SHA256SUMS`.
 ### Direct tarball download
 
 ```bash
-curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.8.1/memelang-v0.8.1-linux-x86_64.tar.gz
-tar xzf memelang-v0.8.1-linux-x86_64.tar.gz
+curl -LO https://github.com/ahardy11397/memelang/releases/download/v0.8.2/memelang-v0.8.2-linux-x86_64.tar.gz
+tar xzf memelang-v0.8.2-linux-x86_64.tar.gz
 ./memelang 2>&1 | head -4   # show the usage banner
 ```
 

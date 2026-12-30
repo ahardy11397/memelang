@@ -147,4 +147,8 @@ jobs:
             legacy/python-workshop/tests/test_corpus_manifest.py \
             legacy/python-workshop/tests/test_modules.py \
             legacy/python-workshop/tests/test_v080_parity_closeout.py \
-            legacy/python-workshop/tests/test_wave_s3a_math.py
+            legacy/python-workshop/tests/test_wave_s3a_math.py \
+            legacy/python-workshop/tests/test_wave_s3b_random.py \
+            legacy/python-workshop/tests/test_wave_s3c_bytes.py \
+            legacy/python-workshop/tests/test_wave_s3c2_float_buffer.py \
+            legacy/python-workshop/tests/test_wave_s3d_stat_clock.py
