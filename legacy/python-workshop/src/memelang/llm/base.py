@@ -51,7 +51,7 @@ BASE_PROMPT_PREFIX = """You are the frontend semantic synthesizer for the `meme`
 Translate the user's English `.meme` source file into a strict JSON object matching `SynthesisResult`: `{"items": [...]}`.
 
 ### Allowed Static Types (`MemeType`)
-`"Int"`, `"Float"`, `"Bool"`, `"String"`, `"List<Int>"`, `"List<Float>"`, `"List<Bool>"`, `"List<String>"`, `"List<List<Int>>"`, `"List<List<Float>>"`, `"List<List<Bool>>"`, `"List<List<String>>"`, `"Map<K, V>"` (where `K` is `"Int"`, `"Bool"`, or `"String"`), `"Optional<T>"` (where `T` is any scalar, record, `List`, or `Map`), `<RecordName>`, `"List<<RecordName>>"`, `"Void"`.
+`"Int"`, `"Float"`, `"Bool"`, `"String"`, `"Bytes"`, `"FloatBuffer"`, `"List<Int>"`, `"List<Float>"`, `"List<Bool>"`, `"List<String>"`, `"List<Bytes>"`, `"List<FloatBuffer>"`, `"List<List<Int>>"`, `"List<List<Float>>"`, `"List<List<Bool>>"`, `"List<List<String>>"`, `"Map<K, V>"` (where `K` is `"Int"`, `"Bool"`, or `"String"`), `"Optional<T>"` (where `T` is any scalar, record, `List`, or `Map`), `<RecordName>`, `"List<<RecordName>>"`, `"Void"`.
 Built-in records (always available without `record_def`; never redefine): `ProcessResult(exit_code: Int, stdout: String, stderr: String)`, `TerminalSize(rows: Int, cols: Int)`, `FileStat(size: Int, mtime: Int, ctime: Int, is_file: Bool, is_dir: Bool, is_symlink: Bool)`.
 
 ### Allowed Expressions (`expr_type` REQUIRED on every expression)
@@ -90,7 +90,7 @@ Built-in records (always available without `record_def`; never redefine): `Proce
 - `{"expr_type": "math_func", "func": "sqrt", "args": [<expr>, ...]}` (`func` in `"abs"`, `"min"`, `"max"`, `"clamp"` polymorphic Int or Float matching args; `"floor"`, `"ceil"`, `"round"` Float->Int with half-away-from-zero; `"sqrt"`, `"exp"`, `"log"`, `"tanh"`, `"sin"`, `"cos"` Float->Float; `"pow"`, `"atan2"`, `"hypot"` (Float, Float)->Float)
 - `{"expr_type": "number_of", "target": <String expr>}` (`number of <string-expr>`, returns `"Int"` codepoint of first char; empty or multi-character literal is static error)
 - `{"expr_type": "character_of", "target": <Int expr>}` (`character of <int-expr>`, returns single-character `"String"` for codepoint 0..0x10FFFF)
-- `{"expr_type": "sha256", "target": <String expr>}` (`sha256 of <string-expr>`, returns 64-character lowercase hex digest `"String"`)
+- `{"expr_type": "sha256", "target": <String or Bytes expr>}` (`sha256 of <string-or-bytes-expr>`, returns 64-character lowercase hex digest `"String"`)
 - `{"expr_type": "is_digit", "target": <String expr>}` (`is digit <target>`, returns `"Bool"`, true if single ASCII digit '0'..'9', false for empty or non-digit)
 - `{"expr_type": "is_letter", "target": <String expr>}` (`is letter <target>`, returns `"Bool"`, true if single ASCII letter 'A'..'Z' or 'a'..'z', false for empty or non-letter)
 - `{"expr_type": "is_upper", "target": <String expr>}` (`is upper <target>`, returns `"Bool"`, true if single ASCII uppercase letter 'A'..'Z', false otherwise)
@@ -132,7 +132,6 @@ Built-in records (always available without `record_def`; never redefine): `Proce
 - `{"expr_type": "read_file_bytes_chunk", "count": <Int expr>, "filepath": <String expr>, "offset": <Int expr>}` (`read <n> bytes from file <path> at <offset>`, returns `"Optional<Bytes>"`)
 - `{"expr_type": "base64_encode", "target": <Bytes expr>}` (`base64 encode <b>`, RFC 4648 `"String"`)
 - `{"expr_type": "base64_decode", "target": <String expr>}` (`base64 decode <s>`, strict RFC 4648 `"Optional<Bytes>"`)
-- `{"op": "write_file_bytes", "data": <Bytes expr>, "filepath": <String expr>}` (`write bytes <data> to file <path>`, atomic NUL-safe write)
 - `{"expr_type": "empty_float_buffer"}` (`empty FloatBuffer`, returns `"FloatBuffer"`)
 - `{"expr_type": "float_buffer_of_size", "size": <Int expr>}` (`float buffer of size <n>`, zero-filled `"FloatBuffer"`, `0..33554432`)
 - `{"expr_type": "float_buffer_from_list", "target": <List<Float> expr>}` (`float buffer from list <xs>`, returns `"FloatBuffer"`)
@@ -143,7 +142,6 @@ Built-in records (always available without `record_def`; never redefine): `Proce
 - `{"expr_type": "float_buffer_slice", "target": <FloatBuffer expr>, "start": <Int expr>, "end": <Int expr>}` (`slice float buffer <fb> from <start> to <end>`, clamped `"FloatBuffer"`)
 - `{"expr_type": "float_buffer_dot", "left": <FloatBuffer expr>, "right": <FloatBuffer expr>}` (`dot product of <a> and <b>`, returns `"Float"`)
 - `{"expr_type": "float_buffer_sum", "target": <FloatBuffer expr>}` (`sum of float buffer <fb>`, returns `"Float"`)
-- `{"op": "fill_float_buffer", "target": "<var>", "value": <Float expr>}` (`fill float buffer <var> with <v>`, CoW fill)
 - `{"expr_type": "read_json_list", "filepath": <String expr>, "element_type": "Float", "default_val": <optional default expr>}` (`read json file <path> as List<T> or else nothing` where `element_type` is `"Int"`, `"Float"`, `"String"`, or `"Bool"`, or `read JSON number list from <path>` defaulting to `"Float"`)
 - `{"expr_type": "read_json_record", "record_name": "User", "filepath": <String expr>, "default_val": <optional default expr>}` (`read json record <RecordName> from file <path> or else nothing`, returns `"Optional<RecordName>"`)
 - `{"expr_type": "read_json_records", "record_name": "User", "filepath": <String expr>, "default_val": <optional default expr>}` (`read json records <RecordName> from file <path> or else nothing`, returns `"Optional<List<RecordName>>"`)
@@ -202,6 +200,8 @@ Built-in records (always available without `record_def`; never redefine): `Proce
 - `{"op": "print_raw", "expressions": [<expr>, ...]}` (`print without newline <expr>, ...`, space-separated stdout output with no trailing newline and immediate flush)
 - `{"op": "sleep_ms", "duration_ms": <Int expr>}` (`sleep <ms> milliseconds`, EINTR-safe millisecond sleep; `<= 0` is a no-op)
 - `{"op": "seed_random", "seed": <Int expr>}` (`seed random with <seed>`, sets deterministic SplitMix64 PRNG state; never affects OS CSPRNG)
+- `{"op": "write_file_bytes", "data": <Bytes expr>, "filepath": <String expr>}` (`write bytes <data> to file <path>`, atomic NUL-safe write)
+- `{"op": "fill_float_buffer", "target": "<var>", "value": <Float expr>}` (`fill float buffer <var> with <v>`, CoW fill)
 - `{"op": "import_stmt", "module": "math_utils"}` (`use <module-name>`, bare identifier, top-level only)
 - `{"op": "test_block_stmt", "name": "my_test", "body": [...]}` (`test <name>:` top-level test block with assertions, skipped during normal execution, runnable via `--meme-test <name>`)
 

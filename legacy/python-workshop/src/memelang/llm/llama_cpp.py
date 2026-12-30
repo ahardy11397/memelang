@@ -26,7 +26,7 @@ non-void-type ::= scalar-type | list-type | nested-list-type | map-type | option
 scalar-type ::= "\"Int\"" | "\"Float\"" | "\"Bool\"" | "\"String\"" | "\"Bytes\"" | "\"FloatBuffer\""
 map-key-type ::= "\"Int\"" | "\"Bool\"" | "\"String\""
 list-type ::= "\"List<Int>\"" | "\"List<Float>\"" | "\"List<Bool>\"" | "\"List<String>\"" | "\"List<Bytes>\"" | "\"List<FloatBuffer>\"" | "\"List<" [a-zA-Z_] [a-zA-Z0-9_]* ">\""
-nested-list-type ::= "\"List<List<Int>>\"" | "\"List<List<Float>>\"" | "\"List<List<Bool>>\"" | "\"List<List<String>>\""
+nested-list-type ::= "\"List<List<Int>>\"" | "\"List<List<Float>>\"" | "\"List<List<Bool>>\"" | "\"List<List<String>>\"" | "\"List<List<Bytes>>\"" | "\"List<List<FloatBuffer>>\""
 map-type ::= "\"Map<" [a-zA-Z0-9_]+ ", " [a-zA-Z0-9_<> ,]+ ">\""
 optional-type ::= "\"Optional<" [a-zA-Z0-9_<> ,]+ ">\""
 bin-op ::= int-bin-op | bool-cmp-op
@@ -43,7 +43,7 @@ expr-list ::= "[" ws (ir-expr (ws "," ws ir-expr)*)? ws "]"
 int-lit-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"literal\"" ws "," ws "\"value\"" ws ":" ws integer ws "," ws "\"data_type\"" ws ":" ws "\"Int\"" ws "}"
 int-bin-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"binary_op\"" ws "," ws "\"op\"" ws ":" ws int-bin-op ws "," ws "\"left\"" ws ":" ws int-expr ws "," ws "\"right\"" ws ":" ws int-expr ws "}"
 int-un-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"unary_op\"" ws "," ws "\"op\"" ws ":" ws "\"-\"" ws "," ws "\"operand\"" ws ":" ws int-expr ws "}"
-int-expr ::= int-lit-expr | var-ref-expr | random-int-expr | int-bin-expr | int-un-expr | list-length-expr | list-index-expr | string-length-expr | bytes-length-expr | float-buffer-length-expr | string-index-of-expr | parse-int-expr | parse-int-or-default-expr | int-of-expr | math-func-expr | arg-count-expr | monotonic-ms-expr | call-expr | read-input-expr | record-field-expr | map-get-expr
+int-expr ::= int-lit-expr | var-ref-expr | random-int-expr | secure-random-int-expr | int-bin-expr | int-un-expr | list-length-expr | list-index-expr | string-length-expr | bytes-length-expr | float-buffer-length-expr | string-index-of-expr | parse-int-expr | parse-int-or-default-expr | int-of-expr | math-func-expr | arg-count-expr | monotonic-ms-expr | call-expr | read-input-expr | record-field-expr | map-get-expr
 
 bool-lit-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"literal\"" ws "," ws "\"value\"" ws ":" ws boolean ws "," ws "\"data_type\"" ws ":" ws "\"Bool\"" ws "}"
 bool-bin-expr ::= "{" ws "\"expr_type\"" ws ":" ws "\"binary_op\"" ws "," ws "\"op\"" ws ":" ws bool-cmp-op ws "," ws "\"left\"" ws ":" ws ir-expr ws "," ws "\"right\"" ws ":" ws ir-expr ws "}"

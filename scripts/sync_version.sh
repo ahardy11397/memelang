@@ -96,6 +96,16 @@ def specs(ver: str) -> list[tuple[str, str, str]]:
             rf"\g<1>{ver}\g<2>",
         ),
         (
+            "docs/README.md",
+            r'(official documentation for \*\*Memelang\*\* \(`v)[0-9A-Za-z._-]+(`\))',
+            rf"\g<1>{ver}\g<2>",
+        ),
+        (
+            "docs/WRITING_GUIDE.md",
+            r'(Welcome to \*\*Memelang\*\* \(`v)[0-9A-Za-z._-]+(`\))',
+            rf"\g<1>{ver}\g<2>",
+        ),
+        (
             "docs/quick-start.md",
             r'(toolchain \(`v)[0-9A-Za-z._-]+(`\))',
             rf"\g<1>{ver}\g<2>",
@@ -147,6 +157,8 @@ def check_mode(expected_tag: str | None) -> int:
         ("README.md", f"tar xzf memelang-v{ver}-linux-x86_64.tar.gz"),
         ("README.md", f"The **v{ver}** release ships tarballs"),
         ("README.md", f"verified against the shipped v{ver} binary."),
+        ("docs/README.md", f"official documentation for **Memelang** (`v{ver}`)"),
+        ("docs/WRITING_GUIDE.md", f"Welcome to **Memelang** (`v{ver}`)"),
         ("docs/quick-start.md", f"toolchain (`v{ver}`)"),
         ("docs/quick-start.md", f"releases/download/v{ver}/memelang-v{ver}-linux-x86_64.tar.gz"),
         ("docs/quick-start.md", f"tar xzf memelang-v{ver}-linux-x86_64.tar.gz"),

@@ -417,32 +417,25 @@ static inline uint32_t _meme_ror32(uint32_t x, uint32_t n) {
 }
 typedef struct {
     uint32_t h[8];
-    uint32_t k[64];
     uint8_t buf[64];
     size_t buf_len;
     uint64_t bit_len;
 } _MemeSha256Ctx;
+static const uint32_t _MEME_SHA256_IV[8] = {
+    0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au, 0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
+};
+static const uint32_t _MEME_SHA256_K[64] = {
+    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+};
 static inline void _meme_sha256_init(_MemeSha256Ctx* ctx) {
-    uint64_t primes[64];
-    size_t p_count = 0;
-    uint64_t cand = 2;
-    while (p_count < 64) {
-        int is_p = 1;
-        for (size_t i = 0; i < p_count; ++i) {
-            if (cand % primes[i] == 0) { is_p = 0; break; }
-            if (primes[i] * primes[i] > cand) break;
-        }
-        if (is_p) primes[p_count++] = cand;
-        cand++;
-    }
-    for (int i = 0; i < 8; ++i) {
-        double f = sqrt((double)primes[i]);
-        ctx->h[i] = (uint32_t)((f - floor(f)) * 4294967296.0);
-    }
-    for (int i = 0; i < 64; ++i) {
-        double f = cbrt((double)primes[i]);
-        ctx->k[i] = (uint32_t)((f - floor(f)) * 4294967296.0);
-    }
+    memcpy(ctx->h, _MEME_SHA256_IV, sizeof(_MEME_SHA256_IV));
     ctx->buf_len = 0;
     ctx->bit_len = 0;
 }
@@ -461,7 +454,7 @@ static inline void _meme_sha256_compress(_MemeSha256Ctx* ctx, const uint8_t* chu
     for (int i = 0; i < 64; ++i) {
         uint32_t s1 = _meme_ror32(e, 6) ^ _meme_ror32(e, 11) ^ _meme_ror32(e, 25);
         uint32_t ch = (e & f) ^ ((~e) & g);
-        uint32_t t1 = hh + s1 + ch + ctx->k[i] + w[i];
+        uint32_t t1 = hh + s1 + ch + _MEME_SHA256_K[i] + w[i];
         uint32_t s0 = _meme_ror32(a, 2) ^ _meme_ror32(a, 13) ^ _meme_ror32(a, 22);
         uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
         uint32_t t2 = s0 + maj;
@@ -10200,23 +10193,10 @@ static InferResult err_infer(const char* t, int64_t line, const char* msg) {
 static meme_opt_Int extract_negative_int_literal(Node node) {
     (void)node;
     node = Node_copy(node);
-    if ((strcmp(node.kind, "int") == 0)) {
-        int64_t iv = __extension__ ({ int64_t _meme_val = 0; _meme_try_parse_int(node.value, &_meme_val) ? _meme_val : (0LL); });
-        (void)iv;
-        if ((iv < 0LL)) {
-            return _meme_opt_Int_some(iv);
-        }
-    }
-    if ((((strcmp(node.kind, "unary_op") == 0) && (strcmp(node.value, "-") == 0)) && ((_meme_opt_Node_copy(node.child)).present))) {
-        Node inner = _meme_opt_Node_unwrap(_meme_opt_Node_copy(node.child));
-        (void)inner;
-        if ((strcmp(inner.kind, "int") == 0)) {
-            int64_t iv = __extension__ ({ int64_t _meme_val = 0; _meme_try_parse_int(inner.value, &_meme_val) ? _meme_val : (0LL); });
-            (void)iv;
-            if ((iv > 0LL)) {
-                return _meme_opt_Int_some((0LL - iv));
-            }
-        }
+    meme_opt_Int iv_opt = extract_int_literal(Node_copy(node));
+    (void)iv_opt;
+    if ((((iv_opt).present) && (_meme_opt_Int_unwrap(iv_opt) < 0LL))) {
+        return iv_opt;
     }
     return (meme_opt_Int){0};
 }
@@ -14271,6 +14251,8 @@ static CheckStmtResult check_stmt(Node stmt, meme_list_VarSymbol symbols, meme_l
     } else if ((strcmp(skind, "record") == 0)) {
         if (((current_depth > 0LL) && is_builtin_record_name(stmt.value))) {
             _meme_list_TypeError_append(&errs, (TypeError){ .line = stmt.line, .message = _meme_str_concat("cannot redefine built-in record ", stmt.value) });
+        } else if (((current_depth > 0LL) && ((strcmp(stmt.value, "Bytes") == 0) || (strcmp(stmt.value, "FloatBuffer") == 0)))) {
+            _meme_list_TypeError_append(&errs, (TypeError){ .line = stmt.line, .message = _meme_str_concat("cannot redefine built-in type: ", stmt.value) });
         }
     } else if ((strcmp(skind, "fail") == 0)) {
         if (((_meme_opt_Node_copy(stmt.child)).present)) {
@@ -15714,32 +15696,25 @@ static meme_list_String get_c_str_helpers(void) {
     _meme_list_String_append(&lines, "}");
     _meme_list_String_append(&lines, "typedef struct {");
     _meme_list_String_append(&lines, "    uint32_t h[8];");
-    _meme_list_String_append(&lines, "    uint32_t k[64];");
     _meme_list_String_append(&lines, "    uint8_t buf[64];");
     _meme_list_String_append(&lines, "    size_t buf_len;");
     _meme_list_String_append(&lines, "    uint64_t bit_len;");
     _meme_list_String_append(&lines, "} _MemeSha256Ctx;");
+    _meme_list_String_append(&lines, "static const uint32_t _MEME_SHA256_IV[8] = {");
+    _meme_list_String_append(&lines, "    0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au, 0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u");
+    _meme_list_String_append(&lines, "};");
+    _meme_list_String_append(&lines, "static const uint32_t _MEME_SHA256_K[64] = {");
+    _meme_list_String_append(&lines, "    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,");
+    _meme_list_String_append(&lines, "    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,");
+    _meme_list_String_append(&lines, "    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,");
+    _meme_list_String_append(&lines, "    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,");
+    _meme_list_String_append(&lines, "    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,");
+    _meme_list_String_append(&lines, "    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,");
+    _meme_list_String_append(&lines, "    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,");
+    _meme_list_String_append(&lines, "    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u");
+    _meme_list_String_append(&lines, "};");
     _meme_list_String_append(&lines, "static inline void _meme_sha256_init(_MemeSha256Ctx* ctx) {");
-    _meme_list_String_append(&lines, "    uint64_t primes[64];");
-    _meme_list_String_append(&lines, "    size_t p_count = 0;");
-    _meme_list_String_append(&lines, "    uint64_t cand = 2;");
-    _meme_list_String_append(&lines, "    while (p_count < 64) {");
-    _meme_list_String_append(&lines, "        int is_p = 1;");
-    _meme_list_String_append(&lines, "        for (size_t i = 0; i < p_count; ++i) {");
-    _meme_list_String_append(&lines, "            if (cand % primes[i] == 0) { is_p = 0; break; }");
-    _meme_list_String_append(&lines, "            if (primes[i] * primes[i] > cand) break;");
-    _meme_list_String_append(&lines, "        }");
-    _meme_list_String_append(&lines, "        if (is_p) primes[p_count++] = cand;");
-    _meme_list_String_append(&lines, "        cand++;");
-    _meme_list_String_append(&lines, "    }");
-    _meme_list_String_append(&lines, "    for (int i = 0; i < 8; ++i) {");
-    _meme_list_String_append(&lines, "        double f = sqrt((double)primes[i]);");
-    _meme_list_String_append(&lines, "        ctx->h[i] = (uint32_t)((f - floor(f)) * 4294967296.0);");
-    _meme_list_String_append(&lines, "    }");
-    _meme_list_String_append(&lines, "    for (int i = 0; i < 64; ++i) {");
-    _meme_list_String_append(&lines, "        double f = cbrt((double)primes[i]);");
-    _meme_list_String_append(&lines, "        ctx->k[i] = (uint32_t)((f - floor(f)) * 4294967296.0);");
-    _meme_list_String_append(&lines, "    }");
+    _meme_list_String_append(&lines, "    memcpy(ctx->h, _MEME_SHA256_IV, sizeof(_MEME_SHA256_IV));");
     _meme_list_String_append(&lines, "    ctx->buf_len = 0;");
     _meme_list_String_append(&lines, "    ctx->bit_len = 0;");
     _meme_list_String_append(&lines, "}");
@@ -15758,7 +15733,7 @@ static meme_list_String get_c_str_helpers(void) {
     _meme_list_String_append(&lines, "    for (int i = 0; i < 64; ++i) {");
     _meme_list_String_append(&lines, "        uint32_t s1 = _meme_ror32(e, 6) ^ _meme_ror32(e, 11) ^ _meme_ror32(e, 25);");
     _meme_list_String_append(&lines, "        uint32_t ch = (e & f) ^ ((~e) & g);");
-    _meme_list_String_append(&lines, "        uint32_t t1 = hh + s1 + ch + ctx->k[i] + w[i];");
+    _meme_list_String_append(&lines, "        uint32_t t1 = hh + s1 + ch + _MEME_SHA256_K[i] + w[i];");
     _meme_list_String_append(&lines, "        uint32_t s0 = _meme_ror32(a, 2) ^ _meme_ror32(a, 13) ^ _meme_ror32(a, 22);");
     _meme_list_String_append(&lines, "        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);");
     _meme_list_String_append(&lines, "        uint32_t t2 = s0 + maj;");
@@ -18021,7 +17996,7 @@ static meme_list_String get_c_bytes_late_helpers(bool uses_sha256_file, bool use
     if (((uses_sha256_file || uses_read_file_bytes) || uses_read_file_bytes_chunk)) {
         _meme_list_String_append(&lines, "static inline int _meme_open_readonly_nofollow(const char* p) {");
         _meme_list_String_append(&lines, "    if (!p || p[0] == '\\0' || p[strlen(p) - 1] == '/' || _meme_has_symlink_ancestor(p)) return -1;");
-        _meme_list_String_append(&lines, "    int fd = open(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);");
+        _meme_list_String_append(&lines, "    int fd = open(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);");
         _meme_list_String_append(&lines, "    if (fd < 0) return -1;");
         _meme_list_String_append(&lines, "    struct stat st;");
         _meme_list_String_append(&lines, "    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return -1; }");
@@ -18034,6 +18009,7 @@ static meme_list_String get_c_bytes_late_helpers(bool uses_sha256_file, bool use
         _meme_list_String_append(&lines, "static inline meme_opt_String _meme_sha256_file(const char* path) {");
         _meme_list_String_append(&lines, "    const char* p = _meme_trim(path);");
         _meme_list_String_append(&lines, "    int fd = _meme_open_readonly_nofollow(p);");
+        _meme_list_String_append(&lines, "    if (path) free((void*)p);");
         _meme_list_String_append(&lines, "    if (fd < 0) return (meme_opt_String){0};");
         _meme_list_String_append(&lines, "    _MemeSha256Ctx ctx; _meme_sha256_init(&ctx);");
         _meme_list_String_append(&lines, "    uint8_t buf[65536];");
@@ -18148,24 +18124,43 @@ static meme_list_String get_c_bytes_late_helpers(bool uses_sha256_file, bool use
         _meme_list_String_append(&lines, "static inline meme_opt_Bytes _meme_read_file_bytes(const char* path) {");
         _meme_list_String_append(&lines, "    const char* p = _meme_trim(path);");
         _meme_list_String_append(&lines, "    int fd = _meme_open_readonly_nofollow(p);");
+        _meme_list_String_append(&lines, "    if (path) free((void*)p);");
         _meme_list_String_append(&lines, "    if (fd < 0) return (meme_opt_Bytes){0};");
         _meme_list_String_append(&lines, "    struct stat st;");
         _meme_list_String_append(&lines, "    if (fstat(fd, &st) != 0 || st.st_size < 0 || st.st_size > 268435456LL) { close(fd); return (meme_opt_Bytes){0}; }");
-        _meme_list_String_append(&lines, "    size_t sz = (size_t)st.st_size;");
-        _meme_list_String_append(&lines, "    if (sz == 0) { close(fd); return (meme_opt_Bytes){ .present = true, .value = _meme_bytes_new() }; }");
-        _meme_list_String_append(&lines, "    uint8_t* buf = (uint8_t*)malloc(sz);");
+        _meme_list_String_append(&lines, "    size_t cap = (st.st_size > 0) ? (size_t)st.st_size : 4096;");
+        _meme_list_String_append(&lines, "    if (cap > 268435456u) cap = 268435456u;");
+        _meme_list_String_append(&lines, "    uint8_t* buf = (uint8_t*)malloc(cap);");
         _meme_list_String_append(&lines, "    if (!buf) { close(fd); return (meme_opt_Bytes){0}; }");
         _meme_list_String_append(&lines, "    size_t got = 0;");
-        _meme_list_String_append(&lines, "    while (got < sz) {");
-        _meme_list_String_append(&lines, "        ssize_t n = read(fd, buf + got, (sz - got) < 65536 ? (sz - got) : 65536);");
+        _meme_list_String_append(&lines, "    for (;;) {");
+        _meme_list_String_append(&lines, "        if (got == cap) {");
+        _meme_list_String_append(&lines, "            if (cap >= 268435456u) {");
+        _meme_list_String_append(&lines, "                uint8_t extra;");
+        _meme_list_String_append(&lines, "                ssize_t ne = read(fd, &extra, 1);");
+        _meme_list_String_append(&lines, "                if (ne == 0) break;");
+        _meme_list_String_append(&lines, "                if (ne < 0 && errno == EINTR) continue;");
+        _meme_list_String_append(&lines, "                free(buf); close(fd); return (meme_opt_Bytes){0};");
+        _meme_list_String_append(&lines, "            }");
+        _meme_list_String_append(&lines, "            size_t ncap = (cap <= 134217728u) ? cap * 2 : 268435456u;");
+        _meme_list_String_append(&lines, "            uint8_t* nbuf = (uint8_t*)realloc(buf, ncap);");
+        _meme_list_String_append(&lines, "            if (!nbuf) { free(buf); close(fd); return (meme_opt_Bytes){0}; }");
+        _meme_list_String_append(&lines, "            buf = nbuf; cap = ncap;");
+        _meme_list_String_append(&lines, "        }");
+        _meme_list_String_append(&lines, "        size_t need = cap - got;");
+        _meme_list_String_append(&lines, "        if (need > 65536u) need = 65536u;");
+        _meme_list_String_append(&lines, "        ssize_t n = read(fd, buf + got, need);");
         _meme_list_String_append(&lines, "        if (n > 0) { got += (size_t)n; continue; }");
         _meme_list_String_append(&lines, "        if (n == 0) break;");
         _meme_list_String_append(&lines, "        if (errno == EINTR) continue;");
         _meme_list_String_append(&lines, "        free(buf); close(fd); return (meme_opt_Bytes){0};");
         _meme_list_String_append(&lines, "    }");
         _meme_list_String_append(&lines, "    close(fd);");
-        _meme_list_String_append(&lines, "    meme_bytes out = _meme_bytes_from_raw(buf, got);");
-        _meme_list_String_append(&lines, "    free(buf);");
+        _meme_list_String_append(&lines, "    if (got == 0) { free(buf); return (meme_opt_Bytes){ .present = true, .value = _meme_bytes_new() }; }");
+        _meme_list_String_append(&lines, "    int64_t* rc = (int64_t*)malloc(sizeof(int64_t));");
+        _meme_list_String_append(&lines, "    if (!rc) { free(buf); printf(\"Error: out of memory\\n\"); exit(1); }");
+        _meme_list_String_append(&lines, "    *rc = 1;");
+        _meme_list_String_append(&lines, "    meme_bytes out = { .data = buf, .len = (int64_t)got, .cap = (int64_t)cap, .rc = rc };");
         _meme_list_String_append(&lines, "    return (meme_opt_Bytes){ .present = true, .value = out };");
         _meme_list_String_append(&lines, "}");
     }
@@ -18174,6 +18169,7 @@ static meme_list_String get_c_bytes_late_helpers(bool uses_sha256_file, bool use
         _meme_list_String_append(&lines, "    if (count < 0 || count > 268435456LL || offset < 0) return (meme_opt_Bytes){0};");
         _meme_list_String_append(&lines, "    const char* p = _meme_trim(path);");
         _meme_list_String_append(&lines, "    int fd = _meme_open_readonly_nofollow(p);");
+        _meme_list_String_append(&lines, "    if (path) free((void*)p);");
         _meme_list_String_append(&lines, "    if (fd < 0) return (meme_opt_Bytes){0};");
         _meme_list_String_append(&lines, "    struct stat st;");
         _meme_list_String_append(&lines, "    if (fstat(fd, &st) != 0) { close(fd); return (meme_opt_Bytes){0}; }");
@@ -18202,13 +18198,14 @@ static meme_list_String get_c_bytes_late_helpers(bool uses_sha256_file, bool use
         _meme_list_String_append(&lines, "    const char* p = _meme_trim(path);");
         _meme_list_String_append(&lines, "    struct stat lst;");
         _meme_list_String_append(&lines, "    if (!p || p[0] == '\\0' || p[strlen(p) - 1] == '/' || _meme_has_symlink_ancestor(p) || (lstat(p, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode)))) {");
+        _meme_list_String_append(&lines, "        if (path) free((void*)p);");
         _meme_list_String_append(&lines, "        printf(\"Error writing file: %s\\n\", path ? path : \"\");");
         _meme_list_String_append(&lines, "        exit(1);");
         _meme_list_String_append(&lines, "    }");
         _meme_list_String_append(&lines, "    const char* slash = strrchr(p, '/');");
         _meme_list_String_append(&lines, "    size_t dir_len = slash ? (size_t)(slash - p + 1) : 0;");
         _meme_list_String_append(&lines, "    char* tmp_path = (char*)malloc(dir_len + 32);");
-        _meme_list_String_append(&lines, "    if (!tmp_path) { printf(\"Error writing file: %s\\n\", path ? path : \"\"); exit(1); }");
+        _meme_list_String_append(&lines, "    if (!tmp_path) { if (path) free((void*)p); printf(\"Error writing file: %s\\n\", path ? path : \"\"); exit(1); }");
         _meme_list_String_append(&lines, "    if (dir_len > 0) memcpy(tmp_path, p, dir_len);");
         _meme_list_String_append(&lines, "    memcpy(tmp_path + dir_len, \".meme_tmp_XXXXXX\", 17);");
         _meme_list_String_append(&lines, "    int fd = mkstemp(tmp_path);");
@@ -18216,22 +18213,22 @@ static meme_list_String get_c_bytes_late_helpers(bool uses_sha256_file, bool use
         _meme_list_String_append(&lines, "        mode_t _m = umask(0); umask(_m);");
         _meme_list_String_append(&lines, "        if (fchmod(fd, 0666 & ~_m) != 0) { close(fd); unlink(tmp_path); fd = -1; }");
         _meme_list_String_append(&lines, "    }");
-        _meme_list_String_append(&lines, "    if (fd < 0) { free(tmp_path); printf(\"Error writing file: %s\\n\", path ? path : \"\"); exit(1); }");
+        _meme_list_String_append(&lines, "    if (fd < 0) { free(tmp_path); if (path) free((void*)p); printf(\"Error writing file: %s\\n\", path ? path : \"\"); exit(1); }");
         _meme_list_String_append(&lines, "    int64_t off = 0;");
         _meme_list_String_append(&lines, "    while (off < data.len) {");
         _meme_list_String_append(&lines, "        ssize_t n = write(fd, data.data + off, (size_t)(data.len - off));");
         _meme_list_String_append(&lines, "        if (n > 0) { off += (int64_t)n; continue; }");
         _meme_list_String_append(&lines, "        if (n < 0 && errno == EINTR) continue;");
-        _meme_list_String_append(&lines, "        close(fd); unlink(tmp_path); free(tmp_path);");
+        _meme_list_String_append(&lines, "        close(fd); unlink(tmp_path); free(tmp_path); if (path) free((void*)p);");
         _meme_list_String_append(&lines, "        printf(\"Error writing file: %s\\n\", path ? path : \"\");");
         _meme_list_String_append(&lines, "        exit(1);");
         _meme_list_String_append(&lines, "    }");
         _meme_list_String_append(&lines, "    if (close(fd) != 0 || (lstat(p, &lst) == 0 && (S_ISLNK(lst.st_mode) || !S_ISREG(lst.st_mode))) || rename(tmp_path, p) != 0) {");
-        _meme_list_String_append(&lines, "        unlink(tmp_path); free(tmp_path);");
+        _meme_list_String_append(&lines, "        unlink(tmp_path); free(tmp_path); if (path) free((void*)p);");
         _meme_list_String_append(&lines, "        printf(\"Error writing file: %s\\n\", path ? path : \"\");");
         _meme_list_String_append(&lines, "        exit(1);");
         _meme_list_String_append(&lines, "    }");
-        _meme_list_String_append(&lines, "    free(tmp_path);");
+        _meme_list_String_append(&lines, "    free(tmp_path); if (path) free((void*)p);");
         _meme_list_String_append(&lines, "}");
     }
     if ((((int64_t)(lines).len) > 0LL)) {
@@ -18409,9 +18406,10 @@ static meme_list_String get_c_fs_clock_helpers(bool uses_file_stat, bool uses_re
     if (uses_file_stat) {
         _meme_list_String_append(&lines, "static inline meme_opt_FileStat _meme_file_stat(const char* path) {");
         _meme_list_String_append(&lines, "    const char* p = _meme_trim(path);");
-        _meme_list_String_append(&lines, "    if (!p || p[0] == '\\0') return (meme_opt_FileStat){0};");
+        _meme_list_String_append(&lines, "    if (!p || p[0] == '\\0') { if (path) free((void*)p); return (meme_opt_FileStat){0}; }");
         _meme_list_String_append(&lines, "    struct stat st;");
-        _meme_list_String_append(&lines, "    if (lstat(p, &st) != 0) return (meme_opt_FileStat){0};");
+        _meme_list_String_append(&lines, "    if (lstat(p, &st) != 0) { if (path) free((void*)p); return (meme_opt_FileStat){0}; }");
+        _meme_list_String_append(&lines, "    if (path) free((void*)p);");
         _meme_list_String_append(&lines, "    FileStat* fs = (FileStat*)malloc(sizeof(FileStat));");
         _meme_list_String_append(&lines, "    if (!fs) { printf(\"Error: out of memory\\n\"); exit(1); }");
         _meme_list_String_append(&lines, "    fs->size = (int64_t)st.st_size;");
@@ -18427,8 +18425,9 @@ static meme_list_String get_c_fs_clock_helpers(bool uses_file_stat, bool uses_re
     if ((uses_realpath || uses_path_within)) {
         _meme_list_String_append(&lines, "static inline meme_opt_String _meme_realpath(const char* path) {");
         _meme_list_String_append(&lines, "    const char* p = _meme_trim(path);");
-        _meme_list_String_append(&lines, "    if (!p || p[0] == '\\0') return (meme_opt_String){0};");
+        _meme_list_String_append(&lines, "    if (!p || p[0] == '\\0') { if (path) free((void*)p); return (meme_opt_String){0}; }");
         _meme_list_String_append(&lines, "    char* rp = realpath(p, NULL);");
+        _meme_list_String_append(&lines, "    if (path) free((void*)p);");
         _meme_list_String_append(&lines, "    if (!rp) return (meme_opt_String){0};");
         _meme_list_String_append(&lines, "    return (meme_opt_String){ .present = true, .value = rp };");
         _meme_list_String_append(&lines, "}");
@@ -19380,10 +19379,6 @@ static meme_list_String emit_set_body(const char* el_t, meme_list_RecordDef reco
     (void)elem_eq;
     if ((strcmp(el_t, "String") == 0)) {
         elem_eq = "(strcmp(a.data[i] ? a.data[i] : \"\", b.data[i] ? b.data[i] : \"\") == 0)";
-    } else if ((strcmp(el_t, "Bytes") == 0)) {
-        elem_eq = "_meme_bytes_eq(a.data[i], b.data[i])";
-    } else if ((strcmp(el_t, "FloatBuffer") == 0)) {
-        elem_eq = "_meme_fbuf_eq(a.data[i], b.data[i])";
     } else if (has_record(_meme_list_RecordDef_copy(records), el_t)) {
         elem_eq = _meme_str_concat(c_ident(el_t), "_eq(a.data[i], b.data[i])");
     } else {

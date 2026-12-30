@@ -556,3 +556,82 @@ def test_gbnf_includes_bytes_rules() -> None:
         "write-file-bytes-stmt",
     ):
         assert token in MEMELANG_GBNF, f"missing {token} in MEMELANG_GBNF"
+
+
+def test_go_empty_bytes_container_equality(tmp_path: Path) -> None:
+    src = """define a: Bytes as empty Bytes
+define b: Bytes as a
+assert [empty Bytes] == [b]
+assert (optional (empty Bytes)) == (optional b)
+print "ok"
+"""
+    rc, out, err = _compile_and_run_rc("go", src, tmp_path / "go_empty_bytes")
+    assert rc == 0, f"go failed: {err}"
+    assert out.strip() == "ok"
+
+
+def test_bytes_heuristic_lookahead_and_index_inference() -> None:
+    src_valid = """define b: Bytes as bytes from list [10, 20, 30]
+define xs as [b[0], b[1]]
+define sl: Bytes as slice bytes of size 4 from 0 to 2
+define ln: Int as length of bytes of size 4
+assert xs[0] == 10 and xs[1] == 20
+assert length of bytes sl == 2
+assert ln == 4
+"""
+    ir = _parse(src_valid)
+    verify_program(ir)
+
+    # Verify heuristic parses `length of bytes and ...` without consuming `and` into BytesLengthExpr
+    ir_sh = _parse("""define bytes: List<Int> as [1, 2, 3]
+if length of bytes > 0 and true:
+    print "ok"
+""")
+    verify_program(ir_sh)
+
+
+def test_verifier_rejects_sort_bytes_and_json_nested_map_bytes() -> None:
+    src_sort = """define xs: List<Bytes> as [bytes from list [2], bytes from list [1]]
+sort xs ascending
+"""
+    ir_sort = _parse(src_sort)
+    with pytest.raises(StaticVerificationError, match="sort"):
+        verify_program(ir_sort)
+
+    src_json = """record BadMap:
+    items: Map<String, List<Bytes>>
+define r: BadMap as BadMap(items={"a": [empty Bytes]})
+write r as json to file "bad.json"
+"""
+    ir_json = _parse(src_json)
+    with pytest.raises(StaticVerificationError, match="JSON|unsupported"):
+        verify_program(ir_json)
+
+
+def test_read_file_bytes_chunk_canonical_roundtrip() -> None:
+    src = """define a: Int as 2
+define b: Optional<Bytes> as read 4 bytes from file "x.bin" at (a * 2)
+print b is nothing
+"""
+    ir = _parse(src)
+    verify_program(ir)
+    canon = to_canonical_meme(ir)
+    assert "at (a * 2)" in canon
+    ir2 = _parse(canon)
+    verify_program(ir2)
+    assert to_canonical_meme(ir2) == canon
+
+
+def test_proc_version_read_bytes_parity(tmp_path: Path) -> None:
+    if not Path("/proc/version").is_file():
+        pytest.skip("/proc/version not present")
+    src = """define b: Optional<Bytes> as read bytes from file "/proc/version"
+assert b is not nothing
+assert length of bytes (value of b) > 0
+print "ok"
+"""
+    for target in ("python", "c"):
+        rc, out, err = _compile_and_run_rc(target, src, tmp_path / f"proc_{target}")
+        assert rc == 0, f"{target} failed: {err}"
+        assert out.strip() == "ok"
+

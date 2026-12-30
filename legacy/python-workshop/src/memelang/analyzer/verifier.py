@@ -922,7 +922,12 @@ class _StaticChecker:
                             sub_ftype, sub_fname, v_base, op_name, stmt_idx, allow_records=True, visited_records=visited_records
                         )
                 return
-            if v_base in ("Int", "Float", "String", "Bool") or v_base.startswith("List<") or v_base.startswith("Set<") or v_base.startswith("Map<"):
+            if v_base in ("Int", "Float", "String", "Bool"):
+                return
+            if v_base.startswith("List<") or v_base.startswith("Set<") or v_base.startswith("Map<"):
+                self._validate_json_field_type(
+                    v_base, fname, rec_name, op_name, stmt_idx, allow_records=allow_records, visited_records=visited_records
+                )
                 return
             raise StaticVerificationError(
                 f"`{op_name}` record `{rec_name}` field `{fname}` has unsupported Map value type `{v_t}` in JSON",
@@ -2044,9 +2049,15 @@ class _StaticChecker:
                 raise StaticVerificationError(
                     f"Cannot sort undeclared variable `{stmt.target}`", stmt_idx
                 )
-            if _element_type_of(target_t) is None:
+            elem_t = _element_type_of(target_t)
+            if elem_t is None:
                 raise StaticVerificationError(
                     f"`sort` requires a List variable, but `{stmt.target}` has type {target_t}",
+                    stmt_idx,
+                )
+            if elem_t not in ("Int", "Float", "String", "Bool"):
+                raise StaticVerificationError(
+                    f"`sort` requires List<Int|Float|String|Bool>, got {target_t}",
                     stmt_idx,
                 )
             return False

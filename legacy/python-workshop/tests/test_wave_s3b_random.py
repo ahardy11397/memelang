@@ -308,3 +308,20 @@ def test_runtime_domain_errors_parity(
         assert expected_err in err, f"{target}/{case_name} missing {expected_err!r} in stderr {err!r}"
         assert "Traceback" not in err, f"{target}/{case_name} crashed with traceback: {err!r}"
         assert "NameError" not in err, f"{target}/{case_name} crashed with NameError: {err!r}"
+
+
+def test_random_between_canonical_roundtrip_precedence() -> None:
+    src = """seed random with 42
+define opt_lo: Optional<Int> as optional 1
+define n: Int as random integer between (value of opt_lo or else 0) and (random integer between 2 and 5)
+define f: Float as random float between (1.0 + 0.0) and (random float between 2.0 and 3.0)
+define s: Int as secure random integer between (value of opt_lo or else 0) and (random integer between 2 and 5)
+print n, format f with 1 decimals, s
+"""
+    ir = ProgramIR(statements=HeuristicProvider().synthesize(src).items)
+    verify_program(ir)
+    canon = to_canonical_meme(ir)
+    ir2 = ProgramIR(statements=HeuristicProvider().synthesize(canon).items)
+    verify_program(ir2)
+    assert to_canonical_meme(ir2) == canon
+

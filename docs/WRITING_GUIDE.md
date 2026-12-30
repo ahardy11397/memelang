@@ -1,6 +1,6 @@
 # Writing Guide — Project Map & Documentation Index
 
-Welcome to **Memelang** (`v0.8.1`): a statically-typed, self-hosted programming
+Welcome to **Memelang** (`v0.8.2`): a statically-typed, self-hosted programming
 language written in **plain English** that compiles to standalone native
 binaries through C11. You write a `.meme` file; the compiler lexes and parses
 it, checks types and module paths statically, and emits a single C11 source
@@ -82,7 +82,7 @@ tools/
   memesh/        Memeshell hybrid interactive shell & .meme/.msh script runner
   meme-tui/      Terminal IDE & live compiler inspector TUI
 stdlib/          Reserved home for pure-Memelang standard library modules
-corpus/          548 locked .meme programs (basics, cs101-cs106, advanced/,
+corpus/          552 locked .meme programs (basics, cs101-cs106, advanced/,
                  fixtures/, manifests/) — existing outputs never change
 tests/           Native verification suites & oracles (run_all_native.sh)
 scripts/         build.sh, sanitizers, version sync, doc snippets, site export,
@@ -118,12 +118,12 @@ legacy/
 
 - [Quick Start](quick-start.md) — install, Hello World, FizzBuzz, first multi-file app
 - [Language Tour](language-tour.md) — guided walkthrough of Canonical Structured English
-- [Cookbook](cookbook.md) — 17 verified native recipes
+- [Cookbook](cookbook.md) — 21 verified native recipes
 
 **Reference**
 
 - [Language Reference](language-reference.md) — grammar, type system, static rules, `Optional<T>`, modules, Quick Rules Card
-- [Standard Library](standard-library.md) — strings, collections, math, files, JSON, CLI/env/clock, subprocesses, terminal control
+- [Standard Library](standard-library.md) — strings, collections, math, PRNG/CSPRNG, `Bytes`/Base64, `FloatBuffer`, files/metadata/monotonic clock, JSON, CLI/env, subprocesses, terminal control
 - [Toolchain Guide](toolchain.md) — `memelang`, `memelang-compiler`, `memesh`, `meme-tui`, `meme-tools`
 
 **Engineering & Project**

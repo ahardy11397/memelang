@@ -332,7 +332,7 @@ class _GoGen(BaseGen):
         if (expected_type == "Bytes" or self.infer_type(expr, scope) == "Bytes") and not isinstance(
             expr, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)
         ):
-            return f"append([]byte(nil), {code}...)"
+            return f"append([]byte{{}}, {code}...)"
         if (expected_type == "FloatBuffer" or self.infer_type(expr, scope) == "FloatBuffer") and not isinstance(
             expr, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)
         ):
@@ -1033,7 +1033,7 @@ class _GoGen(BaseGen):
                 go_t = _go_type(stmt.var_type)
                 val_code = f"append({go_t}{{}}, {val_code}...)"
             elif stmt.var_type == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)):
-                val_code = f"append([]byte(nil), {val_code}...)"
+                val_code = f"append([]byte{{}}, {val_code}...)"
             elif stmt.var_type == "FloatBuffer" and not isinstance(stmt.value, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)):
                 self.uses_fbuf = True
                 val_code = f"_meme_fbuf_copy({val_code})"
@@ -1052,7 +1052,7 @@ class _GoGen(BaseGen):
                 go_t = _go_type(tgt_t)
                 val_code = f"append({go_t}{{}}, {val_code}...)"
             elif tgt_t == "Bytes" and not isinstance(stmt.value, (EmptyBytesExpr, BytesOfSizeExpr, BytesFromStringExpr, BytesFromListExpr, BytesSliceExpr, BytesFromFloatBufferExpr)):
-                val_code = f"append([]byte(nil), {val_code}...)"
+                val_code = f"append([]byte{{}}, {val_code}...)"
             elif tgt_t == "FloatBuffer" and not isinstance(stmt.value, (EmptyFloatBufferExpr, FloatBufferOfSizeExpr, FloatBufferFromListExpr, FloatBufferSliceExpr)):
                 self.uses_fbuf = True
                 val_code = f"_meme_fbuf_copy({val_code})"
@@ -1379,7 +1379,7 @@ class _GoGen(BaseGen):
                         self.uses_fbuf = True
                         lines.append(f"{pad}    {item_ident} = _meme_fbuf_copy({item_ident})")
                     elif elem_t == "Bytes":
-                        lines.append(f"{pad}    {item_ident} = append([]byte(nil), {item_ident}...)")
+                        lines.append(f"{pad}    {item_ident} = append([]byte{{}}, {item_ident}...)")
                     for ch in stmt.body:
                         lines.extend(self.gen_stmt(ch, sub, indent + 1))
                     lines.append(f"{pad}}}")
@@ -1405,7 +1405,7 @@ class _GoGen(BaseGen):
                         self.uses_fbuf = True
                         lines.append(f"{pad}        {item_ident} = _meme_fbuf_copy({item_ident})")
                     elif elem_t == "Bytes":
-                        lines.append(f"{pad}        {item_ident} = append([]byte(nil), {item_ident}...)")
+                        lines.append(f"{pad}        {item_ident} = append([]byte{{}}, {item_ident}...)")
                     for ch in stmt.body:
                         lines.extend(self.gen_stmt(ch, sub, indent + 2))
                     lines.append(f"{pad}    }}")
@@ -1593,7 +1593,7 @@ class _GoGen(BaseGen):
                 self.uses_map_copy = True
                 lines.append(f"    {p_id} = _meme_copy_map({p_id})")
             elif p.param_type == "Bytes":
-                lines.append(f"    {p_id} = append([]byte(nil), {p_id}...)")
+                lines.append(f"    {p_id} = append([]byte{{}}, {p_id}...)")
             elif p.param_type == "FloatBuffer":
                 self.uses_fbuf = True
                 lines.append(f"    {p_id} = _meme_fbuf_copy({p_id})")

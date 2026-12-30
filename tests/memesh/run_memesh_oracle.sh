@@ -849,6 +849,27 @@ else
     fail_case "hybrid:block_cap_262144" "rc=$bcm_rc out='$(cat "$TMP_DIR/blk_cap_msh.out")' err='$(cat "$TMP_DIR/blk_cap_msh.err")'"
 fi
 
+# Wave S3B-S3D end-to-end execution parity in memesh
+for s3_spec in \
+    "546_random_and_csprng|csprng_ok" \
+    "547_bytes_and_binary_io|bytes_ok" \
+    "548_float_buffer|fbuf_ok" \
+    "549_file_stat_and_monotonic_clock|stat_clock_ok"
+do
+    IFS='|' read -r s3_ex s3_marker <<< "$s3_spec"
+    s3_dir="$TMP_DIR/s3_${s3_ex}"
+    mkdir -p "$s3_dir"
+    set +e
+    s3_out="$(cd "$s3_dir" && "$MEMESH_BIN" "$ROOT_DIR/corpus/advanced/${s3_ex}.meme" 2>"$TMP_DIR/s3_${s3_ex}.err")"
+    s3_rc=$?
+    set -e
+    if [ "$s3_rc" -eq 0 ] && echo "$s3_out" | grep -qF "$s3_marker"; then
+        pass_case "wave_s3:${s3_ex}"
+    else
+        fail_case "wave_s3:${s3_ex}" "rc=$s3_rc out='$s3_out' err='$(cat "$TMP_DIR/s3_${s3_ex}.err")'"
+    fi
+done
+
 echo "Summary: $passed passed, $failed failed"
 if [ "$failed" -ne 0 ]; then
     exit 1

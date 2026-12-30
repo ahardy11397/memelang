@@ -838,18 +838,18 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
         if bv == "random_uuid":
             return ok_expr("{\n" + p1 + "\"expr_type\": \"random_uuid\"\n" + p0 + "}", "random uuid", 7, "String")
         if bv == "random_float_range" and length of node.children >= 2:
-            define lor: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 0)
+            define lor: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 4)
             if not lor.ok:
                 return lor
-            define hir: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 0)
+            define hir: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 4)
             if not hir.ok:
                 return hir
             return ok_expr("{\n" + p1 + "\"expr_type\": \"random_float\",\n" + p1 + "\"min_val\": " + lor.json + ",\n" + p1 + "\"max_val\": " + hir.json + "\n" + p0 + "}", canon_wrap("random float between " + lor.canon + " and " + hir.canon, 3, parent_prec), 3, "Float")
         if bv == "random_int" and length of node.children >= 2:
-            define lor: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 0)
+            define lor: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 4)
             if not lor.ok:
                 return lor
-            define hir: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 0)
+            define hir: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 4)
             if not hir.ok:
                 return hir
             return ok_expr("{\n" + p1 + "\"expr_type\": \"random_int\",\n" + p1 + "\"min_val\": " + lor.json + ",\n" + p1 + "\"max_val\": " + hir.json + "\n" + p0 + "}", canon_wrap("random integer between " + lor.canon + " and " + hir.canon, 3, parent_prec), 3, "Int")
@@ -859,10 +859,10 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
                 return nbr
             return ok_expr("{\n" + p1 + "\"expr_type\": \"secure_random_hex\",\n" + p1 + "\"num_bytes\": " + nbr.json + "\n" + p0 + "}", canon_wrap("secure random hex " + nbr.canon, 5, parent_prec), 5, "String")
         if bv == "secure_random_int" and length of node.children >= 2:
-            define lor: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 0)
+            define lor: ExprLowerResult as lower_expr(node.children[0], sub_env, indent + 1, 4)
             if not lor.ok:
                 return lor
-            define hir: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 0)
+            define hir: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 4)
             if not hir.ok:
                 return hir
             return ok_expr("{\n" + p1 + "\"expr_type\": \"secure_random_int\",\n" + p1 + "\"min_val\": " + lor.json + ",\n" + p1 + "\"max_val\": " + hir.json + "\n" + p0 + "}", canon_wrap("secure random integer between " + lor.canon + " and " + hir.canon, 3, parent_prec), 3, "Int")
@@ -920,7 +920,7 @@ function lower_expr(node: Node, env: LowerEnv, indent: Int, parent_prec: Int) ->
             define fpr: ExprLowerResult as lower_expr(node.children[1], sub_env, indent + 1, 6)
             if not fpr.ok:
                 return fpr
-            define offr: ExprLowerResult as lower_expr(node.children[2], sub_env, indent + 1, 5)
+            define offr: ExprLowerResult as lower_expr(node.children[2], sub_env, indent + 1, 6)
             if not offr.ok:
                 return offr
             define j: String as "{\n" + p1 + "\"expr_type\": \"read_file_bytes_chunk\",\n" + p1 + "\"count\": " + cr.json + ",\n" + p1 + "\"filepath\": " + fpr.json + ",\n" + p1 + "\"offset\": " + offr.json + "\n" + p0 + "}"

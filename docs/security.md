@@ -40,6 +40,13 @@ requirements.
   in `int of`, `floor`, `ceil`, `round`, `abs(INT64_MIN)`, invalid `clamp`
   bounds, `sqrt(x < 0)`, `log(x <= 0)`, invalid/non-finite `pow`, non-finite
   `exp`, and non-finite `hypot`.
+- **PRNG / CSPRNG & buffer bounds (Waves S3B–S3C-2):** `seed random` never
+  affects the OS CSPRNG (`getrandom` / `arc4random_buf` / `/dev/urandom`);
+  `secure random hex` caps byte counts at `0..1048576`; `Bytes` operations cap
+  size at `0..268435456` (256 MiB); `FloatBuffer` operations cap length at
+  `0..33554432`. Strict RFC 4648 `base64 decode` rejects invalid characters,
+  whitespace, bad padding, and non-zero pad bits; `string from bytes` enforces
+  RFC 3629 UTF-8 with no embedded NUL bytes.
 - **JSON integer bounds:** JSON integer decoding enforces finite 64-bit signed
   integer limits; schema mismatches and malformed input yield `nothing` for
   optional JSON readers.
@@ -50,9 +57,17 @@ requirements.
 
 ## 4. Filesystem & Symlink Hardening
 
-- **Atomic writes with `O_NOFOLLOW`:** `write file`, `append ... to file`,
-  `write ... as json`, `copy file`, `move file`, and `rename file` write via
-  temporary files and `rename` with `O_NOFOLLOW`, refusing symlink destinations.
+- **Atomic writes with `O_NOFOLLOW`:** `write file`, `write bytes`,
+  `append ... to file`, `write ... as json`, `copy file`, `move file`, and
+  `rename file` write via temporary files and `rename` with `O_NOFOLLOW`,
+  refusing symlink destinations. Binary reads (`read bytes from file`, chunked
+  reads, and streaming `sha256 of file`) open with `O_NOFOLLOW | O_NONBLOCK |
+  O_CLOEXEC`, reject symlink ancestors, and verify `S_ISREG` via `fstat`.
+- **Canonical path containment (Wave S3D):** `file stat` uses `lstat` without
+  following final symlinks; `realpath of` resolves symlinks and `..` segments;
+  `<path> is within <root>` verifies segment-boundary containment against both
+  canonical paths, rejecting symlink escapes, dangling links, and sibling
+  prefix collisions (e.g. `/tmp/foo2` vs `/tmp/foo`).
 - **Module symlink refusal:** `use` rejects symlink segments in module paths.
 - **`meme-tools lock` hardening:** refuses symlinked source files, symlinked
   (including dangling) lockfile targets, and overwrites of existing lockfiles.

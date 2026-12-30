@@ -353,11 +353,11 @@ function emit_expr_depth(node: Node, depth: Int) -> String:
         if node.value == "fbuf_sum" and node.child is not nothing:
             return "sum of float buffer " + emit_prec_child(value of node.child, 7, depth + 1)
         if node.value == "random_float_range" and length of node.children >= 2:
-            return "random float between " + emit_expr_depth(node.children[0], depth + 1) + " and " + emit_expr_depth(node.children[1], depth + 1)
+            return "random float between " + emit_prec_child(node.children[0], 4, depth + 1) + " and " + emit_prec_child(node.children[1], 4, depth + 1)
         if node.value == "random_int" and length of node.children >= 2:
-            return "random integer between " + emit_expr_depth(node.children[0], depth + 1) + " and " + emit_expr_depth(node.children[1], depth + 1)
+            return "random integer between " + emit_prec_child(node.children[0], 4, depth + 1) + " and " + emit_prec_child(node.children[1], 4, depth + 1)
         if node.value == "secure_random_int" and length of node.children >= 2:
-            return "secure random integer between " + emit_expr_depth(node.children[0], depth + 1) + " and " + emit_expr_depth(node.children[1], depth + 1)
+            return "secure random integer between " + emit_prec_child(node.children[0], 4, depth + 1) + " and " + emit_prec_child(node.children[1], 4, depth + 1)
         if node.value == "secure_random_hex" and node.child is not nothing:
             define ch: Node as value of node.child
             define ch_str: String as emit_expr_depth(ch, depth + 1)

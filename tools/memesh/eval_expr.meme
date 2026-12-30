@@ -847,11 +847,11 @@ function eval_builtin_str_math(bname: String, args: List<Value>) -> PureEvalResu
     if bname == "slice" or bname == "bytes_slice" or bname == "fbuf_slice":
         if n < 3 or args[1].kind != "Int" or args[2].kind != "Int":
             return pure_err("slice requires (String|Bytes|FloatBuffer, Int, Int)")
-        if bname == "bytes_slice" or args[0].kind == "Bytes":
+        if bname == "bytes_slice" or (bname == "slice" and args[0].kind == "Bytes"):
             if args[0].kind != "Bytes":
                 return pure_err("bytes slice requires Bytes target")
             return pure_ok(make_bytes(slice bytes args[0].bytes_val from args[1].int_val to args[2].int_val))
-        if bname == "fbuf_slice" or args[0].kind == "FloatBuffer":
+        if bname == "fbuf_slice" or (bname == "slice" and args[0].kind == "FloatBuffer"):
             if args[0].kind != "FloatBuffer":
                 return pure_err("slice float buffer requires FloatBuffer target")
             return pure_ok(make_fbuf(slice float buffer args[0].fbuf_val from args[1].int_val to args[2].int_val))
@@ -1082,6 +1082,8 @@ function eval_builtin_sys_io(bname: String, args: List<Value>) -> PureEvalResult
     if bname == "bytes_from_list":
         if n < 1 or args[0].kind != "List":
             return pure_err("bytes from list requires List<Int> operand")
+        if length of args[0].list_val > 268435456:
+            return pure_err("Error: bytes size out of range (0..268435456)")
         define ints: List<Int> as empty List<Int>
         for each el in args[0].list_val:
             if el.kind != "Int":
@@ -1151,6 +1153,8 @@ function eval_builtin_sys_io(bname: String, args: List<Value>) -> PureEvalResult
     if bname == "fbuf_from_list":
         if n < 1 or args[0].kind != "List":
             return pure_err("float buffer from list requires List<Float> operand")
+        if length of args[0].list_val > 33554432:
+            return pure_err("Error: float buffer size out of range (0..33554432)")
         define fs: List<Float> as empty List<Float>
         for each el in args[0].list_val:
             if el.kind != "Float":
@@ -1172,6 +1176,8 @@ function eval_builtin_sys_io(bname: String, args: List<Value>) -> PureEvalResult
     if bname == "fbuf_from_bytes":
         if n < 1 or args[0].kind != "Bytes":
             return pure_err("float buffer from bytes requires Bytes operand")
+        if (length of bytes args[0].bytes_val) > 268435456:
+            return pure_err("Error: float buffer size out of range (0..33554432)")
         define opt_fb: Optional<FloatBuffer> as float buffer from bytes args[0].bytes_val
         if opt_fb is nothing:
             return pure_ok(make_opt(nothing, "Optional<FloatBuffer>"))

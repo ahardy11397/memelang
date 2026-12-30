@@ -299,16 +299,9 @@ function err_infer(t: String, line: Int, msg: String) -> InferResult:
     return InferResult(inferred_type=t, errors=errs)
 
 function extract_negative_int_literal(node: Node) -> Optional<Int>:
-    if node.kind == "int":
-        define iv: Int as integer value of node.value or else 0
-        if iv < 0:
-            return optional iv
-    if node.kind == "unary_op" and node.value == "-" and node.child is not nothing:
-        define inner: Node as value of node.child
-        if inner.kind == "int":
-            define iv: Int as integer value of inner.value or else 0
-            if iv > 0:
-                return optional (0 - iv)
+    define iv_opt: Optional<Int> as extract_int_literal(node)
+    if iv_opt is not nothing and (value of iv_opt) < 0:
+        return iv_opt
     return nothing
 
 function extract_int_literal(node: Node) -> Optional<Int>:
@@ -2408,6 +2401,8 @@ function check_stmt(stmt: Node, symbols: List<VarSymbol>, records: List<RecordDe
     else if skind == "record":
         if current_depth > 0 and is_builtin_record_name(stmt.value):
             append TypeError(line=stmt.line, message="cannot redefine built-in record " + stmt.value) to errs
+        else if current_depth > 0 and (stmt.value == "Bytes" or stmt.value == "FloatBuffer"):
+            append TypeError(line=stmt.line, message="cannot redefine built-in type: " + stmt.value) to errs
 
     else if skind == "fail":
         if stmt.child is not nothing:

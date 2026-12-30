@@ -2732,8 +2732,17 @@ def generate_python(ir: ProgramIR) -> str:
             "        return 'true' if val else 'false'",
             "    if _meme_builtins.isinstance(val, _meme_builtins.bytearray):",
             "        return f'Bytes({_meme_builtins.len(val)})'",
-            "    if _meme_builtins.type(val).__name__ == 'array':",
-            "        return f'FloatBuffer({_meme_builtins.len(val)})'",
+        ]
+    )
+    if gen.uses_fbuf:
+        header.extend(
+            [
+                "    if _meme_builtins.isinstance(val, _meme_array.array):",
+                "        return f'FloatBuffer({_meme_builtins.len(val)})'",
+            ]
+        )
+    header.extend(
+        [
             "    if _meme_builtins.isinstance(val, _meme_builtins.float) and val.is_integer():",
             "        return _meme_builtins.str(_meme_builtins.int(val))",
             "    if _meme_builtins.isinstance(val, _meme_builtins.list):",

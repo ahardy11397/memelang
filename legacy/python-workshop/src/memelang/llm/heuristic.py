@@ -1527,10 +1527,11 @@ class _ExprParser:
                 elif (
                     (nxt := self.peek())
                     and nxt.kind == "IDENT"
-                    and nxt.val == "bytes"
+                    and nxt.val.lower() == "bytes"
                     and self.pos + 1 < len(self.tokens)
                     and self.tokens[self.pos + 1].kind in ("IDENT", "STRING", "OP")
-                    and self.tokens[self.pos + 1].val not in (
+                    and self.tokens[self.pos + 1].val.lower() not in (
+                        "from", "of", "and", "or", "is", "contains", "starts", "ends", "within",
                         "+", "-", "*", "/", "//", "%", "==", "!=", "<", "<=", ">", ">=", ",", ")", "]"
                     )
                 ):
@@ -1712,7 +1713,7 @@ class _ExprParser:
                     and self.pos + 1 < len(self.tokens)
                     and not (
                         self.tokens[self.pos + 1].kind == "IDENT"
-                        and self.tokens[self.pos + 1].val.lower() == "from"
+                        and self.tokens[self.pos + 1].val.lower() in ("from", "of")
                     )
                 ):
                     self.consume("IDENT")
@@ -2676,6 +2677,10 @@ def _guess_expr_type(
         mt = _map_types_of(col_t)
         if mt is not None:
             return mt[1]
+        if col_t == "Bytes":
+            return "Int"
+        if col_t == "FloatBuffer":
+            return "Float"
         raise LLMProviderError(
             f"Cannot infer element type when indexing into non-collection type {col_t!r}"
         )

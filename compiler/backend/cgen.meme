@@ -702,10 +702,6 @@ function emit_set_body(el_t: String, records: List<RecordDef>) -> List<String>:
     define elem_eq: String as ""
     if el_t == "String":
         set elem_eq to "(strcmp(a.data[i] ? a.data[i] : \"\", b.data[i] ? b.data[i] : \"\") == 0)"
-    else if el_t == "Bytes":
-        set elem_eq to "_meme_bytes_eq(a.data[i], b.data[i])"
-    else if el_t == "FloatBuffer":
-        set elem_eq to "_meme_fbuf_eq(a.data[i], b.data[i])"
     else if has_record(records, el_t):
         set elem_eq to c_ident(el_t) + "_eq(a.data[i], b.data[i])"
     else:

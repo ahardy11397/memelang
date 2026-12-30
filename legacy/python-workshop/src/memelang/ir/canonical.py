@@ -180,7 +180,7 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
         return expr.name
 
     if isinstance(expr, RandomIntExpr):
-        res = f"random integer between {format_expr(expr.min_val)} and {format_expr(expr.max_val)}"
+        res = f"random integer between {format_expr(expr.min_val, 4)} and {format_expr(expr.max_val, 4)}"
         return f"({res})" if parent_prec > 3 else res
 
     if isinstance(expr, RandomListExpr):
@@ -459,7 +459,7 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
     if isinstance(expr, ReadFileBytesChunkExpr):
         res = (
             f"read {format_expr(expr.count, 5)} bytes from file "
-            f"{format_expr(expr.filepath, 6)} at {format_expr(expr.offset, 5)}"
+            f"{format_expr(expr.filepath, 6)} at {format_expr(expr.offset, 6)}"
         )
         return f"({res})" if parent_prec > 5 else res
 
@@ -618,7 +618,7 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
 
     if isinstance(expr, RandomFloatExpr):
         if expr.min_val is not None and expr.max_val is not None:
-            res = f"random float between {format_expr(expr.min_val)} and {format_expr(expr.max_val)}"
+            res = f"random float between {format_expr(expr.min_val, 4)} and {format_expr(expr.max_val, 4)}"
             return f"({res})" if parent_prec > 3 else res
         return "random float"
 
@@ -627,7 +627,7 @@ def format_expr(expr: IRExpr, parent_prec: int = 0) -> str:
         return f"({res})" if parent_prec > 5 else res
 
     if isinstance(expr, SecureRandomIntExpr):
-        res = f"secure random integer between {format_expr(expr.min_val)} and {format_expr(expr.max_val)}"
+        res = f"secure random integer between {format_expr(expr.min_val, 4)} and {format_expr(expr.max_val, 4)}"
         return f"({res})" if parent_prec > 3 else res
 
     if isinstance(expr, RandomUuidExpr):

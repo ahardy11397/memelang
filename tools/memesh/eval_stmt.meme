@@ -1697,6 +1697,18 @@ function eval_stmt_fail(stmt: Node, sess_box: List<Session>, depth: Int) -> Eval
         set msg to format_value(inner_val(mr))
     return inner_err(msg, stmt.line)
 
+function eval_stmt_sleep_ms(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
+    if stmt.child is nothing:
+        return inner_err("sleep requires Int duration in milliseconds", stmt.line)
+    define dr: EvalInnerResult as eval_expr_in(value of stmt.child, sess_box, depth + 1)
+    if not dr.ok:
+        return dr
+    define dv: Value as inner_val(dr)
+    if dv.kind != "Int":
+        return inner_err("sleep requires Int duration in milliseconds, got " + dv.kind, stmt.line)
+    sleep dv.int_val milliseconds
+    return inner_ok_void()
+
 function eval_stmt_seed_random(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalInnerResult:
     if stmt.child is nothing:
         return inner_err("seed random requires Int seed", stmt.line)
@@ -1798,6 +1810,8 @@ function eval_stmt_in(stmt: Node, sess_box: List<Session>, depth: Int) -> EvalIn
         return eval_stmt_assert(stmt, sess_box, depth)
     if skind == "seed_random":
         return eval_stmt_seed_random(stmt, sess_box, depth)
+    if skind == "sleep_ms":
+        return eval_stmt_sleep_ms(stmt, sess_box, depth)
     if skind == "fill_fbuf":
         return eval_stmt_fill_fbuf(stmt, sess_box, depth)
     if skind == "break":
@@ -1849,6 +1863,8 @@ function eval_stmt_top(stmt: Node, sess_box: List<Session>) -> EvalInnerResult:
         return eval_stmt_assert(stmt, sess_box, 0)
     if skind == "seed_random":
         return eval_stmt_seed_random(stmt, sess_box, 0)
+    if skind == "sleep_ms":
+        return eval_stmt_sleep_ms(stmt, sess_box, 0)
     if skind == "fill_fbuf":
         return eval_stmt_fill_fbuf(stmt, sess_box, 0)
     if skind == "return" or skind == "break" or skind == "continue":

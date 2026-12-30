@@ -100,7 +100,7 @@ A program with records, modules, JSON, and file I/O — see the [Quick Start & T
 | [Language Reference](docs/language-reference.md) | Grammar, types, operators, static rules, modules, and Quick Rules Card |
 | [Standard Library](docs/standard-library.md) | Builtins for strings, collections, math, files, JSON, CLI, subprocesses, and terminals |
 | [Toolchain Guide](docs/toolchain.md) | `memelang`, `memelang-compiler`, `memesh`, `meme-tui`, and `meme-tools` |
-| [Cookbook](docs/cookbook.md) | 17 ready-to-copy verified native recipes |
+| [Cookbook](docs/cookbook.md) | 21 ready-to-copy verified native recipes |
 | [Architecture](docs/architecture.md) | Self-hosted monorepo layout, fixed-point bootstrap, and C11 runtime |
 | [Security Model](docs/security.md) | Bounds caps, `O_NOFOLLOW` atomic I/O, symlink refusal, and supply-chain gates |
 | [Contributing](docs/contributing.md) | Building, verification suites, invariants, and 3-gate reviews |
@@ -129,6 +129,10 @@ The native toolchain covers the **core language**, and the docs are honest about
 - **I/O, process & terminal control:** `print`, `print error` (stderr), `print without newline`, `read <Type> with prompt "..."` and EOF-aware `read line or else ...` for stdin, `argument count` / `argument N` (argv), `run command` / `ProcessResult` / `run interactive`, `current directory`, `change directory`, `try change directory`, `environment variable`, `set environment variable`, `current epoch seconds`, `enter raw mode`, `exit raw mode`, `is terminal`, `terminal size` / `TerminalSize`, `read key` / `read key within <ms> milliseconds`, `sleep <ms> milliseconds`, `exit with code N`, `fail with`, `assert`
 - **Files & JSON:** `write file`, `append ... to file`, `read string from file` (including `or else nothing` fallbacks), `read lines from file`, `file exists`, `delete file`, `copy` / `move` / `rename file`, `create directory`, `list files in`, `write <record|list-of-records> as json`, `read json record <T> from file ... or else nothing`, `read json records <T> ...`, `read json file ... as List<T>` (writes use atomic temp files with `O_NOFOLLOW` refusing symlink destinations; JSON integer parsing enforces finite 64-bit bounds)
 - **Math & hashing (Wave S3A):** `float of`, `int of`, `math pi`, `abs`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `sqrt`, `exp`, `log`, `tanh`, `sin`, `cos`, `pow`, `atan2`, `hypot`, `format <float> with N decimals` (deterministic half-away-from-zero), `sha256 of <text>`
+- **Random & CSPRNG (Wave S3B):** deterministic SplitMix64 (`seed random with`, `random float`, `random float between ... and ...`, `random integer between ... and ...`) and isolated OS-backed CSPRNG (`secure random hex`, `secure random integer between ... and ...`, RFC 9562 `random uuid`)
+- **Bytes & binary I/O (Wave S3C-1):** first-class CoW `Bytes` (`empty Bytes`, `bytes of size`, `bytes from string`/`list`, `string from bytes` strict UTF-8, `hex of bytes`, `slice bytes`, `length of bytes`, bytewise `==`/`!=`), streaming `sha256 of file` (64 KB chunks), NUL-safe symlink-hardened `read bytes from file` / chunked reads / atomic `write bytes`, and strict RFC 4648 `base64 encode` / `base64 decode`
+- **FloatBuffer (Wave S3C-2):** first-class CoW contiguous IEEE 754 `f64` buffer (`empty FloatBuffer`, `float buffer of size`, `from list`/`list from`, little-endian `bytes from`/`from bytes`, `fill float buffer`, `slice float buffer`, `dot product of ... and ...`, `sum of float buffer`)
+- **File metadata & monotonic clock (Wave S3D):** built-in `FileStat` record, `file stat` (`lstat`, non-following), `realpath of`, canonical symlink-safe `is within` containment, and `monotonic ms` (`monotonic milliseconds`)
 - **Functions:** typed parameters and returns (including keyword-named functions), `call <fn>(...)`, forward references and mutual recursion
 - **Modules:** `use <module>` for sibling and multi-segment parent-relative (`use ../common-lib/helpers`) files recursively (symlink segments in module paths are rejected); each module contains only functions, records, and `use` statements
 
@@ -220,7 +224,7 @@ Core toolchain code lives directly in this monorepo (`compiler/` and `tools/`), 
 | [`tools/memesh/`](tools/memesh/) | Memeshell hybrid interactive shell & `.meme`/`.msh` script runner |
 | [`tools/meme-tui/`](tools/meme-tui/) | Terminal IDE and live compiler inspector TUI |
 | [`stdlib/`](stdlib/) | Reserved home for pure-Memelang standard library modules |
-| [`corpus/`](corpus/) | 548 locked `.meme` programs (`hello.meme`, `fizzbuzz.meme`, `advanced/`, `cs101/`–`cs106/`, `fixtures/`, `manifests/`) |
+| [`corpus/`](corpus/) | 552 locked `.meme` programs (`hello.meme`, `fizzbuzz.meme`, `advanced/`, `cs101/`–`cs106/`, `fixtures/`, `manifests/`) |
 | [`tests/`](tests/) | Native verification suites and oracles (`tests/run_all_native.sh`) |
 | [`scripts/`](scripts/) | Build, sanitizers, version sync, doc snippet verification, site export, release gates |
 | [`docs/`](docs/) | Public and engineering documentation (index: [docs/README.md](docs/README.md)) |
@@ -232,12 +236,13 @@ Build and verify everything from source with `./scripts/build.sh` and `./tests/r
 
 ## The examples corpus
 
-The [`corpus/`](corpus/) tree is the language's living idiom bank: 548 locked `.meme` programs spanning basics (`hello.meme`, `fizzbuzz.meme`, `random_sort_ambiguous.meme`), a six-course stress corpus (`corpus/cs101`–`cs106`), 46 advanced examples (`corpus/advanced/`), `corpus/524_build/`, and shared `fixtures/` + `manifests/`.
+The [`corpus/`](corpus/) tree is the language's living idiom bank: 552 locked `.meme` programs spanning basics (`hello.meme`, `fizzbuzz.meme`, `random_sort_ambiguous.meme`), a six-course stress corpus (`corpus/cs101`–`cs106`), 47 advanced examples (`corpus/advanced/`), `corpus/524_build/`, and shared `fixtures/` + `manifests/`.
 
 ---
 
 ## Release history
 
+- **v0.8.2 (2026-12-30) — Systems Wave S3: PRNG/CSPRNG, Bytes, FloatBuffer, FileStat & monotonic clock.** Shipped Wave S3B (seeded SplitMix64 PRNG and isolated OS-backed CSPRNG with `random uuid`), Wave S3C-1 (first-class CoW `Bytes`, NUL-safe symlink-hardened binary file I/O, streaming 64 KB `sha256 of file`, and strict RFC 4648 `base64 encode`/`decode`), Wave S3C-2 (first-class CoW contiguous IEEE 754 `FloatBuffer` with dot product, sum, fill, slice, and little-endian byte conversions), and Wave S3D (built-in `FileStat` / `lstat`, `realpath of`, canonical `is within` containment, and `monotonic ms` clock), plus 3-gate review hardening across native and all six reference targets.
 - **v0.8.1 (2026-12-27) — Self-hosted monorepo, CI/CD & site-linked docs.** Collapsed the 23-submodule layout into one Memelang-first repository (`compiler/`, `bootstrap/`, `tools/`, `stdlib/`, `corpus/`, `tests/`, `docs/`) unified on a single shared frontend (`compiler/frontend/`), quarantined the Python reference compiler under `legacy/python-workshop/`, rebuilt `.github/workflows/{ci,release,sync-site}.yml` with 10 machine-checked release gates, and split the monolithic writing guide into 12 versioned, snippet-verified public docs synced automatically to `memelang.hardytech.us`.
 - **v0.8.0-beta (2026-12-26) — Terminal IDE & Wave S3A math.** Shipped `meme-tui` (single-binary terminal IDE & compiler inspector built on Wave S2 primitives) and Wave S3A core/transcendental math builtins (`abs`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `int of`, `math pi`, `sqrt`, `pow`, `exp`, `log`, `tanh`, `sin`, `cos`, `atan2`, `hypot`), 3-gate hardened.
 - **v0.7.2-beta (2026-12-24) — Native IR embedding & v0.8.0 Batch 1 parity closeout.** Verifier-backed IR embedding in `meme-tools lock`; closed native parity for set literals (`{5, 1, 5}`), explicit integer division (`//`), and negative literal index rejection across all native and reference targets.

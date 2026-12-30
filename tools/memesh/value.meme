@@ -216,6 +216,32 @@ function compare_values_depth(a: Value, b: Value, depth: Int) -> Int:
         return cmp_str(a.kind, b.kind)
     if a.kind == "Void":
         return 0
+    if a.kind == "Bytes":
+        define na: Int as length of bytes a.bytes_val
+        define nb: Int as length of bytes b.bytes_val
+        define nmin: Int as na
+        if nb < nmin:
+            set nmin to nb
+        define i: Int as 0
+        while i < nmin:
+            define c: Int as cmp_int(a.bytes_val[i], b.bytes_val[i])
+            if c != 0:
+                return c
+            set i to i + 1
+        return cmp_int(na, nb)
+    if a.kind == "FloatBuffer":
+        define na: Int as length of float buffer a.fbuf_val
+        define nb: Int as length of float buffer b.fbuf_val
+        define nmin: Int as na
+        if nb < nmin:
+            set nmin to nb
+        define i: Int as 0
+        while i < nmin:
+            define c: Int as cmp_float(a.fbuf_val[i], b.fbuf_val[i])
+            if c != 0:
+                return c
+            set i to i + 1
+        return cmp_int(na, nb)
     if a.kind == "List" or a.kind == "Set":
         define na: Int as length of a.list_val
         define nb: Int as length of b.list_val

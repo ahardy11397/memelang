@@ -334,3 +334,35 @@ def test_float_buffer_runtime_errors(target: str, err_src: str, err_msg: str, tm
     res = _compile_and_run(target, err_src, tmp_path)
     assert res.returncode == 1, f"{target} expected exit 1, got {res.returncode}"
     assert err_msg in res.stderr, f"{target} stderr missing {err_msg!r}: {res.stderr!r}"
+
+
+def test_float_buffer_heuristic_index_and_sort_reject() -> None:
+    src_idx = """define fb: FloatBuffer as float buffer from list [1.5, 2.5]
+define xs as [fb[0], fb[1]]
+assert xs[0] == 1.5 and xs[1] == 2.5
+"""
+    ir_idx = ProgramIR(statements=HeuristicProvider().synthesize(src_idx).items)
+    verify_program(ir_idx)
+
+    src_sort = """define xs: List<FloatBuffer> as [float buffer from list [2.0], float buffer from list [1.0]]
+sort xs ascending
+"""
+    ir_sort = ProgramIR(statements=HeuristicProvider().synthesize(src_sort).items)
+    with pytest.raises(StaticVerificationError, match="sort"):
+        verify_program(ir_sort)
+
+
+def test_python_record_named_array_prints_cleanly(tmp_path: Path) -> None:
+    for suffix, extra in (
+        ("plain", ""),
+        ("with_fbuf", "define fb: FloatBuffer as float buffer from list [1.0]\nprint fb\n"),
+    ):
+        src = f"""record array:
+    x: Int
+{extra}define a: array as array(x=42)
+print a
+"""
+        res = _compile_and_run("python", src, tmp_path / suffix)
+        assert res.returncode == 0, f"{suffix} failed: {res.stderr}"
+        assert "42" in res.stdout
+
